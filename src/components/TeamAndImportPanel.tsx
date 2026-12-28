@@ -33,12 +33,18 @@ interface TeamAndImportPanelProps {
   defaultEventId: string;
   portalQrCode: string;
   portalQrLabel: string;
+  showPortalButton: boolean;
+  showDownloadBarcode: boolean;
   currentMember: MemberDoc;
   officers: OfficerDoc[];
   isLoadingOfficers: boolean;
   onSetDefaultEvent: () => Promise<void>;
   onRenameEvent: (newTitle: string) => Promise<void>;
-  onSavePortalQr: (qrCode: string, qrLabel: string) => Promise<void>;
+  onSavePortalQr: (
+    qrCode: string,
+    qrLabel: string,
+    displayOptions: { showPortalButton: boolean; showDownloadBarcode: boolean }
+  ) => Promise<void>;
   onRefreshOfficers: () => Promise<void>;
   onAddOfficer: (input: CsvOfficerInput) => Promise<void>;
   onImportOfficersCsv: (rows: CsvOfficerInput[]) => Promise<void>;
@@ -111,6 +117,8 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
   defaultEventId,
   portalQrCode,
   portalQrLabel,
+  showPortalButton,
+  showDownloadBarcode,
   currentMember,
   officers,
   isLoadingOfficers,
@@ -141,6 +149,8 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
   // Live Customizable Peserta QR state
   const [qrCodeDraft, setQrCodeDraft] = useState(portalQrCode);
   const [qrLabelDraft, setQrLabelDraft] = useState(portalQrLabel);
+  const [showPortalBtnDraft, setShowPortalBtnDraft] = useState(showPortalButton);
+  const [showDownloadBtnDraft, setShowDownloadBtnDraft] = useState(showDownloadBarcode);
   const [savingQr, setSavingQr] = useState(false);
   const [qrPreviewUrl, setQrPreviewUrl] = useState('');
 
@@ -151,6 +161,14 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
   useEffect(() => {
     setQrLabelDraft(portalQrLabel);
   }, [portalQrLabel]);
+
+  useEffect(() => {
+    setShowPortalBtnDraft(showPortalButton);
+  }, [showPortalButton]);
+
+  useEffect(() => {
+    setShowDownloadBtnDraft(showDownloadBarcode);
+  }, [showDownloadBarcode]);
 
   const previewTargetUrl = useMemo(() => {
     const base = `${window.location.origin}${window.location.pathname}`;
@@ -372,7 +390,7 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
                 Akun Panitia
               </h1>
               <p className="mt-1 text-sm text-slate-600">
-                Kelola akun login panitia tanpa Gmail (ID &amp; PIN) atau impor lewat CSV.
+                Kelola akun login panitia (ID &amp; PIN) atau impor lewat CSV.
               </p>
             </>
           ) : (
@@ -537,7 +555,10 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
                 onSubmit={(e) => {
                   e.preventDefault();
                   setSavingQr(true);
-                  void onSavePortalQr(qrCodeDraft, qrLabelDraft).finally(() => setSavingQr(false));
+                  void onSavePortalQr(qrCodeDraft, qrLabelDraft, {
+                    showPortalButton: showPortalBtnDraft,
+                    showDownloadBarcode: showDownloadBtnDraft,
+                  }).finally(() => setSavingQr(false));
                 }}
                 className="grid grid-cols-1 gap-3 sm:grid-cols-2"
               >
@@ -566,6 +587,31 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
                     maxLength={80}
                     className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-sm focus:border-[#1E3A5F] focus:outline-none"
                   />
+                </div>
+                <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 sm:col-span-2">
+                  <p className="text-xs font-semibold text-slate-800">
+                    Tampilan Tombol di Halaman Utama
+                  </p>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={showPortalBtnDraft}
+                        onChange={(e) => setShowPortalBtnDraft(e.target.checked)}
+                        className="h-4 w-4 accent-[#1E3A5F]"
+                      />
+                      Tampilkan tombol &ldquo;Cek Kartu / Sertifikat&rdquo;
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={showDownloadBtnDraft}
+                        onChange={(e) => setShowDownloadBtnDraft(e.target.checked)}
+                        className="h-4 w-4 accent-[#1E3A5F]"
+                      />
+                      Tampilkan tombol &ldquo;Unduh Barcode&rdquo;
+                    </label>
+                  </div>
                 </div>
                 <div className="sm:col-span-2">
                   <button
@@ -623,12 +669,12 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
               <div className="flex items-center gap-2.5">
                 <KeyRound className="h-5 w-5 text-[#1E3A5F]" aria-hidden="true" />
                 <h2 className="text-base font-semibold text-slate-900">
-                  Akun Panitia Tanpa Gmail (ID &amp; PIN)
+                  Akun Panitia (ID &amp; PIN)
                 </h2>
               </div>
               <p className="mt-1 text-sm text-slate-600">
                 Tambah atau impor CSV akun panitia agar petugas cukup login memakai{' '}
-                <strong>ID Panitia + PIN</strong> tanpa akun Gmail.
+                <strong>ID Panitia + PIN</strong>.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -775,7 +821,7 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
                 {officers.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="px-4 py-6 text-center text-slate-500">
-                      Belum ada akun panitia tanpa Gmail. Tambahkan di form atas atau impor CSV.
+                      Belum ada akun panitia. Tambahkan di form atas atau impor CSV.
                     </td>
                   </tr>
                 ) : (

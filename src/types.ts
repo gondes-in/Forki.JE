@@ -27,6 +27,8 @@ export interface AppConfigDoc {
   defaultEventTitle: string;
   portalQrCode?: string;
   portalQrLabel?: string;
+  showPortalButton?: boolean;
+  showDownloadBarcode?: boolean;
   updatedBy: string;
   updatedAt: Date | null;
 }

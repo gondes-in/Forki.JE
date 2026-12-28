@@ -105,6 +105,9 @@ function mapAppConfigDoc(data: Record<string, unknown>): AppConfigDoc {
     defaultEventTitle: String(data.defaultEventTitle || ''),
     portalQrCode: String(data.portalQrCode || ''),
     portalQrLabel: String(data.portalQrLabel || ''),
+    showPortalButton: data.showPortalButton === undefined ? true : Boolean(data.showPortalButton),
+    showDownloadBarcode:
+      data.showDownloadBarcode === undefined ? true : Boolean(data.showDownloadBarcode),
     updatedBy: String(data.updatedBy || ''),
     updatedAt: toDate(data.updatedAt),
   };
@@ -427,7 +430,12 @@ export function subscribeAppConfig(
 export async function saveAppConfig(
   defaultEventId: string,
   defaultEventTitle: string,
-  options?: { portalQrCode?: string; portalQrLabel?: string }
+  options?: {
+    portalQrCode?: string;
+    portalQrLabel?: string;
+    showPortalButton?: boolean;
+    showDownloadBarcode?: boolean;
+  }
 ): Promise<void> {
   const uid = auth?.currentUser?.uid;
   if (!uid) throw new Error('Hanya Admin utama yang bisa mengubah pengaturan aplikasi.');
@@ -444,6 +452,12 @@ export async function saveAppConfig(
   }
   if (options?.portalQrLabel !== undefined) {
     payload.portalQrLabel = options.portalQrLabel.trim().slice(0, 120);
+  }
+  if (options?.showPortalButton !== undefined) {
+    payload.showPortalButton = Boolean(options.showPortalButton);
+  }
+  if (options?.showDownloadBarcode !== undefined) {
+    payload.showDownloadBarcode = Boolean(options.showDownloadBarcode);
   }
   try {
     await setDoc(doc(db, 'config', 'app'), payload, { merge: true });

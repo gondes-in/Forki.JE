@@ -232,6 +232,22 @@ function MainApp() {
   const [defaultEventTitle, setDefaultEventTitle] = useState<string>('');
   const [portalQrCode, setPortalQrCode] = useState<string>('');
   const [portalQrLabel, setPortalQrLabel] = useState<string>('');
+  const [showPortalButton, setShowPortalButton] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('forki_show_portal_button');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [showDownloadBarcode, setShowDownloadBarcode] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('forki_show_download_barcode');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
 
   // Event & Membership gate
   const [ownedEvents, setOwnedEvents] = useState<EventDoc[]>([]);
@@ -426,14 +442,23 @@ function MainApp() {
       setPendingEventId(urlSlug);
     }
     if (isSupabaseMode()) {
-      void callSupabaseRpc<{ portalQrCode?: string; portalQrLabel?: string }>(
-        'forki_get_portal_config'
-      )
+      void callSupabaseRpc<{
+        portalQrCode?: string;
+        portalQrLabel?: string;
+        showPortalButton?: boolean;
+        showDownloadBarcode?: boolean;
+      }>('forki_get_portal_config')
         .then((cfg) => {
           if (!cfg) return;
           setPortalQrCode(cfg.portalQrCode || 'FORKI-JEPARA');
           setPortalQrLabel(cfg.portalQrLabel || 'FORKI JEPARA');
           setDefaultEventTitle(cfg.portalQrLabel || 'FORKI JEPARA');
+          if (typeof cfg.showPortalButton === 'boolean') {
+            setShowPortalButton(cfg.showPortalButton);
+          }
+          if (typeof cfg.showDownloadBarcode === 'boolean') {
+            setShowDownloadBarcode(cfg.showDownloadBarcode);
+          }
         })
         .catch(() => undefined);
       return;
@@ -453,6 +478,12 @@ function MainApp() {
       setPortalQrLabel(
         rawQrLabel === 'Acara Sertifikat Utama' ? 'Scan Barcode Anggota' : rawQrLabel
       );
+      if (typeof cfg.showPortalButton === 'boolean') {
+        setShowPortalButton(cfg.showPortalButton);
+      }
+      if (typeof cfg.showDownloadBarcode === 'boolean') {
+        setShowDownloadBarcode(cfg.showDownloadBarcode);
+      }
     });
     return unsub;
   }, []);
@@ -919,6 +950,8 @@ function MainApp() {
         defaultEventTitle={defaultEventTitle}
         portalQrCode={portalQrCode}
         portalQrLabel={portalQrLabel}
+        showPortalButton={showPortalButton}
+        showDownloadBarcode={showDownloadBarcode}
         onSignInAdmin={handleSignIn}
         onLoginAdminPassword={handleLoginAdminPassword}
         onOpenPortal={(opts) => {
@@ -1577,6 +1610,8 @@ function MainApp() {
                 defaultEventId={defaultEventId}
                 portalQrCode={portalQrCode}
                 portalQrLabel={portalQrLabel}
+                showPortalButton={showPortalButton}
+                showDownloadBarcode={showDownloadBarcode}
                 currentMember={currentMember}
                 officers={officers}
                 isLoadingOfficers={isLoadingOfficers}
@@ -1584,6 +1619,8 @@ function MainApp() {
                   await saveAppConfig(activeEvent.eventId, activeEvent.title, {
                     portalQrCode,
                     portalQrLabel,
+                    showPortalButton,
+                    showDownloadBarcode,
                   });
                   setDefaultEventId(activeEvent.eventId);
                   setDefaultEventTitle(activeEvent.title);
@@ -1597,12 +1634,33 @@ function MainApp() {
                     await saveAppConfig(activeEvent.eventId, newTitle, {
                       portalQrCode,
                       portalQrLabel,
+                      showPortalButton,
+                      showDownloadBarcode,
                     });
                     setDefaultEventTitle(newTitle);
                   }
                   setStatusBanner(`Nama acara berhasil diperbarui menjadi "${newTitle}".`);
                 }}
-                onSavePortalQr={async (nextQrCode: string, nextQrLabel: string) => {
+                onSavePortalQr={async (
+                  nextQrCode: string,
+                  nextQrLabel: string,
+                  displayOptions: { showPortalButton: boolean; showDownloadBarcode: boolean }
+                ) => {
+                  setShowPortalButton(displayOptions.showPortalButton);
+                  setShowDownloadBarcode(displayOptions.showDownloadBarcode);
+                  try {
+                    window.localStorage.setItem(
+                      'forki_show_portal_button',
+                      String(displayOptions.showPortalButton)
+                    );
+                    window.localStorage.setItem(
+                      'forki_show_download_barcode',
+                      String(displayOptions.showDownloadBarcode)
+                    );
+                  } catch {
+                    // ignore storage errors
+                  }
+
                   if (isSupabaseMode()) {
                     const token = requireSupabaseAdminToken();
                     await callSupabaseRpc('forki_save_portal_config', {
@@ -1610,9 +1668,16 @@ function MainApp() {
                       p_qr_code: nextQrCode.trim(),
                       p_qr_label: nextQrLabel.trim(),
                     });
+                    await callSupabaseRpc('forki_save_portal_display_options', {
+                      p_token: token,
+                      p_show_portal_button: displayOptions.showPortalButton,
+                      p_show_download_barcode: displayOptions.showDownloadBarcode,
+                    }).catch(() => undefined);
                     setPortalQrCode(nextQrCode.trim());
                     setPortalQrLabel(nextQrLabel.trim());
-                    setStatusBanner('Barcode / QR menu Peserta berhasil disimpan ke Supabase.');
+                    setStatusBanner(
+                      'Pengaturan barcode & tampilan tombol halaman utama berhasil disimpan.'
+                    );
                     return;
                   }
                   const targetEventId = defaultEventId || activeEvent.eventId;
@@ -1620,11 +1685,13 @@ function MainApp() {
                   await saveAppConfig(targetEventId, targetTitle, {
                     portalQrCode: nextQrCode,
                     portalQrLabel: nextQrLabel,
+                    showPortalButton: displayOptions.showPortalButton,
+                    showDownloadBarcode: displayOptions.showDownloadBarcode,
                   });
                   setPortalQrCode(nextQrCode.trim());
                   setPortalQrLabel(nextQrLabel.trim());
                   setStatusBanner(
-                    'Barcode / QR menu Peserta berhasil diperbarui secara live di semua perangkat.'
+                    'Barcode / QR & tampilan tombol halaman utama berhasil diperbarui di semua perangkat.'
                   );
                 }}
                 onRefreshOfficers={refreshOfficers}

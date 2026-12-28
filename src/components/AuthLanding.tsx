@@ -9,6 +9,7 @@ import {
   Loader2,
   Maximize2,
   QrCode,
+  Search,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -19,6 +20,8 @@ interface AuthLandingProps {
   defaultEventTitle?: string;
   portalQrCode?: string;
   portalQrLabel?: string;
+  showPortalButton?: boolean;
+  showDownloadBarcode?: boolean;
   onSignInAdmin: () => Promise<void>;
   onLoginAdminPassword: (username: string, password: string) => Promise<void>;
   onOpenPortal: (options?: { eventId?: string; code?: string; autoCamera?: boolean }) => void;
@@ -31,8 +34,11 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
   defaultEventTitle,
   portalQrCode,
   portalQrLabel,
+  showPortalButton = true,
+  showDownloadBarcode = true,
   onSignInAdmin,
   onLoginAdminPassword,
+  onOpenPortal,
   isSigningIn,
   notice,
 }) => {
@@ -47,6 +53,45 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
   const [localError, setLocalError] = useState<string | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [qrFullscreen, setQrFullscreen] = useState(false);
+  const [fsCloseVisible, setFsCloseVisible] = useState(true);
+  const fsHideTimerRef = React.useRef<number | null>(null);
+
+  const revealFsClose = React.useCallback(() => {
+    setFsCloseVisible(true);
+    if (fsHideTimerRef.current !== null) {
+      window.clearTimeout(fsHideTimerRef.current);
+    }
+    fsHideTimerRef.current = window.setTimeout(() => {
+      setFsCloseVisible(false);
+    }, 2500);
+  }, []);
+
+  useEffect(() => {
+    if (!qrFullscreen) {
+      if (fsHideTimerRef.current !== null) {
+        window.clearTimeout(fsHideTimerRef.current);
+        fsHideTimerRef.current = null;
+      }
+      setFsCloseVisible(true);
+      return;
+    }
+    revealFsClose();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setQrFullscreen(false);
+        return;
+      }
+      revealFsClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (fsHideTimerRef.current !== null) {
+        window.clearTimeout(fsHideTimerRef.current);
+        fsHideTimerRef.current = null;
+      }
+    };
+  }, [qrFullscreen, revealFsClose]);
 
   const cleanEventId = defaultEventId.trim().toLowerCase();
   const cleanQrCode = (portalQrCode || '').trim();
@@ -100,7 +145,29 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-[#F8FAFC] px-4 py-10 text-slate-900">
+    <div className="relative flex min-h-screen flex-col items-center justify-center bg-[#F8FAFC] px-4 py-14 text-slate-900">
+      {/* Subtle top-right Admin toggle button */}
+      <button
+        type="button"
+        onClick={() => {
+          setRoleTab((prev) => (prev === 'peserta' ? 'admin' : 'peserta'));
+          setLocalError(null);
+        }}
+        className="absolute right-4 top-4 inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white/90 px-3 text-xs font-medium text-slate-600 shadow-2xs backdrop-blur-sm transition-colors hover:border-slate-300 hover:text-[#1E3A5F] sm:right-6 sm:top-5"
+      >
+        {roleTab === 'peserta' ? (
+          <>
+            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            Admin
+          </>
+        ) : (
+          <>
+            <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+            Kembali
+          </>
+        )}
+      </button>
+
       <div className="w-full max-w-md">
         <motion.div
           initial={{ opacity: 0, y: -14 }}
@@ -128,44 +195,6 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
           transition={{ duration: 0.48, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
           className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-shadow duration-300 hover:shadow-md"
         >
-          {/* Clean 2-role switcher */}
-          <div className="grid grid-cols-2 border-b border-slate-200 bg-slate-50 p-1.5" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={roleTab === 'peserta'}
-              onClick={() => {
-                setRoleTab('peserta');
-                setLocalError(null);
-              }}
-              className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg text-sm font-semibold transition-colors ${
-                roleTab === 'peserta'
-                  ? 'bg-white text-[#1E3A5F] shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <QrCode className="h-4 w-4" aria-hidden="true" />
-              Peserta
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={roleTab === 'admin'}
-              onClick={() => {
-                setRoleTab('admin');
-                setLocalError(null);
-              }}
-              className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg text-sm font-semibold transition-colors ${
-                roleTab === 'admin'
-                  ? 'bg-white text-[#1E3A5F] shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-              Admin
-            </button>
-          </div>
-
           <div className="p-6 sm:p-8">
             <AnimatePresence mode="wait" initial={false}>
             {roleTab === 'peserta' ? (
@@ -211,7 +240,7 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
                     <Maximize2 className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
                     Layar Penuh
                   </button>
-                  {qrDataUrl && (
+                  {showDownloadBarcode && qrDataUrl && (
                     <a
                       href={qrDataUrl}
                       download={`Barcode_ForkiJE_${(cleanQrCode || cleanEventId || 'utama').replace(/[^a-zA-Z0-9_-]/g, '_')}.png`}
@@ -222,6 +251,17 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
                     </a>
                   )}
                 </div>
+
+                {showPortalButton && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenPortal({ eventId: cleanEventId })}
+                    className="mt-3 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#1E3A5F]/20 bg-[#1E3A5F]/5 px-4 text-xs font-semibold text-[#1E3A5F] transition-colors hover:bg-[#1E3A5F]/10"
+                  >
+                    <Search className="h-4 w-4" aria-hidden="true" />
+                    Cek Kartu / Sertifikat
+                  </button>
+                )}
               </motion.div>
             ) : (
               <motion.div
@@ -236,7 +276,7 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
                   <div>
                     <h2 className="text-lg font-bold text-slate-900">Login Admin</h2>
                     <p className="mt-1 text-xs text-slate-600">
-                      Masuk memakai <strong>ID Admin &amp; Password</strong> tanpa perlu Gmail.
+                      Masuk memakai <strong>ID Admin &amp; Password</strong> Anda.
                     </p>
                   </div>
 
@@ -347,6 +387,9 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
+          onMouseMove={revealFsClose}
+          onTouchStart={revealFsClose}
+          onClick={revealFsClose}
           role="dialog"
           aria-modal="true"
           aria-label="QR Code Layar Penuh"
@@ -354,10 +397,17 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
         >
           <button
             type="button"
-            onClick={() => setQrFullscreen(false)}
-            className="absolute right-5 top-5 inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            onClick={(e) => {
+              e.stopPropagation();
+              setQrFullscreen(false);
+            }}
+            className={`absolute right-4 top-4 inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white/90 px-3 text-xs font-medium text-slate-600 shadow-2xs backdrop-blur-sm transition-all duration-300 hover:border-slate-300 hover:text-[#1E3A5F] sm:right-6 sm:top-5 ${
+              fsCloseVisible
+                ? 'translate-y-0 opacity-100'
+                : 'pointer-events-none -translate-y-1 opacity-0'
+            }`}
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
             Tutup
           </button>
 
@@ -384,14 +434,16 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
               {cleanQrCode}
             </p>
           )}
-          <a
-            href={qrDataUrl}
-            download={`Barcode_ForkiJE_${(cleanQrCode || cleanEventId || 'utama').replace(/[^a-zA-Z0-9_-]/g, '_')}.png`}
-            className="mt-5 inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#1E3A5F] px-5 text-xs font-semibold text-white hover:bg-[#162C49]"
-          >
-            <Download className="h-4 w-4" aria-hidden="true" />
-            Unduh Barcode (PNG)
-          </a>
+          {showDownloadBarcode && (
+            <a
+              href={qrDataUrl}
+              download={`Barcode_ForkiJE_${(cleanQrCode || cleanEventId || 'utama').replace(/[^a-zA-Z0-9_-]/g, '_')}.png`}
+              className="mt-5 inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#1E3A5F] px-5 text-xs font-semibold text-white hover:bg-[#162C49]"
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+              Unduh Barcode (PNG)
+            </a>
+          )}
         </motion.div>
       )}
       </AnimatePresence>

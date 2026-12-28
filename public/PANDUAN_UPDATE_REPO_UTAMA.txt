@@ -32,7 +32,7 @@ A. RINGKASAN PERUBAHAN
    dari daftar hasil.
 8. File tambahan database:
    - public/schema_certificates.sql (skrip SQL murni)
-   - public/schema_certificates.txt (skrip SQL + panduan langkah-langkah)
+   - public/PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt (skrip SQL + panduan langkah-langkah)
    Catatan: Skrip ini HANYA MENAMBAH tabel & fungsi baru untuk sertifikat,
    TIDAK mengubah/menghapus data anggota, foto, admin, maupun pengaturan lama.
 
@@ -50,7 +50,7 @@ B. LANGKAH UNTUK ANDA (PENGIRIM PERUBAHAN)
 
 Alternatif tanpa Pull Request:
 - Bagikan link aplikasi/remix dari Google AI Studio kepada pemilik utama,
-  lalu minta beliau tetap menjalankan public/schema_certificates.txt di
+  lalu minta beliau tetap menjalankan public/PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt di
   Supabase miliknya.
 
 -----------------------------------------------------------------------------
@@ -63,7 +63,7 @@ C. LANGKAH UNTUK PEMILIK REPO UTAMA
 3. PENTING (Update Database Supabase — cukup 1 kali):
    a. Buka https://supabase.com/dashboard -> pilih project FORKI JEPARA.
    b. Buka menu "SQL Editor" -> klik "New query".
-   c. Buka file public/schema_certificates.txt, salin SELURUH isinya
+   c. Buka file public/PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt, salin SELURUH isinya
       (Ctrl+A lalu Ctrl+C), tempel (Ctrl+V) ke editor Supabase.
    d. Klik "Run" (pastikan muncul status hijau "Success. No rows returned").
    Catatan: Tidak perlu mengubah config.json maupun tabel lama.
@@ -96,11 +96,11 @@ Ringkasan pembaruan:
 
 Langkah setelah Merge PR:
 1. Sinkronkan/impor ulang repo terbaru di Google AI Studio.
-2. Buka file `public/schema_certificates.txt`, salin semua isinya ke
+2. Buka file `public/PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt`, salin semua isinya ke
    Supabase -> SQL Editor -> New query, lalu klik Run (aman, hanya menambah
    tabel/fungsi sertifikat baru tanpa mengubah data anggota atau admin lama).
 3. Publish/deploy ulang aplikasinya.
 
 Panduan lengkap juga sudah tersedia di `public/PANDUAN_UPDATE_REPO_UTAMA.txt`
-dan `public/schema_certificates.txt`. Terima kasih!
+dan `public/PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt`. Terima kasih!
 =============================================================================
