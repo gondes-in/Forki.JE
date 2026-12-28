@@ -75,6 +75,7 @@ import {
   saveCertificateSettings,
   saveTemplateAsset,
   searchParticipantsByName,
+  searchParticipantsSmart,
   seedDemoParticipants,
   subscribeAppConfig,
   subscribeEvent,
@@ -295,15 +296,20 @@ function MainApp() {
     Array<{ participant: Participant; time: string; action: string }>
   >([]);
 
-  // Paginated participant table state (50 rows/page for 10,000+ scale)
+  // Paginated participant table state (selectable 10/25/50/100 rows/page for 10,000+ scale)
   const [tableItems, setTableItems] = useState<Participant[]>([]);
   const [tableFilter, setTableFilter] = useState<ParticipantFilter>('all');
   const [tablePage, setTablePage] = useState(1);
+  const [tablePageSize, setTablePageSize] = useState(25);
+  const [tableTotalItems, setTableTotalItems] = useState<number | null>(null);
   const [cursorStack, setCursorStack] = useState<Array<QueryDocumentSnapshot | null>>([null]);
   const [lastCursor, setLastCursor] = useState<QueryDocumentSnapshot | null>(null);
   const [hasMorePages, setHasMorePages] = useState(false);
   const [isLoadingTable, setIsLoadingTable] = useState(false);
   const [isSearchActive, setIsSearchActive] = useState(false);
+  const [activeSearchQuery, setActiveSearchQuery] = useState('');
+  const isSearchActiveRef = useRef(false);
+  isSearchActiveRef.current = isSearchActive;
 
   // Admin-managed officers (non-Gmail) & export
   const [officers, setOfficers] = useState<OfficerDoc[]>([]);
@@ -703,16 +709,24 @@ function MainApp() {
       eventId: string,
       filter: ParticipantFilter,
       cursor: QueryDocumentSnapshot | null,
-      pageNum: number
+      pageNum: number,
+      pageSize = tablePageSize
     ) => {
       setIsLoadingTable(true);
       setIsSearchActive(false);
+      setActiveSearchQuery('');
       try {
-        const offset = isSupabaseMode() ? Math.max(0, (pageNum - 1) * 50) : 0;
-        const res = await fetchParticipantsPage(eventId, { filter, pageSize: 50, cursor, offset });
+        const offset = isSupabaseMode() ? Math.max(0, (pageNum - 1) * pageSize) : 0;
+        const res = await fetchParticipantsPage(eventId, {
+          filter,
+          pageSize,
+          cursor,
+          offset,
+        });
         setTableItems(res.items);
         setLastCursor(res.lastCursor);
         setHasMorePages(res.hasMore);
+        setTableTotalItems(typeof res.totalCount === 'number' ? res.totalCount : null);
         setTablePage(pageNum);
       } catch (err) {
         setStatusBanner(err instanceof Error ? err.message : 'Gagal memuat daftar sertifikat.');
@@ -720,14 +734,15 @@ function MainApp() {
         setIsLoadingTable(false);
       }
     },
-    []
+    [tablePageSize]
   );
 
   useEffect(() => {
     if (!activeEvent?.eventId || activeTab !== 'participants') return;
+    if (isSearchActiveRef.current) return;
     setCursorStack([null]);
-    void loadPage(activeEvent.eventId, tableFilter, null, 1);
-  }, [activeEvent?.eventId, activeTab, tableFilter, loadPage]);
+    void loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize);
+  }, [activeEvent?.eventId, activeTab, tableFilter, tablePageSize, loadPage]);
 
   const refreshOfficers = useCallback(async () => {
     if (isSupabaseMode() || !activeEvent?.eventId || currentMember?.role !== 'admin') return;
@@ -1474,50 +1489,84 @@ function MainApp() {
                 items={tableItems}
                 filter={tableFilter}
                 pageNumber={tablePage}
+                pageSize={tablePageSize}
+                totalItemsCount={tableTotalItems}
                 hasMore={hasMorePages}
+                supportsDirectPageJump={isSupabaseMode()}
                 isLoading={isLoadingTable}
                 isAdmin={isAdmin}
                 isSearchActive={isSearchActive}
+                activeSearchQuery={activeSearchQuery}
                 onChangeFilter={(f) => setTableFilter(f)}
-                onNextPage={() => {
-                  if (!isSupabaseMode() && !lastCursor) return;
-                  if (!hasMorePages) return;
-                  const nextStack = [...cursorStack, lastCursor];
-                  setCursorStack(nextStack);
-                  void loadPage(activeEvent.eventId, tableFilter, lastCursor, tablePage + 1);
+                onGoToPage={(nextPage) => {
+                  if (nextPage < 1 || nextPage === tablePage) return;
+                  if (isSupabaseMode()) {
+                    void loadPage(activeEvent.eventId, tableFilter, null, nextPage, tablePageSize);
+                    return;
+                  }
+                  if (nextPage === 1) {
+                    setCursorStack([null]);
+                    void loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize);
+                  } else if (nextPage === tablePage + 1 && hasMorePages && lastCursor) {
+                    const nextStack = [...cursorStack, lastCursor];
+                    setCursorStack(nextStack);
+                    void loadPage(
+                      activeEvent.eventId,
+                      tableFilter,
+                      lastCursor,
+                      nextPage,
+                      tablePageSize
+                    );
+                  } else if (nextPage < tablePage && nextPage - 1 < cursorStack.length) {
+                    const nextStack = cursorStack.slice(0, nextPage);
+                    const prevCursor = nextStack[nextStack.length - 1] ?? null;
+                    setCursorStack(nextStack.length ? nextStack : [null]);
+                    void loadPage(
+                      activeEvent.eventId,
+                      tableFilter,
+                      prevCursor,
+                      nextPage,
+                      tablePageSize
+                    );
+                  }
                 }}
-                onPrevPage={() => {
-                  if (tablePage <= 1) return;
-                  const nextStack = cursorStack.slice(0, -1);
-                  const prevCursor = nextStack[nextStack.length - 1] ?? null;
-                  setCursorStack(nextStack.length ? nextStack : [null]);
-                  void loadPage(activeEvent.eventId, tableFilter, prevCursor, tablePage - 1);
+                onChangePageSize={(nextSize) => {
+                  setTablePageSize(nextSize);
+                  if (!isSearchActive) {
+                    setCursorStack([null]);
+                  }
                 }}
                 onRefresh={() => {
                   setCursorStack([null]);
-                  void loadPage(activeEvent.eventId, tableFilter, null, 1);
+                  setIsSearchActive(false);
+                  setActiveSearchQuery('');
+                  void loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize);
                   void refreshDownloadedStats(activeEvent.eventId);
                 }}
                 onSearchServer={async (text) => {
+                  const cleaned = text.trim();
+                  if (!cleaned) return;
                   setIsLoadingTable(true);
                   setIsSearchActive(true);
+                  setActiveSearchQuery(cleaned);
                   try {
-                    const exact = await lookupParticipantByBarcode(activeEvent.eventId, text);
-                    if (exact) {
-                      setTableItems([exact]);
-                    } else {
-                      const matches = await searchParticipantsByName(activeEvent.eventId, text, 50);
-                      setTableItems(matches);
-                    }
+                    const matches = await searchParticipantsSmart(activeEvent.eventId, cleaned);
+                    setTableItems(matches);
                     setHasMorePages(false);
                     setTablePage(1);
+                  } catch (err) {
+                    setStatusBanner(
+                      err instanceof Error ? err.message : 'Gagal mencari data sertifikat.'
+                    );
                   } finally {
                     setIsLoadingTable(false);
                   }
                 }}
                 onClearSearch={() => {
                   setCursorStack([null]);
-                  void loadPage(activeEvent.eventId, tableFilter, null, 1);
+                  setIsSearchActive(false);
+                  setActiveSearchQuery('');
+                  void loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize);
                 }}
                 onSelectForPrint={(p) => {
                   setActiveParticipant(p);
@@ -1534,7 +1583,21 @@ function MainApp() {
                     onConfirm: async () => {
                       await resetParticipantPrintStatus(activeEvent.eventId, p);
                       setStatusBanner(`Status "${p.name}" berhasil direset.`);
-                      void loadPage(activeEvent.eventId, tableFilter, cursorStack[cursorStack.length - 1] ?? null, tablePage);
+                      if (isSearchActive && activeSearchQuery) {
+                        const refreshed = await searchParticipantsSmart(
+                          activeEvent.eventId,
+                          activeSearchQuery
+                        );
+                        setTableItems(refreshed);
+                      } else {
+                        void loadPage(
+                          activeEvent.eventId,
+                          tableFilter,
+                          cursorStack[cursorStack.length - 1] ?? null,
+                          tablePage,
+                          tablePageSize
+                        );
+                      }
                       if (isSupabaseMode()) {
                         void refreshDownloadedStats(activeEvent.eventId);
                       }
@@ -1551,7 +1614,19 @@ function MainApp() {
                     onConfirm: async () => {
                       await deleteParticipantDoc(activeEvent.eventId, p);
                       setStatusBanner(`Data sertifikat "${p.name}" dihapus.`);
-                      void loadPage(activeEvent.eventId, tableFilter, cursorStack[cursorStack.length - 1] ?? null, tablePage);
+                      if (isSearchActive) {
+                        setTableItems((prev) =>
+                          prev.filter((item) => item.barcodeKey !== p.barcodeKey)
+                        );
+                      } else {
+                        void loadPage(
+                          activeEvent.eventId,
+                          tableFilter,
+                          cursorStack[cursorStack.length - 1] ?? null,
+                          tablePage,
+                          tablePageSize
+                        );
+                      }
                       if (isSupabaseMode()) {
                         void refreshDownloadedStats(activeEvent.eventId);
                       }
@@ -1561,7 +1636,9 @@ function MainApp() {
                 onImportParticipants={async (rows: CsvParticipantInput[], onProgress) => {
                   const res = await importParticipantsBatch(activeEvent.eventId, rows, onProgress);
                   setCursorStack([null]);
-                  await loadPage(activeEvent.eventId, tableFilter, null, 1);
+                  setIsSearchActive(false);
+                  setActiveSearchQuery('');
+                  await loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize);
                   await refreshDownloadedStats(activeEvent.eventId);
                   setStatusBanner(
                     `Impor selesai: ${res.imported.toLocaleString('id-ID')} sertifikat disimpan (${res.skipped} dilewati).`

@@ -1,9 +1,7 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   Download,
   FileSpreadsheet,
@@ -15,14 +13,17 @@ import {
   Search,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import type { CsvParticipantInput, EventDoc, Participant } from '../types';
 import {
   mapCertificateSpreadsheetRow,
   resolveCertificateBarcodeValue,
 } from '../lib/certificateUtils';
+import { paginateArray } from '../lib/listPagination';
 import { parseSpreadsheetFile } from '../lib/spreadsheetParser';
 import { buildCertificatesXlsxBytes, triggerXlsxDownload } from '../lib/xlsxExporter';
+import { PaginationBar } from './PaginationBar';
 
 export type ParticipantFilter = 'all' | 'queue' | 'pending' | 'printed' | 'downloaded';
 
@@ -33,16 +34,20 @@ interface ParticipantTableProps {
   items: Participant[];
   filter: ParticipantFilter;
   pageNumber: number;
+  pageSize: number;
+  totalItemsCount: number | null;
   hasMore: boolean;
+  supportsDirectPageJump: boolean;
   isLoading: boolean;
   isAdmin: boolean;
   onChangeFilter: (next: ParticipantFilter) => void;
-  onNextPage: () => void;
-  onPrevPage: () => void;
+  onGoToPage: (page: number) => void;
+  onChangePageSize: (nextSize: number) => void;
   onRefresh: () => void;
   onSearchServer: (text: string) => Promise<void>;
   onClearSearch: () => void;
   isSearchActive: boolean;
+  activeSearchQuery?: string;
   onSelectForPrint: (participant: Participant) => void;
   onOpenBarcodeCard: (participants: Participant[]) => void;
   onRequestResetStatus: (participant: Participant) => void;
@@ -65,16 +70,20 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   items,
   filter,
   pageNumber,
+  pageSize,
+  totalItemsCount,
   hasMore,
+  supportsDirectPageJump,
   isLoading,
   isAdmin,
   onChangeFilter,
-  onNextPage,
-  onPrevPage,
+  onGoToPage,
+  onChangePageSize,
   onRefresh,
   onSearchServer,
   onClearSearch,
   isSearchActive,
+  activeSearchQuery = '',
   onSelectForPrint,
   onOpenBarcodeCard,
   onRequestResetStatus,
@@ -87,16 +96,54 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   isExporting = false,
 }) => {
   const [queryText, setQueryText] = useState('');
+  const [searchPage, setSearchPage] = useState(1);
   const [seedingDemo, setSeedingDemo] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const tableSectionRef = useRef<HTMLDivElement | null>(null);
 
   const total = Math.max(0, event.totalParticipants);
   const printed = Math.max(0, event.printedCount);
   const pending = Math.max(0, total - printed);
   const downloaded = Math.max(downloadedCount, event.downloadedCount);
+
+  useEffect(() => {
+    setSearchPage(1);
+  }, [activeSearchQuery, filter, pageSize, isSearchActive]);
+
+  const filteredSearchItems = useMemo(() => {
+    if (!isSearchActive) return [];
+    if (filter === 'all') return items;
+    return items.filter((p) => {
+      if (filter === 'printed') return p.isPrinted;
+      if (filter === 'pending') return !p.isPrinted;
+      if (filter === 'downloaded') return p.isDownloaded;
+      if (filter === 'queue') return p.printQueueStatus === 'waiting';
+      return true;
+    });
+  }, [isSearchActive, items, filter]);
+
+  const searchPaginated = useMemo(
+    () => paginateArray(filteredSearchItems, searchPage, pageSize),
+    [filteredSearchItems, searchPage, pageSize]
+  );
+
+  const displayedItems = isSearchActive ? searchPaginated.items : items;
+
+  const fallbackBrowseTotal = useMemo(() => {
+    if (filter === 'printed') return printed;
+    if (filter === 'pending') return pending;
+    if (filter === 'downloaded') return downloaded;
+    if (filter === 'queue') return queueCount;
+    return total;
+  }, [filter, printed, pending, downloaded, queueCount, total]);
+
+  const effectiveBrowseTotal =
+    typeof totalItemsCount === 'number'
+      ? totalItemsCount
+      : Math.max(fallbackBrowseTotal, (pageNumber - 1) * pageSize + items.length);
 
   const handleSearchSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -105,7 +152,14 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
       onClearSearch();
       return;
     }
+    setSearchPage(1);
     await onSearchServer(cleaned);
+  };
+
+  const handleClearSearchClick = () => {
+    setQueryText('');
+    setSearchPage(1);
+    onClearSearch();
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -149,7 +203,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Data Sertifikat</h1>
           <p className="mt-1 text-sm text-slate-600">
-            Menampilkan 50 sertifikat per halaman (ekspor &amp; impor berisi daftar lengkap seluruh sertifikat).
+            Menampilkan {pageSize} sertifikat per halaman (ekspor &amp; impor berisi daftar lengkap seluruh sertifikat).
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -160,14 +214,14 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
             onChange={(e) => void handleImportFile(e)}
             className="hidden"
           />
-          {items.length > 0 && (
+          {displayedItems.length > 0 && (
             <button
               type="button"
-              onClick={() => onOpenBarcodeCard(items)}
+              onClick={() => onOpenBarcodeCard(displayedItems)}
               className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white active:border-[#1E3A5F] whitespace-nowrap shrink-0"
             >
               <QrCode className="h-4 w-4" aria-hidden="true" />
-              Kartu Barcode ({items.length})
+              Kartu Barcode ({displayedItems.length})
             </button>
           )}
           {isAdmin && onImportParticipants && (
@@ -278,8 +332,11 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
       </div>
 
       {/* Search & Filter Toolbar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <form onSubmit={(e) => void handleSearchSubmit(e)} className="flex w-full gap-2 sm:max-w-md">
+      <div
+        ref={tableSectionRef}
+        className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"
+      >
+        <form onSubmit={(e) => void handleSearchSubmit(e)} className="flex w-full gap-2 lg:max-w-lg">
           <div className="relative flex-1">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
@@ -288,11 +345,30 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
             <input
               type="text"
               value={queryText}
-              onChange={(e) => setQueryText(e.target.value)}
-              placeholder="Cari kode barcode tepat atau awalan nama…"
-              className="h-10 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E3A5F] focus:outline-none"
-              aria-label="Cari peserta"
+              onChange={(e) => {
+                const val = e.target.value;
+                setQueryText(val);
+                if (!val.trim() && isSearchActive) {
+                  onClearSearch();
+                }
+              }}
+              placeholder="Cari Kode, No. Sertifikat, Nama, Instansi, Kategori, Juara…"
+              className={`h-10 w-full rounded-lg border border-slate-300 bg-white pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E3A5F] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/15 sm:text-sm ${
+                queryText ? 'pr-9' : 'pr-3'
+              }`}
+              aria-label="Cari sertifikat peserta"
             />
+            {queryText && (
+              <button
+                type="button"
+                onClick={handleClearSearchClick}
+                aria-label="Hapus pencarian sertifikat"
+                title="Hapus pencarian"
+                className="absolute right-2 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
           </div>
           <button
             type="submit"
@@ -303,11 +379,8 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
           {isSearchActive && (
             <button
               type="button"
-              onClick={() => {
-                setQueryText('');
-                onClearSearch();
-              }}
-              className="inline-flex h-10 items-center justify-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              onClick={handleClearSearchClick}
+              className="inline-flex h-10 items-center justify-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
               Reset
             </button>
@@ -327,12 +400,9 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
             <button
               key={item.id}
               type="button"
-              onClick={() => {
-                setQueryText('');
-                onChangeFilter(item.id);
-              }}
+              onClick={() => onChangeFilter(item.id)}
               className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                filter === item.id && !isSearchActive
+                filter === item.id
                   ? 'bg-[#1E3A5F] text-white shadow-sm'
                   : 'text-slate-600 hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white'
               }`}
@@ -343,6 +413,32 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
         </div>
       </div>
 
+      {!isLoading && isSearchActive && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#1E3A5F]/20 bg-[#1E3A5F]/5 px-3.5 py-2 text-xs text-slate-700">
+          <p>
+            Hasil pencarian{' '}
+            {activeSearchQuery ? (
+              <>
+                untuk <strong className="text-[#1E3A5F]">"{activeSearchQuery}"</strong>
+              </>
+            ) : null}
+            :{' '}
+            <strong className="font-mono text-slate-900 tabular-nums">
+              {filteredSearchItems.length.toLocaleString('id-ID')}
+            </strong>{' '}
+            sertifikat ditemukan
+            {filter !== 'all' ? ' (pada filter aktif)' : ''}.
+          </p>
+          <button
+            type="button"
+            onClick={handleClearSearchClick}
+            className="font-semibold text-[#1E3A5F] hover:underline"
+          >
+            Tampilkan semua halaman
+          </button>
+        </div>
+      )}
+
       {/* Data Grid */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
         {isLoading ? (
@@ -351,7 +447,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
               <div key={i} className="h-10 animate-pulse rounded-md bg-slate-100" />
             ))}
           </div>
-        ) : items.length === 0 ? (
+        ) : displayedItems.length === 0 ? (
           <div className="px-6 py-12 text-center">
             <p className="text-sm font-medium text-slate-700">
               {total === 0
@@ -396,7 +492,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
           <>
             {/* Mobile & Tablet (< lg): distinct bordered card per participant, zero horizontal scroll */}
             <div className="space-y-3 bg-slate-100/90 p-2.5 sm:p-3.5 lg:hidden">
-              {items.map((p) => (
+              {displayedItems.map((p) => (
                 <article
                   key={p.barcodeKey}
                   className="space-y-3 rounded-xl border border-slate-300 bg-white p-3.5 shadow-xs transition-shadow hover:border-slate-400 hover:shadow-sm sm:p-4"
@@ -521,7 +617,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {items.map((p) => (
+                {displayedItems.map((p) => (
                   <tr key={p.barcodeKey} className="odd:bg-white even:bg-slate-50/60 transition-colors hover:bg-slate-100/80">
                     <td className="px-4 py-3 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
                       {resolveCertificateBarcodeValue(p)}
@@ -651,30 +747,40 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
         )}
 
         {/* Pagination footer */}
-        {!isSearchActive && (pageNumber > 1 || hasMore) && (
-          <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
-            <span className="font-mono tabular-nums">Halaman {pageNumber}</span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onPrevPage}
-                disabled={pageNumber <= 1 || isLoading}
-                className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-3 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                Sebelumnya
-              </button>
-              <button
-                type="button"
-                onClick={onNextPage}
-                disabled={!hasMore || isLoading}
-                className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-3 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-              >
-                Berikutnya
-                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
+        {isSearchActive ? (
+          <PaginationBar
+            currentPage={searchPaginated.meta.currentPage}
+            pageSize={pageSize}
+            totalItems={filteredSearchItems.length}
+            itemLabel="hasil sertifikat"
+            accent="navy"
+            isLoading={isLoading}
+            supportsDirectPageJump={true}
+            onPageChange={(next) => {
+              setSearchPage(next);
+              tableSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }}
+            onPageSizeChange={(nextSize) => {
+              setSearchPage(1);
+              onChangePageSize(nextSize);
+            }}
+          />
+        ) : (
+          <PaginationBar
+            currentPage={pageNumber}
+            pageSize={pageSize}
+            totalItems={effectiveBrowseTotal}
+            itemLabel="sertifikat"
+            accent="navy"
+            isLoading={isLoading}
+            supportsDirectPageJump={supportsDirectPageJump}
+            hasMoreOverride={hasMore}
+            onPageChange={(next) => {
+              onGoToPage(next);
+              tableSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }}
+            onPageSizeChange={onChangePageSize}
+          />
         )}
       </div>
     </div>

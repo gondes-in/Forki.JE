@@ -52,11 +52,13 @@ import {
   normalizeForkiPhotoUrl,
 } from '../lib/forkiMemberUtils';
 import { loadOrientedPhotoDataUrl } from '../lib/imageCompress';
+import { matchesForkiMemberSearch, paginateArray } from '../lib/listPagination';
 import { triggerXlsxDownload } from '../lib/xlsxExporter';
 import { ForkiMemberAvatar, setForkiMemberPhotoCache } from './ForkiMemberAvatar';
 import { ForkiMemberCard } from './ForkiMemberCard';
 import { ForkiPhotoCropModal } from './ForkiPhotoCropModal';
 import { ForkiRecapPrintModal } from './ForkiRecapPrintModal';
+import { PaginationBar } from './PaginationBar';
 
 interface ForkiMembersPanelProps {
   frontTemplateUrl?: string | null;
@@ -99,6 +101,8 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
   const [selectedKecamatan, setSelectedKecamatan] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<'all' | 'aktif' | 'nonaktif'>('all');
   const [searchText, setSearchText] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(25);
 
   // Edit modal
   const [formOpen, setFormOpen] = useState(false);
@@ -121,13 +125,14 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
   const [exporting, setExporting] = useState(false);
   const [renumbering, setRenumbering] = useState(false);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const listSectionRef = useRef<HTMLDivElement | null>(null);
 
   const reloadMembers = useCallback(async () => {
     setIsLoading(true);
     setErrorMsg(null);
     try {
       const [rows, count] = await Promise.all([
-        fetchAllForkiMembers(2000),
+        fetchAllForkiMembers(10000),
         fetchForkiMembersCount(),
       ]);
       setAllMembers(rows);
@@ -198,7 +203,6 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
   }, [allMembers]);
 
   const filteredMembers = useMemo(() => {
-    const q = searchText.trim().toLowerCase();
     return allMembers.filter((m) => {
       if (statusFilter !== 'all' && getEffectiveForkiStatus(m) !== statusFilter) return false;
       if (
@@ -210,13 +214,31 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
       if (selectedKecamatan !== 'ALL' && extractKecamatan(m.address) !== selectedKecamatan) {
         return false;
       }
-      if (q) {
-        const hay = `${m.memberId} ${m.name} ${m.perguruan} ${m.address} ${m.ttl}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
+      return matchesForkiMemberSearch(m, searchText);
     });
   }, [allMembers, statusFilter, selectedPerguruan, selectedKecamatan, searchText]);
+
+  // Reset to page 1 whenever search text, filters, or page size change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchText, selectedPerguruan, selectedKecamatan, statusFilter, pageSize]);
+
+  const { items: pagedMembers, meta: paginationMeta } = useMemo(
+    () => paginateArray(filteredMembers, currentPage, pageSize),
+    [filteredMembers, currentPage, pageSize]
+  );
+
+  // Keep state synchronized if deletions shrink totalPages below currentPage
+  useEffect(() => {
+    if (paginationMeta.currentPage !== currentPage) {
+      setCurrentPage(paginationMeta.currentPage);
+    }
+  }, [paginationMeta.currentPage, currentPage]);
+
+  const handlePageChange = (nextPage: number) => {
+    setCurrentPage(nextPage);
+    listSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
 
   const hasActiveFilter =
     selectedPerguruan !== 'ALL' ||
@@ -231,6 +253,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
+    setCurrentPage(1);
   };
 
   const resetFilters = () => {
@@ -238,6 +261,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     setSelectedPerguruan('ALL');
     setSelectedKecamatan('ALL');
     setStatusFilter('all');
+    setCurrentPage(1);
   };
 
   const openEditModal = async (member: ForkiMember) => {
@@ -743,8 +767,8 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
       )}
 
       {/* Search & Cross-Filter Toolbar */}
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <form onSubmit={handleSearch} className="flex flex-1 gap-2 lg:max-w-sm">
+      <div ref={listSectionRef} className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <form onSubmit={handleSearch} className="flex flex-1 gap-2 lg:max-w-md">
           <div className="relative flex-1">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
@@ -754,10 +778,30 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
               type="text"
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
-              placeholder="Cari No. Regestrasi, Nama, atau Alamat…"
-              className="h-10 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-xs text-slate-900 focus:border-[#1E3A5F] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/15"
+              placeholder="Cari Nama, No. Regestrasi, #No. Urut, Perguruan, Alamat…"
+              aria-label="Cari anggota"
+              className={`h-10 w-full rounded-lg border border-slate-300 bg-white pl-9 text-xs text-slate-900 focus:border-[#7D0606] focus:outline-none focus:ring-2 focus:ring-[#7D0606]/15 ${
+                searchText ? 'pr-9' : 'pr-3'
+              }`}
             />
+            {searchText && (
+              <button
+                type="button"
+                onClick={() => setSearchText('')}
+                aria-label="Hapus kata kunci pencarian"
+                title="Hapus pencarian"
+                className="absolute right-2 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
           </div>
+          <button
+            type="submit"
+            className="inline-flex h-10 shrink-0 items-center justify-center rounded-lg bg-[#7D0606] px-3.5 text-xs font-semibold text-white hover:bg-[#5C0404] active:bg-[#420202]"
+          >
+            Cari
+          </button>
         </form>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -822,13 +866,41 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
         </div>
       </div>
 
-      {hasActiveFilter && (
-        <p className="text-xs text-slate-600">
-          Menampilkan <strong className="font-mono text-slate-900 tabular-nums">{filteredMembers.length}</strong>{' '}
-          dari <strong className="font-mono text-slate-900 tabular-nums">{allMembers.length}</strong> atlet
-          {selectedPerguruan !== 'ALL' ? ` · Perguruan: ${selectedPerguruan}` : ''}
-          {selectedKecamatan !== 'ALL' ? ` · Kecamatan: ${selectedKecamatan}` : ''}
-        </p>
+      {!isLoading && filteredMembers.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+          <p>
+            {hasActiveFilter ? (
+              <>
+                Ditemukan{' '}
+                <strong className="font-mono text-slate-900 tabular-nums">
+                  {filteredMembers.length.toLocaleString('id-ID')}
+                </strong>{' '}
+                dari{' '}
+                <strong className="font-mono text-slate-900 tabular-nums">
+                  {allMembers.length.toLocaleString('id-ID')}
+                </strong>{' '}
+                atlet
+                {selectedPerguruan !== 'ALL' ? ` · Perguruan: ${selectedPerguruan}` : ''}
+                {selectedKecamatan !== 'ALL' ? ` · Kecamatan: ${selectedKecamatan}` : ''}
+                {searchText.trim() ? ` · Kata kunci: "${searchText.trim()}"` : ''}
+              </>
+            ) : (
+              <>
+                Menampilkan halaman{' '}
+                <strong className="font-mono text-slate-900 tabular-nums">
+                  {paginationMeta.currentPage}
+                </strong>{' '}
+                dari{' '}
+                <strong className="font-mono text-slate-900 tabular-nums">
+                  {paginationMeta.totalPages}
+                </strong>{' '}
+                ({paginationMeta.displayStart.toLocaleString('id-ID')}–
+                {paginationMeta.displayEnd.toLocaleString('id-ID')} dari{' '}
+                {filteredMembers.length.toLocaleString('id-ID')} atlet)
+              </>
+            )}
+          </p>
+        </div>
       )}
 
       {errorMsg && (
@@ -918,8 +990,9 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
           <>
             {/* Mobile & Tablet (< lg): distinct bordered card per member, zero horizontal scroll */}
             <div className="space-y-3 bg-slate-100/90 p-2.5 sm:p-3.5 lg:hidden">
-              {filteredMembers.map((m, idx) => {
+              {pagedMembers.map((m, idx) => {
                 const statusInfo = getForkiStatusInfo(m);
+                const fallbackSeq = paginationMeta.startIndex + idx + 1;
                 return (
                 <article
                   key={m.memberKey}
@@ -935,7 +1008,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                       <div className="flex flex-wrap items-start justify-between gap-1.5">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700 tabular-nums">
-                            #{m.noUrut > 0 ? m.noUrut : idx + 1}
+                            #{m.noUrut > 0 ? m.noUrut : fallbackSeq}
                           </span>
                           <span className="font-mono text-xs font-bold text-[#7D0606]">
                             {m.memberId}
@@ -1059,15 +1132,16 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {filteredMembers.map((m, idx) => {
+                  {pagedMembers.map((m, idx) => {
                     const statusInfo = getForkiStatusInfo(m);
+                    const fallbackSeq = paginationMeta.startIndex + idx + 1;
                     return (
                     <tr
                       key={m.memberKey}
                       className="align-top odd:bg-white even:bg-slate-50/60 transition-colors hover:bg-slate-100/80"
                     >
                       <td className="px-2.5 py-3.5 text-center font-mono font-semibold text-slate-600 tabular-nums">
-                        {m.noUrut > 0 ? m.noUrut : idx + 1}
+                        {m.noUrut > 0 ? m.noUrut : fallbackSeq}
                       </td>
                       <td className="px-3 py-3.5 break-words">
                         <div className="flex items-start gap-3">
@@ -1157,6 +1231,20 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                 </tbody>
               </table>
             </div>
+
+            <PaginationBar
+              currentPage={paginationMeta.currentPage}
+              pageSize={pageSize}
+              totalItems={filteredMembers.length}
+              itemLabel="atlet"
+              accent="crimson"
+              isLoading={isLoading}
+              onPageChange={handlePageChange}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize);
+                setCurrentPage(1);
+              }}
+            />
           </>
         )}
       </div>

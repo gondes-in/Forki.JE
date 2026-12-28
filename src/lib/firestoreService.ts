@@ -47,6 +47,7 @@ import type {
 } from '../types';
 import { DEFAULT_CERT_CONFIG } from './certificateRenderer';
 import { buildCertificatesCsvText } from './certificateUtils';
+import { matchesParticipantSearch } from './listPagination';
 
 export function formatIndonesianTimestamp(date: Date | null | undefined): string {
   if (!date) return '';
@@ -861,29 +862,32 @@ export async function fetchParticipantsPage(
   items: Participant[];
   lastCursor: QueryDocumentSnapshot | null;
   hasMore: boolean;
+  totalCount?: number;
 }> {
   const pageSize = options.pageSize ?? 50;
   if (isSupabaseMode()) {
     const token = getSupabaseSessionToken();
-    if (!token) return { items: [], lastCursor: null, hasMore: false };
-    const res = await callSupabaseRpc<{ items?: Array<Record<string, unknown>>; hasMore?: boolean }>(
-      'forki_certificates_list',
-      {
-        p_token: token,
-        p_filter: options.filter || 'all',
-        p_limit: pageSize,
-        p_offset: options.offset ?? 0,
-      }
-    );
+    if (!token) return { items: [], lastCursor: null, hasMore: false, totalCount: 0 };
+    const res = await callSupabaseRpc<{
+      items?: Array<Record<string, unknown>>;
+      hasMore?: boolean;
+      total?: number;
+    }>('forki_certificates_list', {
+      p_token: token,
+      p_filter: options.filter || 'all',
+      p_limit: pageSize,
+      p_offset: options.offset ?? 0,
+    });
     const items = (res?.items || []).map((r) => mapParticipantDoc(String(r.barcodeKey || ''), r));
     return {
       items,
       lastCursor: null,
       hasMore: Boolean(res?.hasMore),
+      totalCount: typeof res?.total === 'number' ? res.total : undefined,
     };
   }
   if (!db) {
-    return { items: [], lastCursor: null, hasMore: false };
+    return { items: [], lastCursor: null, hasMore: false, totalCount: 0 };
   }
   const path = `events/${eventId}/participants`;
   try {
@@ -924,6 +928,68 @@ export async function fetchParticipantsPage(
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
+}
+
+/**
+ * Multi-field certificate search for Admin:
+ * checks exact barcode/code lookup + server substring/prefix search,
+ * and falls back to multi-field scanning (category, award, eventName, multi-word queries) when needed.
+ */
+export async function searchParticipantsSmart(
+  eventId: string,
+  searchText: string,
+  maxFallbackScan = 3000
+): Promise<Participant[]> {
+  const cleaned = searchText.trim();
+  if (!cleaned) return [];
+
+  const [exact, serverMatches] = await Promise.all([
+    lookupParticipantByBarcode(eventId, cleaned).catch(() => null),
+    searchParticipantsByName(eventId, cleaned, 200).catch(() => []),
+  ]);
+
+  const merged = new Map<string, Participant>();
+  if (exact) merged.set(exact.barcodeKey, exact);
+  for (const m of serverMatches) {
+    if (!merged.has(m.barcodeKey)) {
+      merged.set(m.barcodeKey, m);
+    }
+  }
+
+  if (merged.size > 0) {
+    return Array.from(merged.values());
+  }
+
+  // Fallback multi-field scan (handles category, award, eventName, or multi-token queries)
+  const collected: Participant[] = [];
+  let cursor: QueryDocumentSnapshot | null = null;
+  let offset = 0;
+  const BATCH = 500;
+
+  while (collected.length < maxFallbackScan) {
+    const page = await fetchParticipantsPage(eventId, {
+      filter: 'all',
+      pageSize: BATCH,
+      cursor,
+      offset,
+    });
+    for (const item of page.items) {
+      if (matchesParticipantSearch(item, cleaned)) {
+        collected.push(item);
+      }
+    }
+    if (!page.hasMore || page.items.length === 0) break;
+    if (isSupabaseMode()) {
+      offset += BATCH;
+      if (offset >= maxFallbackScan) break;
+    } else if (page.lastCursor) {
+      cursor = page.lastCursor;
+    } else {
+      break;
+    }
+  }
+
+  return collected;
 }
 
 /**
