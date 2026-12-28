@@ -1,0 +1,106 @@
+=============================================================================
+PANDUAN MENERAPKAN PERUBAHAN KE REPO UTAMA FORKI JEPARA
+=============================================================================
+
+File ini berisi panduan lengkap untuk mengirim pembaruan dari fork Anda ke
+repo milik pemilik utama, termasuk contoh pesan yang siap dikirim (WhatsApp
+atau deskripsi Pull Request di GitHub).
+
+-----------------------------------------------------------------------------
+A. RINGKASAN PERUBAHAN
+-----------------------------------------------------------------------------
+1. Logo resmi FORKI ditampilkan di halaman awal, sidebar, dan menu mobile,
+   serta nama aplikasi diubah menjadi "FORKI JEPARA" dengan font serif yang
+   menyerupai logo.
+2. Struktur menu admin dirapikan menjadi 4 kelompok utama:
+   - FORKI JEPARA (Data Anggota, Input & Kartu)
+   - Sertifikat Lomba (Antrian Cetak, Scan & Cetak, Data Sertifikat)
+   - Template (Kartu Anggota, Sertifikat — menu tersendiri)
+   - Pengaturan Sistem (QR & Acara, Akun Admin & Password, Database & Backup)
+3. Foto profil admin default (ikon avatar kosongan statis) ditambahkan tanpa
+   mengubah struktur tabel akun admin.
+4. Perbaikan tombol Keluar ganda dan perbaikan error mode Supabase ketika
+   Firebase tidak aktif.
+5. Animasi halus dengan Motion & Lenis (smooth scroll).
+6. Template Sertifikat diperjelas: ditambahkan input contoh Nama Peserta &
+   Nomor Sertifikat untuk pratinjau langsung, serta slider Posisi Nomor (Y)
+   dan Ukuran Nomor (termasuk dukungan template gambar kustom).
+7. Portal Peserta -> tab Sertifikat Lomba sekarang bisa dicari lewat:
+   - Nama Lengkap (bawaan) + filter opsional Asal Instansi / Perguruan
+   - Kode / No. Sertifikat (dengan tombol Scan kamera)
+   Jika ditemukan lebih dari 1 sertifikat, peserta dapat memilih miliknya
+   dari daftar hasil.
+8. File tambahan database:
+   - public/schema_certificates.sql (skrip SQL murni)
+   - public/schema_certificates.txt (skrip SQL + panduan langkah-langkah)
+   Catatan: Skrip ini HANYA MENAMBAH tabel & fungsi baru untuk sertifikat,
+   TIDAK mengubah/menghapus data anggota, foto, admin, maupun pengaturan lama.
+
+-----------------------------------------------------------------------------
+B. LANGKAH UNTUK ANDA (PENGIRIM PERUBAHAN)
+-----------------------------------------------------------------------------
+1. Di Google AI Studio, klik panel/tombol GitHub lalu push (sinkronkan)
+   seluruh perubahan terbaru ke repo fork GitHub Anda.
+2. Buka repo fork Anda di GitHub melalui browser.
+3. Klik menu "Contribute" -> "Open pull request" (atau tab "Pull requests" ->
+   "New pull request") menuju repo milik pemilik utama.
+4. Salin judul dan isi pesan pada bagian D di bawah sebagai deskripsi PR.
+5. Klik "Create pull request", lalu kirimkan tautan PR (atau pesan WhatsApp)
+   kepada pemilik utama.
+
+Alternatif tanpa Pull Request:
+- Bagikan link aplikasi/remix dari Google AI Studio kepada pemilik utama,
+  lalu minta beliau tetap menjalankan public/schema_certificates.txt di
+  Supabase miliknya.
+
+-----------------------------------------------------------------------------
+C. LANGKAH UNTUK PEMILIK REPO UTAMA
+-----------------------------------------------------------------------------
+1. Buka Pull Request yang dikirim di GitHub, periksa perubahannya, lalu klik
+   "Merge pull request" -> "Confirm merge".
+2. Di Google AI Studio, sinkronkan / pull / impor ulang repo terbaru agar
+   seluruh pembaruan tampilan & fitur masuk ke project utama.
+3. PENTING (Update Database Supabase — cukup 1 kali):
+   a. Buka https://supabase.com/dashboard -> pilih project FORKI JEPARA.
+   b. Buka menu "SQL Editor" -> klik "New query".
+   c. Buka file public/schema_certificates.txt, salin SELURUH isinya
+      (Ctrl+A lalu Ctrl+C), tempel (Ctrl+V) ke editor Supabase.
+   d. Klik "Run" (pastikan muncul status hijau "Success. No rows returned").
+   Catatan: Tidak perlu mengubah config.json maupun tabel lama.
+4. Uji coba:
+   - Buka Portal Peserta -> tab Sertifikat Lomba -> coba cari berdasarkan
+     Nama Lengkap dan opsi Kode / No. Sertifikat.
+   - Buka Dashboard Admin -> Template -> Sertifikat -> coba ubah posisi
+     nomor sertifikat & simpan.
+5. Publish/deploy ulang aplikasi agar versi terbaru aktif untuk peserta.
+
+-----------------------------------------------------------------------------
+D. CONTOH PESAN SIAP KIRIM (WHATSAPP / DESKRIPSI PR GITHUB)
+-----------------------------------------------------------------------------
+Judul PR:
+Pembaruan UI FORKI JEPARA, Template Sertifikat, dan Cek Sertifikat via Nama Lengkap
+
+Isi Pesan:
+Halo, saya sudah menyiapkan pembaruan untuk aplikasi FORKI JEPARA lewat
+Pull Request di GitHub (silakan cek tab Pull Requests pada repo utama).
+
+Ringkasan pembaruan:
+- Penambahan logo resmi FORKI & penyeragaman nama/font "FORKI JEPARA".
+- Perapian menu admin (menu Template dipisah tersendiri & tiap pengaturan
+  punya halaman masing-masing) serta avatar profil admin default.
+- Perbaikan error mode Supabase & penambahan animasi halus (Motion + Lenis).
+- Perbaikan Template Sertifikat (pratinjau contoh Nama Peserta & Nomor
+  Sertifikat + slider posisi & ukuran nomor sertifikat).
+- Fitur cek Sertifikat Lomba lewat Nama Lengkap (+ filter opsional Asal
+  Instansi) dan tetap mendukung Kode/No. Sertifikat + Scan QR.
+
+Langkah setelah Merge PR:
+1. Sinkronkan/impor ulang repo terbaru di Google AI Studio.
+2. Buka file `public/schema_certificates.txt`, salin semua isinya ke
+   Supabase -> SQL Editor -> New query, lalu klik Run (aman, hanya menambah
+   tabel/fungsi sertifikat baru tanpa mengubah data anggota atau admin lama).
+3. Publish/deploy ulang aplikasinya.
+
+Panduan lengkap juga sudah tersedia di `public/PANDUAN_UPDATE_REPO_UTAMA.txt`
+dan `public/schema_certificates.txt`. Terima kasih!
+=============================================================================
