@@ -176,8 +176,8 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
           className="mb-7 flex flex-col items-center text-center"
         >
           <motion.img
-            src="/assets/aistudio/GKV106_Federasi_Olahraga_Karate-Do_Indonesia__FORKI_-logobase.net_84a96578.png"
-            alt="Logo FORKI - Federasi Olahraga Karate-Do Indonesia"
+            src="/assets/aistudio/1000000352_bf104512.png"
+            alt="Logo FORKI JEPARA"
             initial={{ scale: 0.88, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
@@ -412,8 +412,8 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
           </button>
 
           <img
-            src="/assets/aistudio/GKV106_Federasi_Olahraga_Karate-Do_Indonesia__FORKI_-logobase.net_84a96578.png"
-            alt="Logo FORKI"
+            src="/assets/aistudio/1000000352_bf104512.png"
+            alt="Logo FORKI JEPARA"
             className="mb-3 h-16 w-auto object-contain drop-shadow-sm"
           />
           <h2 className="font-[family-name:var(--font-brand)] text-3xl font-extrabold tracking-[0.06em] text-[#1E3A5F] sm:text-4xl">

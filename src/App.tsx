@@ -1204,8 +1204,8 @@ function MainApp() {
         <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
           <div className="flex h-16 items-center gap-2.5 border-b border-slate-200 px-5">
             <img
-              src="/assets/aistudio/GKV106_Federasi_Olahraga_Karate-Do_Indonesia__FORKI_-logobase.net_84a96578.png"
-              alt="Logo FORKI"
+              src="/assets/aistudio/1000000352_bf104512.png"
+              alt="Logo FORKI JEPARA"
               className="h-8 w-auto shrink-0 object-contain"
             />
             <span className="font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] text-[#1E3A5F] whitespace-nowrap">
@@ -1268,8 +1268,8 @@ function MainApp() {
               <div className="flex h-16 items-center justify-between border-b border-slate-200 px-5">
                 <div className="flex items-center gap-2.5">
                   <img
-                    src="/assets/aistudio/GKV106_Federasi_Olahraga_Karate-Do_Indonesia__FORKI_-logobase.net_84a96578.png"
-                    alt="Logo FORKI"
+                    src="/assets/aistudio/1000000352_bf104512.png"
+                    alt="Logo FORKI JEPARA"
                     className="h-8 w-auto shrink-0 object-contain"
                   />
                   <span className="font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] text-[#1E3A5F] whitespace-nowrap">

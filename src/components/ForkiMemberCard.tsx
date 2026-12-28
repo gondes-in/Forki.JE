@@ -4,7 +4,7 @@ import type { ForkiMember } from '../types';
 import { getForkiStatusInfo, normalizeForkiPhotoUrl } from '../lib/forkiMemberUtils';
 import { computeAutoCropRect, FORKI_PHOTO_FOCUS_Y } from '../lib/imageCompress';
 
-export const FORKI_CARD_TEMPLATE_URL = '/assets/aistudio/IMG-20261227-WA0002_c24ecc35.jpg';
+export const FORKI_CARD_TEMPLATE_URL = '/assets/forki-card-template-clean.jpg';
 export const FORKI_CARD_WIDTH = 1600;
 export const FORKI_CARD_HEIGHT = 1011;
 
@@ -173,6 +173,37 @@ async function renderForkiCardToPng(
   const photoSrc =
     member.photoDataUrl || (member.photoUrl ? normalizeForkiPhotoUrl(member.photoUrl) : '') || null;
 
+  const drawEmptyPhotoPlaceholder = () => {
+    const iconSize = 144;
+    const gap = 10;
+    const textH = 26;
+    const totalH = iconSize + gap + textH;
+    const topY = innerY + (innerH - totalH) / 2;
+    const scale = iconSize / 24;
+    const iconLeft = innerX + (innerW - iconSize) / 2;
+
+    ctx.save();
+    ctx.translate(iconLeft, topY);
+    ctx.scale(scale, scale);
+    ctx.strokeStyle = '#94A3B8';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.arc(12, 8, 5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(12, 21, 8, Math.PI, 0, false);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = '#64748B';
+    ctx.font = '700 25px "Plus Jakarta Sans", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText('FOTO ANGGOTA', innerX + innerW / 2, topY + iconSize + gap);
+  };
+
   if (photoSrc) {
     try {
       const photoImg = await loadImage(photoSrc);
@@ -196,33 +227,10 @@ async function renderForkiCardToPng(
         innerH
       );
     } catch {
-      ctx.fillStyle = '#E2E8F0';
-      ctx.beginPath();
-      ctx.arc(innerX + innerW / 2, innerY + innerH * 0.4, 72, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(innerX + innerW / 2, innerY + innerH * 0.85, 130, Math.PI, 0);
-      ctx.fill();
-      ctx.fillStyle = '#64748B';
-      ctx.font = 'bold 26px "Plus Jakarta Sans", Arial, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('FOTO ANGGOTA', innerX + innerW / 2, innerY + innerH * 0.9);
+      drawEmptyPhotoPlaceholder();
     }
   } else {
-    ctx.fillStyle = '#E2E8F0';
-    ctx.beginPath();
-    ctx.arc(innerX + innerW / 2, innerY + innerH * 0.4, 72, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(innerX + innerW / 2, innerY + innerH * 0.85, 130, Math.PI, 0);
-    ctx.fill();
-
-    ctx.fillStyle = '#64748B';
-    ctx.font = 'bold 28px "Plus Jakarta Sans", Arial, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('FOTO ANGGOTA', innerX + innerW / 2, innerY + innerH * 0.9);
+    drawEmptyPhotoPlaceholder();
   }
   ctx.restore();
 

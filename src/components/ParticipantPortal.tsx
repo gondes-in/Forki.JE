@@ -446,6 +446,11 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
         <div className="mx-auto flex h-16 max-w-4xl items-center justify-between gap-4 px-4 sm:px-6">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
+              <img
+                src="/assets/aistudio/1000000352_bf104512.png"
+                alt="Logo FORKI JEPARA"
+                className="h-7 w-auto shrink-0 object-contain"
+              />
               <span className="font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] whitespace-nowrap">
                 FORKI <span className="text-[#E3C16F]">JEPARA</span>
               </span>
