@@ -807,7 +807,61 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
             </div>
           )}
 
-          <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200">
+          {/* Mobile (< md): stacked cards, zero horizontal scroll */}
+          <div className="mt-4 divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white md:hidden">
+            {officers.length === 0 ? (
+              <p className="px-4 py-6 text-center text-xs text-slate-500">
+                Belum ada akun panitia. Tambahkan di form atas atau impor CSV.
+              </p>
+            ) : (
+              officers.map((o) => (
+                <div key={o.officerId} className="space-y-2.5 p-3.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-mono text-xs font-bold text-[#1E3A5F]">{o.officerId}</p>
+                      <p className="truncate text-sm font-semibold text-slate-900">
+                        {o.displayName}
+                      </p>
+                    </div>
+                    {o.active ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Aktif
+                      </span>
+                    ) : (
+                      <span className="shrink-0 text-[11px] font-semibold text-amber-700">
+                        Nonaktif
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onToggleOfficer(o, !o.active)}
+                      className={`rounded-md px-2.5 py-1.5 text-[11px] font-semibold ${
+                        o.active
+                          ? 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                          : 'bg-[#1E3A5F] text-white hover:bg-[#162C49]'
+                      }`}
+                    >
+                      {o.active ? 'Nonaktifkan' : 'Aktifkan'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteOfficer(o)}
+                      className="rounded-md border border-red-200 bg-white p-1.5 text-red-700 hover:bg-red-50"
+                      aria-label={`Hapus ${o.officerId}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Desktop (>= md): full-width table */}
+          <div className="mt-4 hidden overflow-x-auto rounded-lg border border-slate-200 md:block">
             <table className="w-full border-collapse text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
                 <tr>

@@ -477,7 +477,84 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
             {loadingAdmins && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />}
           </div>
 
-          <div className="overflow-x-auto rounded-lg border border-slate-200">
+          {/* Mobile (< md): stacked cards, zero horizontal scroll */}
+          <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white md:hidden">
+            {!isSupabaseMode() &&
+              [BOOTSTRAPPED_ADMIN_EMAIL, ...PASSWORD_ADMIN_EMAILS].map((email) => (
+                <div key={email} className="flex items-center justify-between gap-3 p-3.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <img
+                      src="/assets/admin-avatar.svg"
+                      alt=""
+                      className="h-8 w-8 shrink-0 rounded-full border border-slate-200 bg-slate-100 object-cover"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-slate-900">Admin Utama</p>
+                      <p className="truncate font-mono text-[11px] text-slate-500">{email}</p>
+                      <p className="text-[11px] font-semibold text-emerald-700">Aktif (Utama)</p>
+                    </div>
+                  </div>
+                  <span className="shrink-0 text-[11px] text-slate-400">Default</span>
+                </div>
+              ))}
+
+            {admins.map((acc) => (
+              <div key={acc.uid} className="space-y-2.5 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <img
+                      src="/assets/admin-avatar.svg"
+                      alt=""
+                      className="h-8 w-8 shrink-0 rounded-full border border-slate-200 bg-slate-100 object-cover"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-slate-900">
+                        {acc.displayName}
+                      </p>
+                      <p className="truncate font-mono text-[11px] text-slate-500">{acc.email}</p>
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 text-[11px] font-semibold ${
+                      acc.active ? 'text-emerald-700' : 'text-amber-700'
+                    }`}
+                  >
+                    {acc.active ? (acc.isRoot ? 'Aktif (Utama)' : 'Aktif') : 'Nonaktif'}
+                  </span>
+                </div>
+                {acc.isRoot ? (
+                  <p className="text-[11px] text-slate-400">Akun default</p>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleActive(acc)}
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      {acc.active ? 'Nonaktifkan' : 'Aktifkan'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onConfirmDelete(acc, async () => {
+                          await deleteRegisteredAdminRecord(acc.uid);
+                          setAdmins((prev) => prev.filter((item) => item.uid !== acc.uid));
+                          onStatusMessage(`Akses Admin ${acc.email} dihapus.`);
+                        })
+                      }
+                      className="inline-flex items-center rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                      aria-label={`Hapus akses Admin ${acc.email}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop (>= md): full-width table */}
+          <div className="hidden overflow-x-auto rounded-lg border border-slate-200 md:block">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-500">
                 <tr className="border-b border-slate-200">

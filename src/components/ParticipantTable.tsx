@@ -287,8 +287,113 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
+          <>
+            {/* Mobile & Tablet (< lg): stacked cards, zero horizontal scroll */}
+            <div className="divide-y divide-slate-100 lg:hidden">
+              {items.map((p) => (
+                <article key={p.barcodeKey} className="space-y-3 p-4 hover:bg-slate-50/70">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-mono text-[11px] font-semibold text-[#9A742B] tabular-nums">
+                        {p.barcode}
+                      </p>
+                      <h3 className="mt-0.5 text-sm font-bold leading-snug text-slate-900 break-words">
+                        {p.name}
+                      </h3>
+                      {(p.award || p.certificateNumber) && (
+                        <p className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums break-words">
+                          {[p.award, p.certificateNumber].filter(Boolean).join(' · ')}
+                        </p>
+                      )}
+                    </div>
+                    <div className="shrink-0">
+                      {p.printQueueStatus === 'waiting' ? (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-[#1E3A5F]/10 px-2 py-1 text-[10px] font-semibold text-[#1E3A5F]">
+                          <Clock className="h-3 w-3" aria-hidden="true" />
+                          Antrian
+                        </span>
+                      ) : p.isPrinted ? (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-700">
+                          <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                          Dicetak ({p.printCount}x)
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-700">
+                          <Clock className="h-3 w-3" aria-hidden="true" />
+                          Belum
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+                    <div className="min-w-0">
+                      <dt className="text-slate-400">Instansi &amp; Kategori</dt>
+                      <dd className="text-slate-700 break-words">
+                        {[p.institution, p.category].filter(Boolean).join(' · ') || '—'}
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-slate-400">Unduh PDF</dt>
+                      <dd className={p.isDownloaded ? 'font-semibold text-[#9A742B]' : 'text-slate-500'}>
+                        {p.isDownloaded ? `Sudah (${p.downloadCount}x)` : 'Belum'}
+                      </dd>
+                    </div>
+                    {(p.eventName || p.organizer) && (
+                      <div className="col-span-2 min-w-0">
+                        <dt className="text-slate-400">Event &amp; Penyelenggara</dt>
+                        <dd className="text-slate-700 break-words">
+                          {[p.eventName, p.organizer].filter(Boolean).join(' · ')}
+                        </dd>
+                      </div>
+                    )}
+                  </dl>
+
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => onSelectForPrint(p)}
+                      className="inline-flex h-8 items-center gap-1 rounded-md bg-[#1E3A5F] px-3 text-xs font-semibold text-white hover:bg-[#162C49]"
+                    >
+                      <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                      Cetak
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenBarcodeCard([p])}
+                      className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      aria-label={`Kartu barcode ${p.name}`}
+                    >
+                      <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+                      QR
+                    </button>
+                    {isAdmin && p.isPrinted && (
+                      <button
+                        type="button"
+                        onClick={() => onRequestResetStatus(p)}
+                        className="inline-flex h-8 items-center rounded-md border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        Reset
+                      </button>
+                    )}
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => onRequestDelete(p)}
+                        className="inline-flex h-8 items-center justify-center rounded-md border border-red-200 bg-white px-2.5 text-red-700 hover:bg-red-50"
+                        aria-label={`Hapus ${p.name}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+
+            {/* Desktop (>= lg): full-width table */}
+            <div className="hidden overflow-x-auto lg:block">
+              <table className="w-full border-collapse text-left text-sm">
               <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="px-4 py-3 whitespace-nowrap">Kode Barcode</th>
@@ -427,6 +532,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
               </tbody>
             </table>
           </div>
+          </>
         )}
 
         {/* Pagination footer */}
