@@ -533,7 +533,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
               </section>
             </div>
           ) : (
-            <div className="mx-auto max-w-2xl space-y-4">
+            <div className="mx-auto w-full min-w-0 max-w-2xl space-y-4">
               <button
                 type="button"
                 onClick={() => {
@@ -550,6 +550,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                 member={foundMember}
                 frontTemplateUrl={memberCardTemplates.frontDataUrl}
                 backTemplateUrl={memberCardTemplates.backDataUrl}
+                fitViewport
               />
             </div>
           )

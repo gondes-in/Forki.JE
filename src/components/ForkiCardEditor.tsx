@@ -185,9 +185,9 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
     <div className="space-y-6">
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         {/* Left: Manual Input Form + Photo Upload */}
-        <div className="space-y-5 xl:col-span-5">
+        <div className="min-w-0 space-y-5 xl:col-span-5">
           {/* Quick Load Existing Athlete from Database */}
-          <section className="rounded-xl border border-slate-200 bg-white p-5">
+          <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
             <h2 className="text-sm font-semibold text-slate-900">Muat dari Database (Opsional)</h2>
             <p className="mt-0.5 text-xs text-slate-500">
               Ambil data atlet yang sudah tersimpan untuk mengedit data atau mengunggah foto.
@@ -198,7 +198,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
                 value={lookupInput}
                 onChange={(e) => setLookupInput(e.target.value.toUpperCase())}
                 placeholder="Contoh: A.2026120001"
-                className="h-10 flex-1 rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs uppercase tracking-wider text-slate-900 placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 focus:border-[#7D0606] focus:outline-none focus:ring-2 focus:ring-[#7D0606]/15"
+                className="h-10 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs uppercase tracking-wider text-slate-900 placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 focus:border-[#7D0606] focus:outline-none focus:ring-2 focus:ring-[#7D0606]/15"
               />
               <button
                 type="submit"
@@ -539,8 +539,8 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
         </div>
 
         {/* Right: Live Dynamic Preview + Original Reference Template Photo */}
-        <div className="space-y-5 xl:col-span-7">
-          <section className="rounded-xl border border-slate-200 bg-white p-5">
+        <div className="min-w-0 space-y-5 xl:col-span-7">
+          <section className="overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">
@@ -560,6 +560,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
               backTemplateUrl={backTemplateUrl}
               showDownloadButton={true}
               showStatusCaption={true}
+              fitViewport
             />
           </section>
 

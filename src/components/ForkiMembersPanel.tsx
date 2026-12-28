@@ -1566,18 +1566,18 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Pratinjau Kartu Anggota Forki.JE"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2.5 sm:p-4"
         >
-          <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-slate-50 p-5 shadow-2xl">
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900">
-                Pratinjau Kartu Anggota — {previewMember.memberId}
+          <div className="max-h-[96dvh] w-full max-w-2xl min-w-0 overflow-y-auto overflow-x-hidden rounded-2xl bg-slate-50 p-3 shadow-2xl sm:p-5">
+            <div className="mb-2.5 flex items-center justify-between gap-2 sm:mb-4">
+              <h3 className="min-w-0 truncate text-xs font-bold text-slate-900 sm:text-sm">
+                Pratinjau KTA — {previewMember.memberId}
               </h3>
               <button
                 type="button"
                 onClick={() => setPreviewMember(null)}
                 aria-label="Tutup pratinjau kartu"
-                className="rounded-md p-1 text-slate-500 hover:bg-slate-200"
+                className="shrink-0 rounded-md p-1 text-slate-500 hover:bg-slate-200"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -1592,6 +1592,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                 member={previewMember}
                 frontTemplateUrl={frontTemplateUrl}
                 backTemplateUrl={backTemplateUrl}
+                fitViewport
               />
             )}
           </div>
