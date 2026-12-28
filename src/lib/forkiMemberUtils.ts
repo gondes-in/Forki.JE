@@ -180,6 +180,174 @@ export function normalizeForkiStatus(raw: unknown): ForkiMemberStatus {
   return 'aktif';
 }
 
+const MONTH_NAME_MAP: Record<string, number> = {
+  januari: 0,
+  jan: 0,
+  january: 0,
+  februari: 1,
+  pebruari: 1,
+  feb: 1,
+  february: 1,
+  maret: 2,
+  mar: 2,
+  march: 2,
+  april: 3,
+  apr: 3,
+  mei: 4,
+  may: 4,
+  juni: 5,
+  jun: 5,
+  june: 5,
+  juli: 6,
+  jul: 6,
+  july: 6,
+  agustus: 7,
+  agu: 7,
+  agt: 7,
+  aug: 7,
+  august: 7,
+  september: 8,
+  sep: 8,
+  sept: 8,
+  oktober: 9,
+  okt: 9,
+  oct: 9,
+  october: 9,
+  november: 10,
+  nopember: 10,
+  nov: 10,
+  nop: 10,
+  desember: 11,
+  des: 11,
+  dec: 11,
+  december: 11,
+};
+
+function makeSafeEndOfDay(year: number, monthIndex: number, day: number): Date | null {
+  if (!Number.isFinite(year) || year < 1900 || year > 2200) return null;
+  if (!Number.isFinite(monthIndex) || monthIndex < 0 || monthIndex > 11) return null;
+  const maxDay = new Date(year, monthIndex + 1, 0).getDate();
+  if (!Number.isFinite(day) || day < 1 || day > maxDay) return null;
+  return new Date(year, monthIndex, day, 23, 59, 59, 999);
+}
+
+/**
+ * Parse MASA BERLAKU text (e.g. "30 DESEMBER 2028", "01 JANUARI 2025", "2026-12-31",
+ * "31/12/2026", or "DESEMBER 2026") into a local Date set to end-of-day.
+ */
+export function parseForkiValidUntilDate(raw: unknown): Date | null {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .replace(/\s+/g, ' ');
+  if (!cleaned || cleaned === '-') return null;
+
+  // 1. ISO YYYY-MM-DD (or YYYY/MM/DD)
+  const isoMatch = cleaned.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:$|[\sT])/);
+  if (isoMatch) {
+    return makeSafeEndOfDay(
+      Number(isoMatch[1]),
+      Number(isoMatch[2]) - 1,
+      Number(isoMatch[3])
+    );
+  }
+
+  // 2. DD/MM/YYYY or DD-MM-YYYY
+  const dmyNumMatch = cleaned.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmyNumMatch) {
+    return makeSafeEndOfDay(
+      Number(dmyNumMatch[3]),
+      Number(dmyNumMatch[2]) - 1,
+      Number(dmyNumMatch[1])
+    );
+  }
+
+  // 3. "DD MONTH YYYY" (e.g. "30 DESEMBER 2028", "5 Mei 2024")
+  const dmyTextMatch = cleaned.match(/^(\d{1,2})[\s.,-]+([A-Za-z]+)[\s.,-]+(\d{4})$/);
+  if (dmyTextMatch) {
+    const monthIndex = MONTH_NAME_MAP[dmyTextMatch[2].toLowerCase()];
+    if (monthIndex !== undefined) {
+      return makeSafeEndOfDay(Number(dmyTextMatch[3]), monthIndex, Number(dmyTextMatch[1]));
+    }
+  }
+
+  // 4. "MONTH YYYY" (e.g. "DESEMBER 2025") -> last day of that month
+  const myTextMatch = cleaned.match(/^([A-Za-z]+)[\s.,-]+(\d{4})$/);
+  if (myTextMatch) {
+    const monthIndex = MONTH_NAME_MAP[myTextMatch[1].toLowerCase()];
+    if (monthIndex !== undefined) {
+      const yr = Number(myTextMatch[2]);
+      const lastDay = new Date(yr, monthIndex + 1, 0).getDate();
+      return makeSafeEndOfDay(yr, monthIndex, lastDay);
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Returns true strictly after the validUntil calendar day has passed relative to referenceDate.
+ */
+export function isForkiMemberExpired(
+  validUntil: unknown,
+  referenceDate: Date = new Date()
+): boolean {
+  const expiryEndOfDay = parseForkiValidUntilDate(validUntil);
+  if (!expiryEndOfDay) return false;
+  const refStartOfDay = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate(),
+    0,
+    0,
+    0,
+    0
+  );
+  return expiryEndOfDay.getTime() < refStartOfDay.getTime();
+}
+
+export function getEffectiveForkiStatus(
+  member: { status?: ForkiMemberStatus; validUntil?: string },
+  referenceDate: Date = new Date()
+): ForkiMemberStatus {
+  if (member.status === 'nonaktif') return 'nonaktif';
+  if (isForkiMemberExpired(member.validUntil, referenceDate)) return 'nonaktif';
+  return 'aktif';
+}
+
+export interface ForkiStatusInfo {
+  effectiveStatus: ForkiMemberStatus;
+  isExpired: boolean;
+  isManualInactive: boolean;
+  shortLabel: 'Aktif' | 'Tidak Aktif';
+  detailLabel: string;
+}
+
+export function getForkiStatusInfo(
+  member: { status?: ForkiMemberStatus; validUntil?: string },
+  referenceDate: Date = new Date()
+): ForkiStatusInfo {
+  const isExpired = isForkiMemberExpired(member.validUntil, referenceDate);
+  const isManualInactive = member.status === 'nonaktif';
+  if (!isExpired && !isManualInactive) {
+    return {
+      effectiveStatus: 'aktif',
+      isExpired: false,
+      isManualInactive: false,
+      shortLabel: 'Aktif',
+      detailLabel: 'Aktif',
+    };
+  }
+  return {
+    effectiveStatus: 'nonaktif',
+    isExpired,
+    isManualInactive,
+    shortLabel: 'Tidak Aktif',
+    detailLabel: isExpired
+      ? 'Tidak Aktif (Masa berlaku habis)'
+      : 'Tidak Aktif (Dinonaktifkan)',
+  };
+}
+
 export function cleanTextSpaces(raw: unknown, maxLen: number): string {
   return String(raw ?? '')
     .replace(/\s+/g, ' ')

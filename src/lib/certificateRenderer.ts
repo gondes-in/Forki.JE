@@ -1,6 +1,7 @@
 import QRCode from 'qrcode';
 import { jsPDF } from 'jspdf';
 import type { CertificateConfig, Participant } from '../types';
+import { resolveCertificateBarcodeValue } from './certificateUtils';
 
 export const CERT_WIDTH = 2480;
 export const CERT_HEIGHT = 1754;
@@ -534,7 +535,7 @@ export async function renderCertificateToCanvas(
   // Optional QR Verification Code with configurable X/Y position
   if (config.showQrCode && (participant.barcode || participant.certificateNumber)) {
     try {
-      const payload = participant.certificateNumber || participant.barcode;
+      const payload = resolveCertificateBarcodeValue(participant);
       const qrDataUrl = await QRCode.toDataURL(payload, {
         width: 320,
         margin: 1,
@@ -557,7 +558,7 @@ export async function renderCertificateToCanvas(
       ctx.fillStyle = '#334155';
       ctx.font = '500 20px "JetBrains Mono", monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(participant.barcode || payload, qX + qSize / 2, qY + qSize + 28);
+      ctx.fillText(payload, qX + qSize / 2, qY + qSize + 28);
     } catch {
       // ignore QR failure
     }

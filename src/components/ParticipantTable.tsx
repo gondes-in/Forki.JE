@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
   Download,
+  FileSpreadsheet,
   Loader2,
   Plus,
   Printer,
@@ -14,7 +16,13 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { EventDoc, Participant } from '../types';
+import type { CsvParticipantInput, EventDoc, Participant } from '../types';
+import {
+  mapCertificateSpreadsheetRow,
+  resolveCertificateBarcodeValue,
+} from '../lib/certificateUtils';
+import { parseSpreadsheetFile } from '../lib/spreadsheetParser';
+import { buildCertificatesXlsxBytes, triggerXlsxDownload } from '../lib/xlsxExporter';
 
 export type ParticipantFilter = 'all' | 'queue' | 'pending' | 'printed' | 'downloaded';
 
@@ -39,9 +47,14 @@ interface ParticipantTableProps {
   onOpenBarcodeCard: (participants: Participant[]) => void;
   onRequestResetStatus: (participant: Participant) => void;
   onRequestDelete: (participant: Participant) => void;
-  onGoToImport: () => void;
+  onImportParticipants?: (
+    rows: CsvParticipantInput[],
+    onProgress: (done: number, total: number) => void
+  ) => Promise<void>;
   onSeedDemoParticipants?: () => Promise<void>;
   onExportCsv?: () => Promise<void>;
+  onExportXlsx?: () => Promise<void>;
+  onStatusMessage?: (msg: string) => void;
   isExporting?: boolean;
 }
 
@@ -66,13 +79,19 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   onOpenBarcodeCard,
   onRequestResetStatus,
   onRequestDelete,
-  onGoToImport,
+  onImportParticipants,
   onSeedDemoParticipants,
   onExportCsv,
+  onExportXlsx,
+  onStatusMessage,
   isExporting = false,
 }) => {
   const [queryText, setQueryText] = useState('');
   const [seedingDemo, setSeedingDemo] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const total = Math.max(0, event.totalParticipants);
   const printed = Math.max(0, event.printedCount);
@@ -89,24 +108,108 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
     await onSearchServer(cleaned);
   };
 
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onImportParticipants) return;
+    setImportError(null);
+    setImporting(true);
+    setImportProgress(null);
+    try {
+      const rawRows = await parseSpreadsheetFile(file);
+      const mapped = rawRows
+        .map((r) => mapCertificateSpreadsheetRow(r))
+        .filter((x): x is CsvParticipantInput => Boolean(x));
+      if (!mapped.length) {
+        throw new Error(
+          'Tidak ada baris sertifikat valid. Gunakan kolom: Kode / Barcode, Nama Peserta, Asal Instansi, Kategori Lomba, Predikat / Juara, Nomor Sertifikat, Nama Event, Penyelenggara.'
+        );
+      }
+      setImportProgress({ done: 0, total: mapped.length });
+      await onImportParticipants(mapped, (done, totalRows) => {
+        setImportProgress({ done, total: totalRows });
+      });
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Gagal mengimpor file CSV / Excel.');
+    } finally {
+      setImporting(false);
+      setImportProgress(null);
+    }
+  };
+
+  const handleDownloadTemplateXlsx = () => {
+    const bytes = buildCertificatesXlsxBytes([], { isTemplate: true });
+    triggerXlsxDownload(bytes, 'Template_Import_Sertifikat.xlsx');
+    onStatusMessage?.('Template Excel (.xlsx) Data Sertifikat 8 kolom berhasil diunduh.');
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Data Peserta</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Data Sertifikat</h1>
           <p className="mt-1 text-sm text-slate-600">
-            Menampilkan 50 peserta per halaman agar tetap ringan di skala 10.000+ data.
+            Menampilkan 50 sertifikat per halaman (ekspor &amp; impor berisi daftar lengkap seluruh sertifikat).
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+            onChange={(e) => void handleImportFile(e)}
+            className="hidden"
+          />
           {items.length > 0 && (
             <button
               type="button"
               onClick={() => onOpenBarcodeCard(items)}
-              className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white active:border-[#1E3A5F] whitespace-nowrap shrink-0"
             >
-              <QrCode className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
-              Kartu Barcode Halaman Ini ({items.length})
+              <QrCode className="h-4 w-4" aria-hidden="true" />
+              Kartu Barcode ({items.length})
+            </button>
+          )}
+          {isAdmin && onImportParticipants && (
+            <>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={importing}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white active:border-[#1E3A5F] disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                {importing ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Upload className="h-4 w-4" aria-hidden="true" />
+                )}
+                {importProgress
+                  ? `${importProgress.done}/${importProgress.total}`
+                  : 'Impor CSV / Excel'}
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadTemplateXlsx}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:border-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 active:bg-emerald-700 active:text-white active:border-emerald-700 whitespace-nowrap shrink-0"
+              >
+                <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
+                Template Excel
+              </button>
+            </>
+          )}
+          {onExportXlsx && (
+            <button
+              type="button"
+              onClick={() => void onExportXlsx()}
+              disabled={isExporting || total === 0}
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-emerald-700/30 bg-emerald-50 px-3.5 text-xs font-semibold text-emerald-900 hover:border-emerald-700 hover:bg-emerald-600 hover:text-white active:bg-emerald-700 active:text-white disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              {isExporting ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
+              )}
+              Ekspor Excel (.xlsx)
             </button>
           )}
           {onExportCsv && (
@@ -114,37 +217,37 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
               type="button"
               onClick={() => void onExportCsv()}
               disabled={isExporting || total === 0}
-              className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white active:border-[#1E3A5F] disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               {isExporting ? (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               ) : (
-                <Download className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
+                <Download className="h-4 w-4" aria-hidden="true" />
               )}
               Ekspor CSV
-            </button>
-          )}
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={onGoToImport}
-              className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              <Upload className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
-              Impor CSV
             </button>
           )}
           <button
             type="button"
             onClick={onRefresh}
             disabled={isLoading}
-            className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1E3A5F] px-4 text-sm font-semibold text-white hover:bg-[#162C49] disabled:opacity-60 whitespace-nowrap shrink-0"
+            className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1E3A5F] px-4 text-xs font-semibold text-white hover:bg-[#162C49] active:bg-[#0E1F36] disabled:opacity-60 whitespace-nowrap shrink-0"
           >
             <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
             Muat Ulang
           </button>
         </div>
       </div>
+
+      {importError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+          <span>{importError}</span>
+        </div>
+      )}
 
       {/* Real-time 4-metric KPI summary strip */}
       <div className="grid grid-cols-2 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white sm:grid-cols-4 sm:divide-x sm:divide-y-0">
@@ -228,10 +331,10 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                 setQueryText('');
                 onChangeFilter(item.id);
               }}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 filter === item.id && !isSearchActive
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-[#1E3A5F] text-white shadow-sm'
+                  : 'text-slate-600 hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white'
               }`}
             >
               {item.label}
@@ -252,19 +355,22 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
           <div className="px-6 py-12 text-center">
             <p className="text-sm font-medium text-slate-700">
               {total === 0
-                ? 'Belum ada data peserta di acara ini.'
-                : 'Tidak ada peserta yang cocok dengan pencarian atau filter.'}
+                ? 'Belum ada data sertifikat di acara ini.'
+                : 'Tidak ada data sertifikat yang cocok dengan pencarian atau filter.'}
             </p>
             {total === 0 && isAdmin && (
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={onGoToImport}
-                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1E3A5F] px-5 text-sm font-semibold text-white hover:bg-[#162C49]"
-                >
-                  <Upload className="h-4 w-4" aria-hidden="true" />
-                  Impor CSV Peserta Sekarang
-                </button>
+                {onImportParticipants && (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={importing}
+                    className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1E3A5F] px-5 text-sm font-semibold text-white hover:bg-[#162C49] disabled:opacity-60"
+                  >
+                    <Upload className="h-4 w-4" aria-hidden="true" />
+                    Impor CSV / Excel Sertifikat
+                  </button>
+                )}
                 {onSeedDemoParticipants && (
                   <button
                     type="button"
@@ -280,7 +386,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                     ) : (
                       <Plus className="h-4 w-4" aria-hidden="true" />
                     )}
-                    Buat 2 Peserta Contoh (PST001–PST002)
+                    Buat 2 Contoh Sertifikat
                   </button>
                 )}
               </div>
@@ -294,8 +400,8 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                 <article key={p.barcodeKey} className="space-y-3 p-4 hover:bg-slate-50/70">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      <p className="font-mono text-[11px] font-semibold text-[#9A742B] tabular-nums">
-                        {p.barcode}
+                      <p className="font-mono text-[11px] font-semibold text-[#9A742B] tabular-nums break-all">
+                        {resolveCertificateBarcodeValue(p)}
                       </p>
                       <h3 className="mt-0.5 text-sm font-bold leading-snug text-slate-900 break-words">
                         {p.name}
@@ -409,7 +515,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                 {items.map((p) => (
                   <tr key={p.barcodeKey} className="transition-colors hover:bg-slate-50/80">
                     <td className="px-4 py-3 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
-                      {p.barcode}
+                      {resolveCertificateBarcodeValue(p)}
                     </td>
                     <td className="px-4 py-3">
                       <p className="font-medium text-slate-900">{p.name}</p>

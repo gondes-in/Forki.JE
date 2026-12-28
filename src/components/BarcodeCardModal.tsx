@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import JsBarcode from 'jsbarcode';
 import { Download, Printer, X } from 'lucide-react';
 import type { Participant } from '../types';
+import { resolveCertificateBarcodeValue } from '../lib/certificateUtils';
 
 interface CardAssets {
   key: string;
@@ -54,7 +55,7 @@ export const BarcodeCardModal: React.FC<BarcodeCardModalProps> = ({
     const load = async () => {
       const next: Record<string, CardAssets> = {};
       for (const p of participants.slice(0, 60)) {
-        const code = p.barcode || p.barcodeKey;
+        const code = resolveCertificateBarcodeValue(p);
         try {
           const qrUrl = await QRCode.toDataURL(code, {
             width: 320,
@@ -159,7 +160,7 @@ export const BarcodeCardModal: React.FC<BarcodeCardModalProps> = ({
                     <div className="mt-4 flex justify-center border-t border-slate-100 pt-3">
                       <img
                         src={asset.barcodeUrl}
-                        alt={`Barcode ${p.barcode}`}
+                        alt={`Barcode ${resolveCertificateBarcodeValue(p)}`}
                         className="h-16 max-w-full object-contain"
                       />
                     </div>
@@ -169,7 +170,7 @@ export const BarcodeCardModal: React.FC<BarcodeCardModalProps> = ({
                       {asset.qrUrl && (
                         <a
                           href={asset.qrUrl}
-                          download={`QR_${(p.barcode || p.barcodeKey).replace(/[^a-zA-Z0-9_-]/g, '_')}.png`}
+                          download={`QR_${resolveCertificateBarcodeValue(p).replace(/[^a-zA-Z0-9_-]/g, '_')}.png`}
                           className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                         >
                           <Download className="h-3.5 w-3.5 text-[#1E3A5F]" aria-hidden="true" />
@@ -179,7 +180,7 @@ export const BarcodeCardModal: React.FC<BarcodeCardModalProps> = ({
                       {asset.barcodeUrl && (
                         <a
                           href={asset.barcodeUrl}
-                          download={`Barcode_${(p.barcode || p.barcodeKey).replace(/[^a-zA-Z0-9_-]/g, '_')}.png`}
+                          download={`Barcode_${resolveCertificateBarcodeValue(p).replace(/[^a-zA-Z0-9_-]/g, '_')}.png`}
                           className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#1E3A5F] px-2.5 text-[11px] font-semibold text-white hover:bg-[#162C49]"
                         >
                           <Download className="h-3.5 w-3.5" aria-hidden="true" />
@@ -210,7 +211,7 @@ export const PrintableCardsSheet: React.FC<{
     const build = async () => {
       const next: Record<string, CardAssets> = {};
       for (const p of participants.slice(0, 60)) {
-        const code = p.barcode || p.barcodeKey;
+        const code = resolveCertificateBarcodeValue(p);
         try {
           const qrUrl = await QRCode.toDataURL(code, { width: 220, margin: 1 });
           const barcodeUrl = generateBarcodeDataUrl(code);

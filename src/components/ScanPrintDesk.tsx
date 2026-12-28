@@ -17,6 +17,7 @@ import {
   renderCertificateToCanvas,
 } from '../lib/certificateRenderer';
 import { playScanSound } from '../lib/soundFeedback';
+import { resolveCertificateBarcodeValue } from '../lib/certificateUtils';
 import { BarcodeScannerPanel } from './BarcodeScannerPanel';
 
 interface ScanPrintDeskProps {
@@ -233,15 +234,17 @@ export const ScanPrintDesk: React.FC<ScanPrintDeskProps> = ({
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="font-mono text-xs text-slate-500 tabular-nums">
-                    {activeParticipant.barcode}
-                    {activeParticipant.certificateNumber && (
-                      <>
-                        <span className="mx-1.5" aria-hidden="true">
-                          ·
-                        </span>
-                        <span>{activeParticipant.certificateNumber}</span>
-                      </>
-                    )}
+                    {resolveCertificateBarcodeValue(activeParticipant)}
+                    {activeParticipant.barcode &&
+                      resolveCertificateBarcodeValue(activeParticipant) !==
+                        activeParticipant.barcode && (
+                        <>
+                          <span className="mx-1.5" aria-hidden="true">
+                            ·
+                          </span>
+                          <span>{activeParticipant.barcode}</span>
+                        </>
+                      )}
                   </p>
                   <h3 className="mt-1 text-lg font-bold leading-snug text-slate-900">
                     {activeParticipant.name}

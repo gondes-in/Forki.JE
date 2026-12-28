@@ -17,6 +17,7 @@ import {
 import type { CertificateConfig, EventDoc, ForkiMember, Participant, PrintQueueItem } from '../types';
 import { lookupForkiMemberById } from '../lib/forkiMemberService';
 import { isSupabaseMode } from '../lib/firebase';
+import { resolveCertificateBarcodeValue } from '../lib/certificateUtils';
 import { ForkiMemberCard } from './ForkiMemberCard';
 import {
   getEventDoc,
@@ -992,7 +993,10 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                       Sertifikat Sudah Dicetak — Silakan Ambil di Meja Panitia
                     </h2>
                     <p className="mt-1 text-xs text-emerald-800">
-                      Tunjukkan kode <span className="font-mono font-semibold">{participant.barcode}</span>{' '}
+                      Tunjukkan kode{' '}
+                      <span className="font-mono font-semibold">
+                        {resolveCertificateBarcodeValue(participant)}
+                      </span>{' '}
                       saat mengambil sertifikat fisik Anda.
                     </p>
                   </div>
@@ -1026,7 +1030,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                 <div className="space-y-3">
                   <div>
                     <p className="font-mono text-xs font-medium text-[#9A742B]">
-                      {participant.barcode}
+                      {resolveCertificateBarcodeValue(participant)}
                     </p>
                     <h2 className="mt-1 text-xl font-bold text-slate-900">{participant.name}</h2>
                   </div>
@@ -1098,32 +1102,28 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                     Unduh PDF ke Perangkat
                   </button>
 
-                  {!isSupabaseMode() && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => void handleEnqueuePrint()}
-                        disabled={isQueueing || isWaiting}
-                        className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg border border-[#1E3A5F] bg-white px-4 text-sm font-semibold text-[#1E3A5F] hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {isQueueing ? (
-                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                        ) : (
-                          <Printer className="h-4 w-4" aria-hidden="true" />
-                        )}
-                        {isWaiting
-                          ? 'Sudah di Antrian Cetak'
-                          : isAlreadyPrinted
-                            ? 'Minta Cetak Ulang ke Panitia'
-                            : 'Masuk Antrian Cetak Panitia'}
-                      </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleEnqueuePrint()}
+                    disabled={isQueueing || isWaiting}
+                    className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg border border-[#1E3A5F] bg-white px-4 text-sm font-semibold text-[#1E3A5F] hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {isQueueing ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Printer className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    {isWaiting
+                      ? 'Sudah di Antrian Cetak'
+                      : isAlreadyPrinted
+                        ? 'Minta Cetak Ulang ke Panitia'
+                        : 'Masuk Antrian Cetak Panitia'}
+                  </button>
 
-                      <p className="pt-1 text-center text-[11px] leading-relaxed text-slate-500">
-                        Ingin dicetak fisik? Pilih <strong>Masuk Antrian Cetak</strong> agar langsung
-                        tampil di printer meja panitia.
-                      </p>
-                    </>
-                  )}
+                  <p className="pt-1 text-center text-[11px] leading-relaxed text-slate-500">
+                    Ingin dicetak fisik? Pilih <strong>Masuk Antrian Cetak Panitia</strong> agar
+                    langsung tampil di printer meja panitia.
+                  </p>
                 </div>
               </div>
             </div>

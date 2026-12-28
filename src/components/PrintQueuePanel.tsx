@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { CertificateConfig, EventDoc, Participant, PrintQueueItem } from '../types';
 import { generateCertificateDataUrl } from '../lib/certificateRenderer';
+import { resolveCertificateBarcodeValue } from '../lib/certificateUtils';
 
 interface PrintQueuePanelProps {
   event: EventDoc;
@@ -229,7 +230,7 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
               ) : (
                 <Printer className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              Cetak Teratas ({queueItems[0].barcode})
+              Cetak Teratas ({resolveCertificateBarcodeValue(queueItems[0])})
             </button>
           )}
         </div>
@@ -258,17 +259,18 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
                           #{idx + 1}
                         </span>
                         <span className="font-mono text-[11px] font-semibold text-[#1E3A5F] tabular-nums">
-                          {item.barcode}
+                          {resolveCertificateBarcodeValue(item)}
                         </span>
                       </div>
                       <h3 className="mt-0.5 text-sm font-bold leading-snug text-slate-900 break-words">
                         {item.name}
                       </h3>
-                      {item.certificateNumber && (
-                        <p className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums break-words">
-                          {item.certificateNumber}
-                        </p>
-                      )}
+                      {item.barcode &&
+                        resolveCertificateBarcodeValue(item) !== item.barcode && (
+                          <p className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums break-words">
+                            ID: {item.barcode}
+                          </p>
+                        )}
                     </div>
                     <div className="inline-flex shrink-0 items-center gap-1.5">
                       <button
@@ -329,15 +331,16 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
                       {idx + 1}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-slate-800 tabular-nums whitespace-nowrap">
-                      {item.barcode}
+                      {resolveCertificateBarcodeValue(item)}
                     </td>
                     <td className="px-4 py-3">
                       <p className="font-medium text-slate-900">{item.name}</p>
-                      {item.certificateNumber && (
-                        <p className="font-mono text-[11px] text-slate-500 tabular-nums">
-                          {item.certificateNumber}
-                        </p>
-                      )}
+                      {item.barcode &&
+                        resolveCertificateBarcodeValue(item) !== item.barcode && (
+                          <p className="font-mono text-[11px] text-slate-500 tabular-nums">
+                            ID: {item.barcode}
+                          </p>
+                        )}
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-600">
                       {[item.institution, item.award || item.category].filter(Boolean).join(' · ') ||

@@ -1,18 +1,30 @@
 import React, { useMemo, useRef, useState } from 'react';
+import Papa from 'papaparse';
 import {
   AlertCircle,
   CheckCircle2,
+  ClipboardPaste,
+  FileSpreadsheet,
   Loader2,
+  Plus,
   RotateCcw,
   Save,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Upload,
   UserRound,
+  X,
 } from 'lucide-react';
 import type { ForkiMember, ForkiMemberInput, ForkiMemberStatus } from '../types';
-import { lookupForkiMemberById, upsertForkiMember } from '../lib/forkiMemberService';
+import {
+  buildForkiTemplateXlsx,
+  importForkiMembersBatch,
+  lookupForkiMemberById,
+  seedSampleForkiMembers,
+  upsertForkiMember,
+} from '../lib/forkiMemberService';
 import {
   DEFAULT_FORKI_VALID_UNTIL,
   FORKI_MAX_ADDRESS_LEN,
@@ -23,10 +35,14 @@ import {
   FORKI_MAX_PHOTO_URL_LEN,
   FORKI_MAX_TTL_LEN,
   FORKI_MAX_VALID_UNTIL_LEN,
+  getForkiStatusInfo,
+  mapForkiCsvRow,
   normalizeForkiMemberKey,
   normalizeForkiPhotoUrl,
 } from '../lib/forkiMemberUtils';
 import { loadOrientedPhotoDataUrl } from '../lib/imageCompress';
+import { parseSpreadsheetFile } from '../lib/spreadsheetParser';
+import { triggerXlsxDownload } from '../lib/xlsxExporter';
 import { FORKI_CARD_TEMPLATE_URL, ForkiMemberCard } from './ForkiMemberCard';
 import { ForkiPhotoCropModal } from './ForkiPhotoCropModal';
 
@@ -34,6 +50,7 @@ interface ForkiCardEditorProps {
   isAdmin: boolean;
   frontTemplateUrl?: string | null;
   backTemplateUrl?: string | null;
+  onStatusMessage?: (msg: string) => void;
 }
 
 const DEFAULT_DRAFT: ForkiMemberInput = {
@@ -50,10 +67,39 @@ const DEFAULT_DRAFT: ForkiMemberInput = {
   removePhoto: false,
 };
 
+const EMPTY_DRAFT: ForkiMemberInput = {
+  noUrut: 1,
+  memberId: '',
+  name: '',
+  ttl: '',
+  address: '',
+  perguruan: '',
+  validUntil: DEFAULT_FORKI_VALID_UNTIL,
+  status: 'aktif',
+  photoUrl: '',
+  photoDataUrl: null,
+  removePhoto: false,
+};
+
+function parseCsvOrTsvText(rawText: string) {
+  const firstLine = rawText.split(/\r?\n/)[0] || '';
+  const delimiter = firstLine.includes('\t')
+    ? '\t'
+    : firstLine.includes(';') && !firstLine.includes(',')
+      ? ';'
+      : '';
+  return Papa.parse<Record<string, unknown>>(rawText, {
+    header: true,
+    skipEmptyLines: 'greedy',
+    delimiter,
+  });
+}
+
 export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
   isAdmin,
   frontTemplateUrl,
   backTemplateUrl,
+  onStatusMessage,
 }) => {
   const [draft, setDraft] = useState<ForkiMemberInput>(DEFAULT_DRAFT);
   const [lookupInput, setLookupInput] = useState('');
@@ -65,6 +111,16 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const csvInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Bulk import & seed states (moved from Data Anggota into Input & Kartu)
+  const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
+  const [seeding, setSeeding] = useState(false);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState('');
+  const [pasteError, setPasteError] = useState<string | null>(null);
+  const [cardResetNonce, setCardResetNonce] = useState(0);
 
   const previewMember = useMemo<ForkiMember>(() => {
     const cleanId = draft.memberId.trim().toUpperCase() || 'A.2026120001';
@@ -173,7 +229,22 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
   };
 
   const handleReset = () => {
-    setDraft(DEFAULT_DRAFT);
+    setDraft({ ...DEFAULT_DRAFT });
+    setRawUploadedPhotoUrl(null);
+    setCropSourceUrl(null);
+    setLookupInput('');
+    setErrorMsg(null);
+    if (photoInputRef.current) {
+      photoInputRef.current.value = '';
+    }
+    setCardResetNonce((n) => n + 1);
+    const msg = 'Data formulir & pratinjau dikembalikan ke contoh awal.';
+    setSuccessMsg(msg);
+    onStatusMessage?.(msg);
+  };
+
+  const handleNewBlankAthlete = () => {
+    setDraft(EMPTY_DRAFT);
     setRawUploadedPhotoUrl(null);
     setCropSourceUrl(null);
     setLookupInput('');
@@ -181,8 +252,178 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
     setSuccessMsg(null);
   };
 
+  const runParsedRows = async (rawRows: Record<string, unknown>[]) => {
+    const rows = rawRows
+      .map((r, idx) => mapForkiCsvRow(r, idx))
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+    if (!rows.length) {
+      throw new Error(
+        'Tidak ada baris valid. Pastikan kolom header memuat: No. Urut, NAMA ATLET, TEMPAT, TANGGAL LAHIR, ALAMAT, PERGURUAN, No. Regestrasi (dan opsional Link Foto).'
+      );
+    }
+    setImportProgress({ done: 0, total: rows.length });
+    const res = await importForkiMembersBatch(rows, (done, total) => {
+      setImportProgress({ done, total });
+    });
+    const msg = `Impor selesai: ${res.imported.toLocaleString('id-ID')} atlet disimpan ke database FORKI JEPARA (${res.skipped} dilewati).`;
+    setSuccessMsg(msg);
+    onStatusMessage?.(msg);
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImporting(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setImportProgress(null);
+    try {
+      const rawRows = await parseSpreadsheetFile(file);
+      await runParsedRows(rawRows);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengimpor file CSV / Excel.');
+    } finally {
+      setImporting(false);
+      setImportProgress(null);
+    }
+  };
+
+  const handleImportPaste = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasteError(null);
+    if (!pasteText.trim()) {
+      setPasteError('Tempel tabel dari Excel atau Google Sheets terlebih dahulu.');
+      return;
+    }
+    setImporting(true);
+    try {
+      const parsed = parseCsvOrTsvText(pasteText);
+      await runParsedRows(parsed.data);
+      setPasteOpen(false);
+      setPasteText('');
+    } catch (err) {
+      setPasteError(err instanceof Error ? err.message : 'Gagal memproses data yang ditempel.');
+    } finally {
+      setImporting(false);
+      setImportProgress(null);
+    }
+  };
+
+  const handleDownloadTemplate = () => {
+    const bytes = buildForkiTemplateXlsx();
+    triggerXlsxDownload(bytes, 'Template_Import_Forki_JE.xlsx');
+    const msg = 'Template Excel (.xlsx) 7 kolom berhasil diunduh.';
+    setSuccessMsg(msg);
+    onStatusMessage?.(msg);
+  };
+
+  const handleSeed30 = async () => {
+    setSeeding(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const res = await seedSampleForkiMembers();
+      const msg = `${res.imported} data atlet (No. Urut 1–30, A.2026120001–A.2026120030) berhasil dimasukkan ke database FORKI JEPARA.`;
+      setSuccessMsg(msg);
+      onStatusMessage?.(msg);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengimpor 30 data awal.');
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  const draftStatusInfo = getForkiStatusInfo({
+    status: draft.status,
+    validUntil: draft.validUntil,
+  });
+
   return (
     <div className="space-y-6">
+      {isAdmin && (
+        <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Tambah Cepat &amp; Impor Massal Data Atlet (CSV / Excel)
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Impor banyak atlet sekaligus lewat file CSV/Excel, tempel dari spreadsheet, atau kosongkan formulir di bawah untuk input atlet baru.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleNewBlankAthlete}
+              className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#7D0606] px-3.5 text-xs font-semibold text-white hover:bg-[#5C0404] active:bg-[#420202] whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              Tambah Atlet Baru
+            </button>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+            <input
+              ref={csvInputRef}
+              type="file"
+              accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+              onChange={(e) => void handleImportFile(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => csvInputRef.current?.click()}
+              disabled={importing}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white active:border-[#1E3A5F] disabled:opacity-60 whitespace-nowrap"
+            >
+              {importing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {importProgress ? `${importProgress.done}/${importProgress.total}` : 'Impor CSV / Excel'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setPasteError(null);
+                setPasteOpen(true);
+              }}
+              disabled={importing}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white active:border-[#1E3A5F] disabled:opacity-60 whitespace-nowrap"
+            >
+              <ClipboardPaste className="h-3.5 w-3.5" aria-hidden="true" />
+              Tempel dari Excel
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadTemplate}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 active:bg-emerald-700 active:text-white active:border-emerald-700 whitespace-nowrap"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+              Template Excel
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleSeed30()}
+              disabled={seeding || importing}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-[#7D0606] hover:bg-[#7D0606]/10 hover:text-[#7D0606] active:bg-[#7D0606] active:text-white active:border-[#7D0606] disabled:opacity-60 whitespace-nowrap"
+            >
+              {seeding ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              Masukkan 30 Data Contoh
+            </button>
+          </div>
+        </section>
+      )}
+
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         {/* Left: Manual Input Form + Photo Upload */}
         <div className="min-w-0 space-y-5 xl:col-span-5">
@@ -488,6 +729,12 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
                 <option value="aktif">Aktif</option>
                 <option value="nonaktif">Nonaktif</option>
               </select>
+              {draftStatusInfo.isExpired && (
+                <p className="mt-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-medium text-red-800">
+                  Masa berlaku sudah lewat — kartu &amp; data anggota akan otomatis berstatus{' '}
+                  <strong>Tidak Aktif (Masa berlaku habis)</strong>.
+                </p>
+              )}
             </div>
 
             {errorMsg && (
@@ -516,7 +763,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
                   type="button"
                   disabled={saving}
                   onClick={() => void handleSaveToDb()}
-                  className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg bg-[#7D0606] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#5C0404] disabled:opacity-60"
+                  className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg bg-[#7D0606] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#5C0404] active:bg-[#420202] disabled:opacity-60"
                 >
                   {saving ? (
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -529,7 +776,8 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
               <button
                 type="button"
                 onClick={handleReset}
-                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                disabled={saving}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:border-[#7D0606] hover:bg-red-50 hover:text-[#7D0606] active:bg-[#7D0606] active:text-white active:border-[#7D0606] disabled:opacity-60"
               >
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 Reset Contoh
@@ -555,6 +803,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
               </span>
             </div>
             <ForkiMemberCard
+              key={cardResetNonce}
               member={previewMember}
               frontTemplateUrl={frontTemplateUrl}
               backTemplateUrl={backTemplateUrl}
@@ -602,6 +851,75 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
             setCropSourceUrl(null);
           }}
         />
+      )}
+
+      {pasteOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Tempel Data dari Excel atau Google Sheets"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+        >
+          <div className="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-bold text-slate-900">
+                Tempel Langsung dari Excel / Google Sheets
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPasteOpen(false)}
+                aria-label="Tutup tempel Excel"
+                className="rounded-md p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleImportPaste(e)} className="mt-4 space-y-3">
+              <p className="text-xs text-slate-600">
+                Salin tabel beserta baris header (<strong>No. Urut</strong>,{' '}
+                <strong>NAMA ATLET</strong>, <strong>TEMPAT, TANGGAL LAHIR</strong>,{' '}
+                <strong>ALAMAT</strong>, <strong>PERGURUAN</strong>,{' '}
+                <strong>No. Regestrasi</strong>, dan opsional <strong>Link Foto</strong>) dari Excel
+                atau Google Sheets, lalu tempel di bawah ini.
+              </p>
+              <textarea
+                rows={9}
+                value={pasteText}
+                onChange={(e) => setPasteText(e.target.value)}
+                placeholder={'No. Urut\tNAMA ATLET\tTEMPAT, TANGGAL LAHIR\tALAMAT\tPERGURUAN\tNo. Regestrasi\tLink Foto\n1\tABID DAFFA PRADIPTA\tJEPARA, 16 MEI 2013\tSENDANG KALINYAMATAN JEPARA\tINKAI\tA.2026120001\thttps://drive.google.com/file/d/...'}
+                className="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs text-slate-900 focus:border-[#1E3A5F] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/15"
+              />
+              {pasteError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+                >
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-700" />
+                  <span>{pasteError}</span>
+                </div>
+              )}
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPasteOpen(false)}
+                  className="inline-flex h-10 items-center rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={importing}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#7D0606] px-5 text-xs font-semibold text-white hover:bg-[#5C0404] disabled:opacity-60"
+                >
+                  {importing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  {importProgress
+                    ? `Menyimpan ${importProgress.done}/${importProgress.total}…`
+                    : 'Impor Sekarang'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

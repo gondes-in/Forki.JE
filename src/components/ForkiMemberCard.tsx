@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Download, Loader2, UserRound } from 'lucide-react';
 import type { ForkiMember } from '../types';
-import { normalizeForkiPhotoUrl } from '../lib/forkiMemberUtils';
+import { getForkiStatusInfo, normalizeForkiPhotoUrl } from '../lib/forkiMemberUtils';
 import { computeAutoCropRect, FORKI_PHOTO_FOCUS_Y } from '../lib/imageCompress';
 
 export const FORKI_CARD_TEMPLATE_URL = '/assets/aistudio/IMG-20261227-WA0002_c24ecc35.jpg';
@@ -319,6 +319,7 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
   const [cardSide, setCardSide] = useState<'front' | 'back'>('front');
 
   const resolvedFrontUrl = frontTemplateUrl || FORKI_CARD_TEMPLATE_URL;
+  const statusInfo = getForkiStatusInfo(member);
   const effectivePhotoSrc =
     member.photoDataUrl || (member.photoUrl ? normalizeForkiPhotoUrl(member.photoUrl) : '') || null;
 
@@ -398,10 +399,10 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
               role="tab"
               aria-selected={cardSide === 'front'}
               onClick={() => setCardSide('front')}
-              className={`rounded-md px-3 py-1 text-[11px] font-semibold transition ${
+              className={`rounded-md px-3 py-1 text-[11px] font-semibold transition-colors ${
                 cardSide === 'front'
-                  ? 'bg-white text-[#7D0606] shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-[#7D0606] text-white shadow-sm'
+                  : 'text-slate-600 hover:bg-[#7D0606]/10 hover:text-[#7D0606] active:bg-[#7D0606] active:text-white'
               }`}
             >
               Tampak Depan
@@ -411,10 +412,10 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
               role="tab"
               aria-selected={cardSide === 'back'}
               onClick={() => setCardSide('back')}
-              className={`rounded-md px-3 py-1 text-[11px] font-semibold transition ${
+              className={`rounded-md px-3 py-1 text-[11px] font-semibold transition-colors ${
                 cardSide === 'back'
-                  ? 'bg-white text-[#7D0606] shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-[#7D0606] text-white shadow-sm'
+                  : 'text-slate-600 hover:bg-[#7D0606]/10 hover:text-[#7D0606] active:bg-[#7D0606] active:text-white'
               }`}
             >
               Tampak Belakang
@@ -577,10 +578,14 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
               Status Keanggotaan:{' '}
               <span
                 className={`font-semibold ${
-                  member.status === 'aktif' ? 'text-emerald-700' : 'text-amber-700'
+                  statusInfo.effectiveStatus === 'aktif'
+                    ? 'text-emerald-700'
+                    : statusInfo.isExpired
+                      ? 'text-red-700'
+                      : 'text-amber-700'
                 }`}
               >
-                {member.status === 'aktif' ? 'Anggota Aktif' : 'Nonaktif'}
+                {statusInfo.effectiveStatus === 'aktif' ? 'Anggota Aktif' : statusInfo.detailLabel}
               </span>
             </p>
           ) : (
@@ -593,7 +598,7 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
                 type="button"
                 onClick={() => void handleDownload()}
                 disabled={downloading}
-                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#7D0606] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#5C0404] disabled:opacity-60 sm:w-auto"
+                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#7D0606] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#5C0404] active:bg-[#420202] disabled:opacity-60 sm:w-auto"
               >
                 {downloading ? (
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -607,9 +612,9 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
                   type="button"
                   onClick={() => void handleDownloadBack()}
                   disabled={downloading}
-                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 sm:w-auto"
+                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 transition-colors hover:border-[#7D0606] hover:bg-[#7D0606]/10 hover:text-[#7D0606] active:bg-[#7D0606] active:text-white active:border-[#7D0606] disabled:opacity-60 sm:w-auto"
                 >
-                  <Download className="h-4 w-4 text-[#7D0606]" aria-hidden="true" />
+                  <Download className="h-4 w-4" aria-hidden="true" />
                   Unduh Belakang (PNG)
                 </button>
               )}

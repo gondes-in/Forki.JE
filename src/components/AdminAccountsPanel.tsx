@@ -29,6 +29,7 @@ import {
 interface AdminAccountsPanelProps {
   currentUser: User;
   isRootAdmin: boolean;
+  refreshKey?: number;
   onStatusMessage: (msg: string) => void;
   onConfirmDelete: (account: RegisteredAdminAccount, onConfirmed: () => Promise<void>) => void;
 }
@@ -36,6 +37,7 @@ interface AdminAccountsPanelProps {
 export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
   currentUser,
   isRootAdmin,
+  refreshKey = 0,
   onStatusMessage,
   onConfirmDelete,
 }) => {
@@ -76,7 +78,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
 
   useEffect(() => {
     void loadAdmins();
-  }, [loadAdmins]);
+  }, [loadAdmins, refreshKey]);
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();

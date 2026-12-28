@@ -22,7 +22,6 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
-import Papa from 'papaparse';
 import {
   auth,
   BOOTSTRAPPED_ADMIN_EMAIL,
@@ -32,7 +31,7 @@ import {
   OperationType,
   PASSWORD_ADMIN_EMAILS,
 } from './firebase';
-import { callSupabaseRpc, requireSupabaseAdminToken } from './supabaseClient';
+import { callSupabaseRpc, getSupabaseSessionToken, requireSupabaseAdminToken } from './supabaseClient';
 import type {
   AppConfigDoc,
   CertificateConfig,
@@ -47,6 +46,7 @@ import type {
   TemplateAssetId,
 } from '../types';
 import { DEFAULT_CERT_CONFIG } from './certificateRenderer';
+import { buildCertificatesCsvText } from './certificateUtils';
 
 export function formatIndonesianTimestamp(date: Date | null | undefined): string {
   if (!date) return '';
@@ -823,6 +823,14 @@ export async function searchParticipantsByName(
 ): Promise<Participant[]> {
   const lower = searchText.trim().toLowerCase();
   if (!lower) return [];
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const rows = await callSupabaseRpc<Array<Record<string, unknown>>>(
+      'forki_certificates_search',
+      { p_token: token, p_search: lower, p_limit: maxResults }
+    );
+    return (rows || []).map((r) => mapParticipantDoc(String(r.barcodeKey || ''), r));
+  }
   const path = `events/${eventId}/participants`;
   try {
     const q = query(
@@ -847,16 +855,36 @@ export async function fetchParticipantsPage(
     filter: 'all' | 'queue' | 'printed' | 'pending' | 'downloaded';
     pageSize?: number;
     cursor?: QueryDocumentSnapshot | null;
+    offset?: number;
   }
 ): Promise<{
   items: Participant[];
   lastCursor: QueryDocumentSnapshot | null;
   hasMore: boolean;
 }> {
-  if (isSupabaseMode() || !db) {
+  const pageSize = options.pageSize ?? 50;
+  if (isSupabaseMode()) {
+    const token = getSupabaseSessionToken();
+    if (!token) return { items: [], lastCursor: null, hasMore: false };
+    const res = await callSupabaseRpc<{ items?: Array<Record<string, unknown>>; hasMore?: boolean }>(
+      'forki_certificates_list',
+      {
+        p_token: token,
+        p_filter: options.filter || 'all',
+        p_limit: pageSize,
+        p_offset: options.offset ?? 0,
+      }
+    );
+    const items = (res?.items || []).map((r) => mapParticipantDoc(String(r.barcodeKey || ''), r));
+    return {
+      items,
+      lastCursor: null,
+      hasMore: Boolean(res?.hasMore),
+    };
+  }
+  if (!db) {
     return { items: [], lastCursor: null, hasMore: false };
   }
-  const pageSize = options.pageSize ?? 50;
   const path = `events/${eventId}/participants`;
   try {
     const constraints = [where('eventId', '==', eventId)];
@@ -907,6 +935,20 @@ export async function markParticipantPrinted(
   participant: Participant,
   officer: { uid: string; officerId: string; displayName: string }
 ): Promise<Participant> {
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const row = await callSupabaseRpc<Record<string, unknown>>(
+      'forki_certificates_mark_printed',
+      {
+        p_token: token,
+        p_barcode_key: participant.barcodeKey,
+        p_officer_id: officer.officerId.slice(0, 24),
+        p_officer_name: officer.displayName.slice(0, 80),
+      }
+    );
+    return mapParticipantDoc(String(row.barcodeKey || participant.barcodeKey), row);
+  }
+
   const uid = auth?.currentUser?.uid || officer.uid;
   const batch = writeBatch(db);
   const pRef = doc(db, 'events', eventId, 'participants', participant.barcodeKey);
@@ -1012,6 +1054,24 @@ export async function requestParticipantPrintQueue(
   eventId: string,
   participant: Participant
 ): Promise<PrintQueueItem> {
+  if (isSupabaseMode()) {
+    try {
+      const row = await callSupabaseRpc<Record<string, unknown>>(
+        'forki_request_certificate_print',
+        { p_barcode_key: participant.barcodeKey }
+      );
+      return mapPrintQueueDoc(String(row.barcodeKey || participant.barcodeKey), row);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (/could not find the function|does not exist|pgrst202/i.test(msg)) {
+        throw new Error(
+          'Fungsi Antrian Cetak belum aktif di Supabase. Jalankan ulang SQL terbaru dari file PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt di Supabase SQL Editor.'
+        );
+      }
+      throw err;
+    }
+  }
+
   const qRef = doc(db, 'events', eventId, 'printQueue', participant.barcodeKey);
   const pRef = doc(db, 'events', eventId, 'participants', participant.barcodeKey);
 
@@ -1082,7 +1142,30 @@ export function subscribeMyPrintTicket(
   barcodeKey: string,
   onUpdate: (ticket: PrintQueueItem | null) => void
 ): Unsubscribe {
-  if (isSupabaseMode() || !db) return () => {};
+  if (isSupabaseMode()) {
+    let active = true;
+    const poll = async () => {
+      try {
+        const row = await callSupabaseRpc<Record<string, unknown> | null>(
+          'forki_get_certificate_print_ticket',
+          { p_barcode_key: barcodeKey }
+        );
+        if (!active) return;
+        onUpdate(row ? mapPrintQueueDoc(String(row.barcodeKey || barcodeKey), row) : null);
+      } catch {
+        // silent if function not migrated yet or transient network issue
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 4500);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }
+  if (!db) return () => {};
   return onSnapshot(
     doc(db, 'events', eventId, 'printQueue', barcodeKey),
     (snap) => {
@@ -1100,7 +1183,35 @@ export function subscribePrintQueueWaiting(
   onUpdate: (items: PrintQueueItem[]) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
-  if (isSupabaseMode() || !db) return () => {};
+  if (isSupabaseMode()) {
+    let active = true;
+    const poll = async () => {
+      const token = getSupabaseSessionToken();
+      if (!token) {
+        if (active) onUpdate([]);
+        return;
+      }
+      try {
+        const rows = await callSupabaseRpc<Array<Record<string, unknown>>>(
+          'forki_certificates_queue_list',
+          { p_token: token }
+        );
+        if (!active) return;
+        onUpdate((rows || []).map((r) => mapPrintQueueDoc(String(r.barcodeKey || ''), r)));
+      } catch (err) {
+        if (active) onError?.(err);
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 4500);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }
+  if (!db) return () => {};
   const path = `events/${eventId}/printQueue`;
   const q = query(
     collection(db, path),
@@ -1127,6 +1238,14 @@ export async function removePrintQueueTicket(
   eventId: string,
   barcodeKey: string
 ): Promise<void> {
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    await callSupabaseRpc('forki_certificates_queue_remove', {
+      p_token: token,
+      p_barcode_key: barcodeKey,
+    });
+    return;
+  }
   const batch = writeBatch(db);
   batch.delete(doc(db, 'events', eventId, 'printQueue', barcodeKey));
   batch.update(doc(db, 'events', eventId, 'participants', barcodeKey), {
@@ -1145,6 +1264,14 @@ export async function resetParticipantPrintStatus(
   eventId: string,
   participant: Participant
 ): Promise<void> {
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    await callSupabaseRpc('forki_certificates_reset_print', {
+      p_token: token,
+      p_barcode_key: participant.barcodeKey,
+    });
+    return;
+  }
   const batch = writeBatch(db);
   const pRef = doc(db, 'events', eventId, 'participants', participant.barcodeKey);
   const eRef = doc(db, 'events', eventId);
@@ -1178,6 +1305,14 @@ export async function deleteParticipantDoc(
   eventId: string,
   participant: Participant
 ): Promise<void> {
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    await callSupabaseRpc('forki_certificates_delete', {
+      p_token: token,
+      p_barcode_key: participant.barcodeKey,
+    });
+    return;
+  }
   const batch = writeBatch(db);
   batch.delete(doc(db, 'events', eventId, 'participants', participant.barcodeKey));
   const patch: Record<string, unknown> = {
@@ -1202,6 +1337,28 @@ export async function recountEventTotals(eventId: string): Promise<{
   downloadedCount: number;
   printQueueCount: number;
 }> {
+  if (isSupabaseMode()) {
+    const token = getSupabaseSessionToken();
+    if (!token) {
+      return { totalParticipants: 0, printedCount: 0, downloadedCount: 0, printQueueCount: 0 };
+    }
+    try {
+      const stats = await callSupabaseRpc<{
+        totalParticipants?: number;
+        printedCount?: number;
+        downloadedCount?: number;
+        printQueueCount?: number;
+      }>('forki_certificates_stats', { p_token: token });
+      return {
+        totalParticipants: Number(stats?.totalParticipants || 0),
+        printedCount: Number(stats?.printedCount || 0),
+        downloadedCount: Number(stats?.downloadedCount || 0),
+        printQueueCount: Number(stats?.printQueueCount || 0),
+      };
+    } catch {
+      return { totalParticipants: 0, printedCount: 0, downloadedCount: 0, printQueueCount: 0 };
+    }
+  }
   const colRef = collection(db, 'events', eventId, 'participants');
   const qColRef = collection(db, 'events', eventId, 'printQueue');
   try {
@@ -1229,7 +1386,11 @@ export async function recountEventTotals(eventId: string): Promise<{
 }
 
 export async function fetchDownloadedCount(eventId: string): Promise<number> {
-  if (isSupabaseMode() || !db) return 0;
+  if (isSupabaseMode()) {
+    const stats = await recountEventTotals(eventId);
+    return stats.downloadedCount;
+  }
+  if (!db) return 0;
   try {
     const colRef = collection(db, 'events', eventId, 'participants');
     const snap = await getCountFromServer(
@@ -1242,39 +1403,81 @@ export async function fetchDownloadedCount(eventId: string): Promise<number> {
 }
 
 /**
- * Bulk import up to 10,000+ rows in chunked writeBatches (400 docs each).
+ * Bulk import up to 10,000+ rows in chunked batches (both Firebase & Supabase).
  */
 export async function importParticipantsBatch(
   eventId: string,
   rows: CsvParticipantInput[],
   onProgress: (done: number, total: number) => void
 ): Promise<{ imported: number; skipped: number; totalParticipants: number; printedCount: number }> {
-  const CHUNK_SIZE = 400;
   let imported = 0;
   let skipped = 0;
 
   // Deduplicate by sanitized barcodeKey within the uploaded file
   const uniqueMap = new Map<string, CsvParticipantInput>();
   for (const row of rows) {
-    const key = sanitizeId(row.barcode, 80);
+    const rawCode = (row.barcode || row.certificateNumber || '').trim();
+    const key = sanitizeId(rawCode, 80);
     const name = row.name.trim().slice(0, 160);
     if (!key || !name) {
       skipped++;
       continue;
     }
     uniqueMap.set(key, {
-      barcode: row.barcode.trim().slice(0, 80),
+      barcode: rawCode.slice(0, 80),
       name,
       institution: row.institution.trim().slice(0, 160),
       category: row.category.trim().slice(0, 120),
       award: row.award.trim().slice(0, 120),
-      certificateNumber: row.certificateNumber.trim().slice(0, 100),
+      certificateNumber: (row.certificateNumber || rawCode).trim().slice(0, 100),
       eventName: (row.eventName || '').trim().slice(0, 160),
       organizer: (row.organizer || '').trim().slice(0, 160),
     });
   }
 
   const entries = Array.from(uniqueMap.entries());
+
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const SB_CHUNK = 200;
+    let lastTotal = 0;
+    let lastPrinted = 0;
+    for (let i = 0; i < entries.length; i += SB_CHUNK) {
+      const chunk = entries.slice(i, i + SB_CHUNK).map(([key, item]) => ({
+        barcodeKey: key,
+        barcode: item.barcode,
+        name: item.name,
+        institution: item.institution,
+        category: item.category,
+        award: item.award,
+        certificateNumber: item.certificateNumber,
+        eventName: item.eventName || '',
+        organizer: item.organizer || '',
+      }));
+      const res = await callSupabaseRpc<{
+        imported?: number;
+        skipped?: number;
+        totalParticipants?: number;
+        printedCount?: number;
+      }>('forki_certificates_import_batch', {
+        p_token: token,
+        p_rows: chunk,
+      });
+      imported += Number(res?.imported || chunk.length);
+      skipped += Number(res?.skipped || 0);
+      lastTotal = Number(res?.totalParticipants || lastTotal);
+      lastPrinted = Number(res?.printedCount || lastPrinted);
+      onProgress(imported, entries.length);
+    }
+    return {
+      imported,
+      skipped,
+      totalParticipants: lastTotal,
+      printedCount: lastPrinted,
+    };
+  }
+
+  const CHUNK_SIZE = 400;
   for (let i = 0; i < entries.length; i += CHUNK_SIZE) {
     const chunk = entries.slice(i, i + CHUNK_SIZE);
     const batch = writeBatch(db);
@@ -1325,21 +1528,21 @@ export async function importParticipantsBatch(
 export async function seedDemoParticipants(eventId: string) {
   const sampleRows: CsvParticipantInput[] = [
     {
-      barcode: 'PST001',
+      barcode: '001/SERT/2026',
       name: 'Budi Santoso',
-      institution: 'SMAN 1 Jakarta',
-      category: 'Matematika',
+      institution: 'INKAI Jepara',
+      category: 'Kata Perorangan Putra',
       award: 'Juara 1',
       certificateNumber: '001/SERT/2026',
       eventName: 'Kejurkab Karate Jepara 2026',
       organizer: 'FORKI Kabupaten Jepara',
     },
     {
-      barcode: 'PST002',
+      barcode: '002/SERT/2026',
       name: 'Siti Rahmawati',
-      institution: 'SMAN 3 Bandung',
-      category: 'Fisika',
-      award: 'Peserta Terbaik',
+      institution: 'INKANAS Jepara',
+      category: 'Kumite -50kg Putri',
+      award: 'Juara 2',
       certificateNumber: '002/SERT/2026',
       eventName: 'Kejurkab Karate Jepara 2026',
       organizer: 'FORKI Kabupaten Jepara',
@@ -1348,53 +1551,42 @@ export async function seedDemoParticipants(eventId: string) {
   return importParticipantsBatch(eventId, sampleRows, () => {});
 }
 
-export async function exportParticipantsCsv(
+export async function fetchAllParticipants(
   eventId: string,
   onProgress?: (count: number) => void
-): Promise<string> {
+): Promise<Participant[]> {
   const BATCH = 500;
   let cursor: QueryDocumentSnapshot | null = null;
-  const rows: Array<Record<string, string | number>> = [];
+  let offset = 0;
+  const all: Participant[] = [];
 
   while (true) {
     const page = await fetchParticipantsPage(eventId, {
       filter: 'all',
       pageSize: BATCH,
       cursor,
+      offset,
     });
-    for (const p of page.items) {
-      rows.push({
-        Kode_Barcode: p.barcode,
-        Nama_Peserta: p.name,
-        Asal_Instansi: p.institution,
-        Kategori_Lomba: p.category,
-        Predikat: p.award,
-        No_Sertifikat: p.certificateNumber,
-        Event: p.eventName || '',
-        Penyelenggara: p.organizer || '',
-        Status_Cetak: p.isPrinted ? 'Sudah Dicetak' : 'Belum Dicetak',
-        Jumlah_Cetak: p.printCount,
-        Waktu_Cetak: p.printedAt,
-        Dicetak_Oleh: p.printedBy,
-        Status_Unduh_PDF: p.isDownloaded ? 'Sudah Unduh' : 'Belum Unduh',
-        Jumlah_Unduh: p.downloadCount,
-        Waktu_Unduh: p.downloadedAt,
-        Status_Antrian:
-          p.printQueueStatus === 'waiting'
-            ? 'Menunggu Antrian'
-            : p.printQueueStatus === 'printed'
-              ? 'Selesai Dicetak'
-              : '-',
-      });
+    all.push(...page.items);
+    onProgress?.(all.length);
+    if (!page.hasMore) break;
+    if (isSupabaseMode()) {
+      offset += BATCH;
+    } else if (page.lastCursor) {
+      cursor = page.lastCursor;
+    } else {
+      break;
     }
-    onProgress?.(rows.length);
-    if (!page.hasMore || !page.lastCursor) break;
-    cursor = page.lastCursor;
   }
+  return all;
+}
 
-  const csv = Papa.unparse(rows);
-  // Prepend UTF-8 BOM so Microsoft Excel & Google Sheets open Indonesian characters cleanly
-  return '\uFEFF' + csv;
+export async function exportParticipantsCsv(
+  eventId: string,
+  onProgress?: (count: number) => void
+): Promise<string> {
+  const all = await fetchAllParticipants(eventId, onProgress);
+  return buildCertificatesCsvText(all);
 }
 
 // ---------- Certificate Settings & Assets ----------

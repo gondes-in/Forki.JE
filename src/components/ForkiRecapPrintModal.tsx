@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Download, Loader2, Printer, X } from 'lucide-react';
 import type { ForkiMember } from '../types';
-import { extractKecamatan } from '../lib/forkiMemberUtils';
+import { extractKecamatan, getForkiStatusInfo } from '../lib/forkiMemberUtils';
 import {
   downloadForkiRecapPdf,
   printForkiRecapViaIframe,
@@ -308,7 +308,9 @@ export const ForkiRecapPrintModal: React.FC<ForkiRecapPrintModalProps> = ({
                     </tr>
                   </thead>
                   <tbody>
-                    {previewRows.map((m, idx) => (
+                    {previewRows.map((m, idx) => {
+                      const statusInfo = getForkiStatusInfo(m);
+                      return (
                       <tr key={m.memberKey} className={idx % 2 === 1 ? 'bg-slate-50' : 'bg-white'}>
                         <td className="border border-slate-200 px-1.5 py-1 text-center font-mono tabular-nums">
                           {m.noUrut > 0 ? m.noUrut : idx + 1}
@@ -332,10 +334,19 @@ export const ForkiRecapPrintModal: React.FC<ForkiRecapPrintModalProps> = ({
                           {m.hasPhoto ? 'Ada' : '-'}
                         </td>
                         <td className="border border-slate-200 px-1.5 py-1 text-center text-slate-700">
-                          {m.status === 'aktif' ? 'Aktif' : 'Nonaktif'}
+                          <span
+                            className={
+                              statusInfo.effectiveStatus === 'aktif'
+                                ? 'font-semibold text-emerald-700'
+                                : 'font-semibold text-red-700'
+                            }
+                          >
+                            {statusInfo.detailLabel}
+                          </span>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
