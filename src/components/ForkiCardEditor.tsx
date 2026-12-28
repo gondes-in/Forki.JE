@@ -43,6 +43,7 @@ import {
 import { loadOrientedPhotoDataUrl } from '../lib/imageCompress';
 import { parseSpreadsheetFile } from '../lib/spreadsheetParser';
 import { triggerXlsxDownload } from '../lib/xlsxExporter';
+import { setForkiMemberPhotoCache } from './ForkiMemberAvatar';
 import { FORKI_CARD_TEMPLATE_URL, ForkiMemberCard } from './ForkiMemberCard';
 import { ForkiPhotoCropModal } from './ForkiPhotoCropModal';
 
@@ -209,6 +210,10 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
     setSaving(true);
     try {
       const saved = await upsertForkiMember(draft);
+      setForkiMemberPhotoCache(
+        saved.memberKey,
+        draft.photoDataUrl ? draft.photoDataUrl : draft.removePhoto ? null : undefined
+      );
       setSuccessMsg(
         `Kartu anggota ${saved.name} (${saved.memberId}) berhasil disimpan ke database FORKI JEPARA.`
       );

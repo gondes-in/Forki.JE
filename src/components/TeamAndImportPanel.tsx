@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Papa from 'papaparse';
-import QRCode from 'qrcode';
+import { generateQrWithLogoDataUrl } from '../lib/qrWithLogo';
 import {
   AlertCircle,
   Check,
@@ -181,10 +181,11 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
 
   useEffect(() => {
     let active = true;
-    void QRCode.toDataURL(previewTargetUrl, {
+    void generateQrWithLogoDataUrl(previewTargetUrl, {
       width: 640,
       margin: 2,
-      color: { dark: '#1E3A5F', light: '#FFFFFF' },
+      darkColor: '#1E3A5F',
+      lightColor: '#FFFFFF',
     })
       .then((url) => {
         if (active) setQrPreviewUrl(url);

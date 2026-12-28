@@ -53,6 +53,7 @@ import {
 } from '../lib/forkiMemberUtils';
 import { loadOrientedPhotoDataUrl } from '../lib/imageCompress';
 import { triggerXlsxDownload } from '../lib/xlsxExporter';
+import { ForkiMemberAvatar, setForkiMemberPhotoCache } from './ForkiMemberAvatar';
 import { ForkiMemberCard } from './ForkiMemberCard';
 import { ForkiPhotoCropModal } from './ForkiPhotoCropModal';
 import { ForkiRecapPrintModal } from './ForkiRecapPrintModal';
@@ -285,6 +286,10 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     setSaving(true);
     try {
       const saved = await upsertForkiMember(form);
+      setForkiMemberPhotoCache(
+        saved.memberKey,
+        form.photoDataUrl ? form.photoDataUrl : form.removePhoto ? null : undefined
+      );
       setFormOpen(false);
       onStatusMessage(
         `Data atlet ${saved.memberId} (${saved.name}) berhasil disimpan ke database FORKI JEPARA.`
@@ -911,103 +916,130 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
           </div>
         ) : (
           <>
-            {/* Mobile & Tablet (< lg): full-width stacked cards, no horizontal scroll */}
-            <div className="divide-y divide-slate-100 lg:hidden">
+            {/* Mobile & Tablet (< lg): distinct bordered card per member, zero horizontal scroll */}
+            <div className="space-y-3 bg-slate-100/90 p-2.5 sm:p-3.5 lg:hidden">
               {filteredMembers.map((m, idx) => {
                 const statusInfo = getForkiStatusInfo(m);
                 return (
-                <article key={m.memberKey} className="space-y-2.5 p-3.5 hover:bg-slate-50/70">
-                  <div className="flex items-start justify-between gap-2">
+                <article
+                  key={m.memberKey}
+                  className="space-y-3 rounded-xl border border-slate-300 bg-white p-3.5 shadow-xs transition-shadow hover:border-slate-400 hover:shadow-sm sm:p-4"
+                >
+                  <div className="flex items-start gap-3 border-b border-slate-200 pb-3">
+                    <ForkiMemberAvatar
+                      member={m}
+                      size="md"
+                      onClick={() => void handlePreviewCard(m)}
+                    />
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="font-mono text-[11px] font-semibold text-slate-500 tabular-nums">
-                          #{m.noUrut > 0 ? m.noUrut : idx + 1}
-                        </span>
-                        <span className="font-mono text-[11px] font-bold text-[#7D0606]">
-                          {m.memberId}
-                        </span>
+                      <div className="flex flex-wrap items-start justify-between gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700 tabular-nums">
+                            #{m.noUrut > 0 ? m.noUrut : idx + 1}
+                          </span>
+                          <span className="font-mono text-xs font-bold text-[#7D0606]">
+                            {m.memberId}
+                          </span>
+                        </div>
                         <span
-                          className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                          className={`shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
                             statusInfo.effectiveStatus === 'aktif'
-                              ? 'bg-emerald-50 text-emerald-700'
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                               : statusInfo.isExpired
-                                ? 'bg-red-50 text-red-700'
-                                : 'bg-amber-50 text-amber-700'
+                                ? 'border-red-200 bg-red-50 text-red-700'
+                                : 'border-amber-200 bg-amber-50 text-amber-700'
                           }`}
                         >
                           {statusInfo.detailLabel}
                         </span>
                       </div>
-                      <h3 className="mt-0.5 text-sm font-bold leading-snug text-slate-900 break-words">
+                      <h3 className="mt-1.5 text-sm font-bold leading-snug text-slate-900 break-words sm:text-[15px]">
                         {m.name}
                       </h3>
                     </div>
-
-                    <div className="inline-flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => void handlePreviewCard(m)}
-                        title={`Lihat kartu ${m.name}`}
-                        aria-label={`Lihat kartu ${m.name}`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
-                      >
-                        <Eye className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void openEditModal(m)}
-                        title={`Edit ${m.name}`}
-                        aria-label={`Edit ${m.name}`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onConfirmDelete(m, async () => {
-                            await deleteForkiMember(m.memberKey);
-                            onStatusMessage(`Data atlet ${m.memberId} dihapus.`);
-                            void reloadMembers();
-                          })
-                        }
-                        title={`Hapus ${m.name}`}
-                        aria-label={`Hapus ${m.name}`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-red-200 bg-white text-red-700 hover:bg-red-50"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
                   </div>
 
-                  <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+                  <dl className="grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg border border-slate-200/80 bg-slate-50/75 p-2.5 text-xs">
                     <div className="min-w-0">
-                      <dt className="text-slate-400">Perguruan</dt>
-                      <dd className="font-semibold text-slate-800 break-words">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Perguruan
+                      </dt>
+                      <dd className="mt-0.5 font-semibold text-slate-800 break-words">
                         {m.perguruan || '-'}
                       </dd>
                     </div>
                     <div className="min-w-0">
-                      <dt className="text-slate-400">Kecamatan</dt>
-                      <dd className="font-semibold text-[#1E3A5F] break-words">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Kecamatan
+                      </dt>
+                      <dd className="mt-0.5 font-semibold text-[#1E3A5F] break-words">
                         {extractKecamatan(m.address)}
                       </dd>
                     </div>
-                    <div className="col-span-2 min-w-0">
-                      <dt className="text-slate-400">Tempat, Tanggal Lahir</dt>
-                      <dd className="text-slate-700 break-words">{m.ttl || '-'}</dd>
+                    <div className="col-span-2 min-w-0 sm:col-span-1">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Tempat, Tanggal Lahir
+                      </dt>
+                      <dd className="mt-0.5 text-slate-700 break-words">{m.ttl || '-'}</dd>
                     </div>
-                    <div className="col-span-2 min-w-0">
-                      <dt className="text-slate-400">Alamat</dt>
-                      <dd className="text-slate-700 break-words">{m.address || '-'}</dd>
-                    </div>
-                    <div className="col-span-2 min-w-0">
-                      <dt className="text-slate-400">Masa Berlaku</dt>
-                      <dd className={statusInfo.isExpired ? 'font-semibold text-red-700' : 'text-slate-700'}>
+                    <div className="col-span-2 min-w-0 sm:col-span-1">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Masa Berlaku
+                      </dt>
+                      <dd
+                        className={`mt-0.5 ${
+                          statusInfo.isExpired ? 'font-semibold text-red-700' : 'text-slate-700'
+                        }`}
+                      >
                         {m.validUntil || '-'}
                       </dd>
                     </div>
+                    <div className="col-span-2 min-w-0 border-t border-slate-200/70 pt-2">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Alamat
+                      </dt>
+                      <dd className="mt-0.5 text-slate-700 break-words">{m.address || '-'}</dd>
+                    </div>
                   </dl>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-2.5">
+                    <button
+                      type="button"
+                      onClick={() => void handlePreviewCard(m)}
+                      title={`Lihat kartu ${m.name}`}
+                      aria-label={`Lihat kartu ${m.name}`}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#7D0606] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#5C0404] active:bg-[#420202]"
+                    >
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      Lihat Kartu
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void openEditModal(m)}
+                      title={`Edit ${m.name}`}
+                      aria-label={`Edit ${m.name}`}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:border-[#1E3A5F] hover:bg-slate-50 hover:text-[#1E3A5F]"
+                    >
+                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onConfirmDelete(m, async () => {
+                          await deleteForkiMember(m.memberKey);
+                          onStatusMessage(`Data atlet ${m.memberId} dihapus.`);
+                          void reloadMembers();
+                        })
+                      }
+                      title={`Hapus ${m.name}`}
+                      aria-label={`Hapus ${m.name}`}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-red-200 bg-red-50/70 px-2.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-600 hover:text-white"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Hapus
+                    </button>
+                  </div>
                 </article>
                 );
               })}
@@ -1016,41 +1048,53 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
             {/* Desktop (>= lg): compact 100%-width table, zero horizontal scroll */}
             <div className="hidden lg:block">
               <table className="w-full table-fixed text-left text-xs">
-                <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                <thead className="border-b-2 border-slate-300 bg-slate-100 text-[11px] font-bold uppercase tracking-wide text-slate-700">
                   <tr>
                     <th className="w-12 px-2.5 py-3 text-center">No.</th>
-                    <th className="w-[27%] px-3 py-3">Atlet &amp; No. Regestrasi</th>
-                    <th className="w-[29%] px-3 py-3">Alamat &amp; Kecamatan</th>
-                    <th className="w-[14%] px-3 py-3">Perguruan</th>
+                    <th className="w-[30%] px-3 py-3">Foto &amp; Atlet</th>
+                    <th className="w-[27%] px-3 py-3">Alamat &amp; Kecamatan</th>
+                    <th className="w-[13%] px-3 py-3">Perguruan</th>
                     <th className="w-[16%] px-3 py-3">Status &amp; Berlaku</th>
                     <th className="w-[112px] px-3 py-3 text-right">Aksi</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-200">
                   {filteredMembers.map((m, idx) => {
                     const statusInfo = getForkiStatusInfo(m);
                     return (
-                    <tr key={m.memberKey} className="align-top hover:bg-slate-50/80">
-                      <td className="px-2.5 py-3 text-center font-mono font-semibold text-slate-600 tabular-nums">
+                    <tr
+                      key={m.memberKey}
+                      className="align-top odd:bg-white even:bg-slate-50/60 transition-colors hover:bg-slate-100/80"
+                    >
+                      <td className="px-2.5 py-3.5 text-center font-mono font-semibold text-slate-600 tabular-nums">
                         {m.noUrut > 0 ? m.noUrut : idx + 1}
                       </td>
-                      <td className="px-3 py-3 break-words">
-                        <div className="font-semibold text-slate-900 leading-snug">{m.name}</div>
-                        <div className="mt-0.5 font-mono text-[11px] font-semibold text-[#7D0606]">
-                          {m.memberId}
+                      <td className="px-3 py-3.5 break-words">
+                        <div className="flex items-start gap-3">
+                          <ForkiMemberAvatar
+                            member={m}
+                            size="sm"
+                            onClick={() => void handlePreviewCard(m)}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold text-slate-900 leading-snug">{m.name}</div>
+                            <div className="mt-0.5 font-mono text-[11px] font-semibold text-[#7D0606]">
+                              {m.memberId}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-slate-500">{m.ttl || '-'}</div>
+                          </div>
                         </div>
-                        <div className="mt-0.5 text-[11px] text-slate-500">{m.ttl || '-'}</div>
                       </td>
-                      <td className="px-3 py-3 break-words">
+                      <td className="px-3 py-3.5 break-words">
                         <div className="text-slate-700 leading-snug">{m.address || '-'}</div>
                         <div className="mt-0.5 text-[11px] font-semibold text-[#1E3A5F]">
                           Kec. {extractKecamatan(m.address)}
                         </div>
                       </td>
-                      <td className="px-3 py-3 font-semibold text-slate-800 break-words">
+                      <td className="px-3 py-3.5 font-semibold text-slate-800 break-words">
                         {m.perguruan || '-'}
                       </td>
-                      <td className="px-3 py-3 break-words">
+                      <td className="px-3 py-3.5 break-words">
                         <span
                           className={`inline-flex rounded-md px-2 py-0.5 text-[10px] font-semibold ${
                             statusInfo.effectiveStatus === 'aktif'
@@ -1070,14 +1114,14 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                           s.d. {m.validUntil || '-'}
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-right">
+                      <td className="px-3 py-3.5 text-right">
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
                             onClick={() => void handlePreviewCard(m)}
                             title={`Lihat kartu ${m.name}`}
                             aria-label={`Lihat kartu ${m.name}`}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 hover:border-[#7D0606] hover:bg-red-50 hover:text-[#7D0606]"
                           >
                             <Eye className="h-3.5 w-3.5" />
                           </button>
@@ -1086,7 +1130,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                             onClick={() => void openEditModal(m)}
                             title={`Edit ${m.name}`}
                             aria-label={`Edit ${m.name}`}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 hover:border-[#1E3A5F] hover:bg-slate-100 hover:text-[#1E3A5F]"
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </button>

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import QRCode from 'qrcode';
 import { AnimatePresence, motion } from 'motion/react';
+import { generateQrWithLogoDataUrl } from '../lib/qrWithLogo';
 import {
   AlertCircle,
   Download,
@@ -111,10 +111,11 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
 
   useEffect(() => {
     let active = true;
-    void QRCode.toDataURL(portalUrl, {
+    void generateQrWithLogoDataUrl(portalUrl, {
       width: 640,
       margin: 2,
-      color: { dark: '#1E3A5F', light: '#FFFFFF' },
+      darkColor: '#1E3A5F',
+      lightColor: '#FFFFFF',
     })
       .then((url) => {
         if (active) setQrDataUrl(url);

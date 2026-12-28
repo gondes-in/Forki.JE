@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import QRCode from 'qrcode';
+import { generateQrWithLogoDataUrl } from '../lib/qrWithLogo';
 import {
   Check,
   Copy,
@@ -57,11 +57,18 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
 
   useEffect(() => {
     if (!showQrModal) return;
-    void QRCode.toDataURL(portalUrl, {
+    let active = true;
+    void generateQrWithLogoDataUrl(portalUrl, {
       width: 520,
       margin: 2,
-      color: { dark: '#0F172A', light: '#FFFFFF' },
-    }).then(setPortalQrUrl);
+      darkColor: '#0F172A',
+      lightColor: '#FFFFFF',
+    }).then((url) => {
+      if (active) setPortalQrUrl(url);
+    });
+    return () => {
+      active = false;
+    };
   }, [showQrModal, portalUrl]);
 
   const handleCopyPortal = async () => {

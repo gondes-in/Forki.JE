@@ -14,6 +14,7 @@ import {
 } from './certificateUtils';
 import { buildCertificatesXlsxBytes } from './xlsxExporter';
 import { buildForkiRecapSummary } from './forkiReportSummary';
+import { computeQrLogoLayout, generateQrWithLogoDataUrl } from './qrWithLogo';
 import type { ForkiMember, Participant } from '../types';
 
 test('parseForkiValidUntilDate parses Indonesian, numeric, and Month-Year formats', () => {
@@ -207,4 +208,16 @@ test('buildForkiRecapSummary counts expired validUntil athletes as inactive even
   assert.equal(summary.inactive, 2);
   assert.equal(summary.perguruanRows[0].active, 1);
   assert.equal(summary.perguruanRows[0].inactive, 2);
+});
+
+test('computeQrLogoLayout centers badge within safe ECC-H area and generateQrWithLogoDataUrl returns PNG data URL', async () => {
+  const layout = computeQrLogoLayout(640);
+  assert.equal(layout.badgeX, Math.round((640 - layout.badgeSize) / 2));
+  assert.equal(layout.badgeY, Math.round((640 - layout.badgeSize) / 2));
+  const areaRatio = (layout.badgeSize * layout.badgeSize) / (640 * 640);
+  assert.ok(areaRatio > 0.03 && areaRatio < 0.08);
+  assert.ok(layout.logoMaxWidth > 0 && layout.logoMaxHeight > 0);
+
+  const dataUrl = await generateQrWithLogoDataUrl('https://example.com/?event=forki-jepara&portal=1');
+  assert.ok(dataUrl.startsWith('data:image/png;base64,'));
 });
