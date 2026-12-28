@@ -1,17 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import type { QueryDocumentSnapshot } from 'firebase/firestore';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
+  ChevronDown,
   Database,
+  FileBadge2,
   IdCard,
-  LayoutTemplate,
   ListOrdered,
   Loader2,
   LogOut,
   Menu,
   QrCode,
   RefreshCw,
-  Settings,
   ShieldCheck,
   UserPlus,
   Users,
@@ -96,6 +97,7 @@ import { ForkiMembersPanel } from './components/ForkiMembersPanel';
 import { ForkiCardEditor } from './components/ForkiCardEditor';
 import { FirebaseDatabasePanel } from './components/FirebaseDatabasePanel';
 import { AdminAccountsPanel } from './components/AdminAccountsPanel';
+import { SmoothScrollProvider } from './components/SmoothScrollProvider';
 import { isActiveRegisteredAdmin } from './lib/adminAccountService';
 
 const STORAGE_LAST_EVENT = 'sertifikat_lomba_last_event';
@@ -108,7 +110,9 @@ const CLOSED_CONFIRM: ConfirmDialogState = {
   onConfirm: () => {},
 };
 
-type NavGroup = 'Forki.JE' | 'Sertifikat Lomba' | 'Pengaturan';
+type NavGroup = 'FORKI JEPARA' | 'Sertifikat Lomba' | 'Template' | 'Pengaturan Sistem';
+type TemplateSubTab = 'member' | 'certificate';
+type SettingsSubTab = 'qr' | 'admin' | 'database';
 
 const NAV_ITEMS: Array<{
   id: AppTab;
@@ -117,13 +121,30 @@ const NAV_ITEMS: Array<{
   icon: typeof QrCode;
   adminOnly?: boolean;
 }> = [
-  { id: 'members', label: 'Anggota', group: 'Forki.JE', icon: IdCard, adminOnly: true },
-  { id: 'member-input', label: 'Input & Kartu', group: 'Forki.JE', icon: UserPlus, adminOnly: true },
+  { id: 'members', label: 'Data Anggota', group: 'FORKI JEPARA', icon: IdCard, adminOnly: true },
+  { id: 'member-input', label: 'Input & Kartu', group: 'FORKI JEPARA', icon: UserPlus, adminOnly: true },
   { id: 'queue', label: 'Antrian Cetak', group: 'Sertifikat Lomba', icon: ListOrdered },
   { id: 'scan', label: 'Scan & Cetak', group: 'Sertifikat Lomba', icon: QrCode },
   { id: 'participants', label: 'Data Sertifikat', group: 'Sertifikat Lomba', icon: Users },
-  { id: 'template', label: 'Template', group: 'Pengaturan', icon: LayoutTemplate },
-  { id: 'settings', label: 'Pengaturan & QR', group: 'Pengaturan', icon: Settings, adminOnly: true },
+];
+
+const TEMPLATE_SUB_ITEMS: Array<{
+  id: TemplateSubTab;
+  label: string;
+  icon: typeof QrCode;
+}> = [
+  { id: 'member', label: 'Kartu Anggota', icon: IdCard },
+  { id: 'certificate', label: 'Sertifikat', icon: FileBadge2 },
+];
+
+const SETTINGS_SUB_ITEMS: Array<{
+  id: SettingsSubTab;
+  label: string;
+  icon: typeof QrCode;
+}> = [
+  { id: 'qr', label: 'QR & Acara', icon: QrCode },
+  { id: 'admin', label: 'Akun Admin & Password', icon: ShieldCheck },
+  { id: 'database', label: 'Database & Backup', icon: Database },
 ];
 
 class AppErrorBoundary extends React.Component<
@@ -224,7 +245,14 @@ function MainApp() {
 
   // Workspace state
   const [activeTab, setActiveTab] = useState<AppTab>('queue');
-  const [settingsSubTab, setSettingsSubTab] = useState<'qr' | 'admin' | 'database'>('qr');
+  const [templateSubTab, setTemplateSubTab] = useState<TemplateSubTab>('member');
+  const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('qr');
+  const [expandedGroups, setExpandedGroups] = useState<Record<NavGroup, boolean>>({
+    'FORKI JEPARA': true,
+    'Sertifikat Lomba': true,
+    Template: true,
+    'Pengaturan Sistem': true,
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
@@ -404,8 +432,8 @@ function MainApp() {
         .then((cfg) => {
           if (!cfg) return;
           setPortalQrCode(cfg.portalQrCode || 'FORKI-JEPARA');
-          setPortalQrLabel(cfg.portalQrLabel || 'Forki.JE - Kabupaten Jepara');
-          setDefaultEventTitle(cfg.portalQrLabel || 'Forki.JE - Kabupaten Jepara');
+          setPortalQrLabel(cfg.portalQrLabel || 'FORKI JEPARA');
+          setDefaultEventTitle(cfg.portalQrLabel || 'FORKI JEPARA');
         })
         .catch(() => undefined);
       return;
@@ -454,7 +482,7 @@ function MainApp() {
           } as unknown as User;
           const virtualEvent: EventDoc = {
             eventId: 'acara-utama',
-            title: portalQrLabel || 'Forki.JE - Kabupaten Jepara',
+            title: portalQrLabel || 'FORKI JEPARA',
             ownerId: admin.uid,
             totalParticipants: 0,
             printedCount: 0,
@@ -583,6 +611,10 @@ function MainApp() {
   }, [activeEvent?.eventId, currentMember]);
 
   const refreshDownloadedStats = useCallback(async (eventId: string) => {
+    if (isSupabaseMode()) {
+      setDownloadedCount(0);
+      return;
+    }
     setIsLoadingQueueStats(true);
     try {
       const count = await fetchDownloadedCount(eventId);
@@ -607,6 +639,14 @@ function MainApp() {
       cursor: QueryDocumentSnapshot | null,
       pageNum: number
     ) => {
+      if (isSupabaseMode()) {
+        setTableItems([]);
+        setLastCursor(null);
+        setHasMorePages(false);
+        setTablePage(1);
+        setIsSearchActive(false);
+        return;
+      }
       setIsLoadingTable(true);
       setIsSearchActive(false);
       try {
@@ -631,7 +671,7 @@ function MainApp() {
   }, [activeEvent?.eventId, activeTab, tableFilter, loadPage]);
 
   const refreshOfficers = useCallback(async () => {
-    if (!activeEvent?.eventId || currentMember?.role !== 'admin') return;
+    if (isSupabaseMode() || !activeEvent?.eventId || currentMember?.role !== 'admin') return;
     setIsLoadingOfficers(true);
     try {
       const list = await listOfficers(activeEvent.eventId);
@@ -709,7 +749,7 @@ function MainApp() {
   };
 
   const handleSignOut = async () => {
-    if (auth.currentUser) {
+    if (isSupabaseMode() || auth?.currentUser) {
       await signOutUser();
     }
     setActiveEvent(null);
@@ -916,62 +956,175 @@ function MainApp() {
 
   const isAdmin = currentMember.role === 'admin';
   const visibleNavItems = NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
-  const activeNavLabel = visibleNavItems.find((n) => n.id === activeTab)?.label || '';
+  const activeTemplateSubLabel =
+    TEMPLATE_SUB_ITEMS.find((sub) => sub.id === templateSubTab)?.label || '';
+  const activeSettingsSubLabel =
+    SETTINGS_SUB_ITEMS.find((sub) => sub.id === settingsSubTab)?.label || '';
+  const activeNavLabel =
+    activeTab === 'template'
+      ? `Template · ${activeTemplateSubLabel}`
+      : activeTab === 'settings'
+        ? `Pengaturan · ${activeSettingsSubLabel}`
+        : visibleNavItems.find((n) => n.id === activeTab)?.label || '';
+
+  const toggleGroup = (group: NavGroup) => {
+    setExpandedGroups((prev) => ({ ...prev, [group]: !prev[group] }));
+  };
+
+  const renderSidebarNav = (closeOnSelect: boolean) => (
+    <nav className="flex-1 space-y-2 overflow-y-auto px-3 py-4" aria-label="Menu utama">
+      {(['FORKI JEPARA', 'Sertifikat Lomba', 'Template', 'Pengaturan Sistem'] as NavGroup[]).map((group) => {
+        if (group === 'Pengaturan Sistem' && !isAdmin) return null;
+
+        const isTemplateGroup = group === 'Template';
+        const isSettingsGroup = group === 'Pengaturan Sistem';
+        const items = visibleNavItems.filter((item) => item.group === group);
+        if (!isTemplateGroup && !isSettingsGroup && !items.length) return null;
+
+        const isGroupExpanded = expandedGroups[group];
+        const hasActiveChild = isTemplateGroup
+          ? activeTab === 'template'
+          : isSettingsGroup
+            ? activeTab === 'settings'
+            : items.some((item) => item.id === activeTab);
+
+        return (
+          <div key={group} className="space-y-1">
+            <button
+              type="button"
+              onClick={() => toggleGroup(group)}
+              aria-expanded={isGroupExpanded}
+              className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wider transition-colors ${
+                hasActiveChild
+                  ? 'text-[#1E3A5F]'
+                  : 'text-slate-400 hover:bg-slate-50 hover:text-slate-600'
+              }`}
+            >
+              <span>{group}</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${
+                  isGroupExpanded ? 'rotate-0' : '-rotate-90'
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+
+            <AnimatePresence initial={false}>
+            {isGroupExpanded && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                className="space-y-0.5 overflow-hidden pt-0.5"
+              >
+                {isTemplateGroup
+                  ? TEMPLATE_SUB_ITEMS.map((sub) => {
+                      const SubIcon = sub.icon;
+                      const active = activeTab === 'template' && templateSubTab === sub.id;
+                      return (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('template');
+                            setTemplateSubTab(sub.id);
+                            if (closeOnSelect) setMobileMenuOpen(false);
+                          }}
+                          className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150 whitespace-nowrap ${
+                            active
+                              ? 'bg-[#1E3A5F] text-white shadow-xs'
+                              : 'text-slate-700 hover:translate-x-0.5 hover:bg-slate-100 hover:text-slate-900'
+                          }`}
+                        >
+                          <SubIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>{sub.label}</span>
+                        </button>
+                      );
+                    })
+                  : isSettingsGroup
+                    ? SETTINGS_SUB_ITEMS.map((sub) => {
+                        const SubIcon = sub.icon;
+                        const active = activeTab === 'settings' && settingsSubTab === sub.id;
+                        return (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('settings');
+                              setSettingsSubTab(sub.id);
+                              if (closeOnSelect) setMobileMenuOpen(false);
+                            }}
+                            className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150 whitespace-nowrap ${
+                              active
+                                ? 'bg-[#1E3A5F] text-white shadow-xs'
+                                : 'text-slate-700 hover:translate-x-0.5 hover:bg-slate-100 hover:text-slate-900'
+                            }`}
+                          >
+                            <SubIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            <span>{sub.label}</span>
+                          </button>
+                        );
+                      })
+                    : items.map((item) => {
+                        const Icon = item.icon;
+                        const active = activeTab === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveTab(item.id);
+                              if (closeOnSelect) setMobileMenuOpen(false);
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150 whitespace-nowrap ${
+                              active
+                                ? 'bg-[#1E3A5F] text-white shadow-xs'
+                                : 'text-slate-700 hover:translate-x-0.5 hover:bg-slate-100 hover:text-slate-900'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                              <span>{item.label}</span>
+                            </span>
+                            {item.id === 'queue' && queueItems.length > 0 && (
+                              <span
+                                className={`font-mono text-xs font-semibold tabular-nums ${
+                                  active ? 'text-white/90' : 'text-[#1E3A5F]'
+                                }`}
+                              >
+                                {queueItems.length}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+              </motion.div>
+            )}
+            </AnimatePresence>
+          </div>
+        );
+      })}
+    </nav>
+  );
 
   return (
     <>
       <div className="no-print flex min-h-screen bg-[#F8FAFC] text-slate-900">
         {/* Desktop Sidebar */}
-        <aside className="hidden w-60 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
-          <div className="flex h-16 items-center border-b border-slate-200 px-5">
-            <span className="font-serif text-xl font-bold tracking-tight text-[#1E3A5F] whitespace-nowrap">
-              Forki<span className="text-[#9A742B]">.JE</span>
+        <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
+          <div className="flex h-16 items-center gap-2.5 border-b border-slate-200 px-5">
+            <img
+              src="/assets/aistudio/GKV106_Federasi_Olahraga_Karate-Do_Indonesia__FORKI_-logobase.net_84a96578.png"
+              alt="Logo FORKI"
+              className="h-8 w-auto shrink-0 object-contain"
+            />
+            <span className="font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] text-[#1E3A5F] whitespace-nowrap">
+              FORKI <span className="text-[#9A742B]">JEPARA</span>
             </span>
           </div>
 
-          <nav className="flex-1 space-y-4 overflow-y-auto p-3" aria-label="Menu utama">
-            {(['Forki.JE', 'Sertifikat Lomba', 'Pengaturan'] as NavGroup[]).map((group) => {
-              const items = visibleNavItems.filter((item) => item.group === group);
-              if (!items.length) return null;
-              return (
-                <div key={group} className="space-y-1">
-                  <p className="px-3 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    {group}
-                  </p>
-                  {items.map((item) => {
-                    const Icon = item.icon;
-                    const active = activeTab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => setActiveTab(item.id)}
-                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
-                          active
-                            ? 'bg-[#1E3A5F] text-white'
-                            : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                          <span>{item.label}</span>
-                        </span>
-                        {item.id === 'queue' && queueItems.length > 0 && (
-                          <span
-                            className={`font-mono text-xs font-semibold tabular-nums ${
-                              active ? 'text-white/90' : 'text-[#1E3A5F]'
-                            }`}
-                          >
-                            {queueItems.length}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              );
-            })}
-          </nav>
+          {renderSidebarNav(false)}
 
           <div className="space-y-3 border-t border-slate-200 p-4">
             <div className="text-xs">
@@ -995,13 +1148,20 @@ function MainApp() {
             </div>
 
             <div className="space-y-2.5 border-t border-slate-100 pt-3">
-              <div className="min-w-0">
-                <p className="truncate text-xs font-semibold text-slate-900">
-                  {currentMember.displayName}
-                </p>
-                <p className="truncate font-mono text-[11px] text-slate-500">
-                  {currentMember.officerId} · {isAdmin ? 'Admin' : 'Panitia'}
-                </p>
+              <div className="flex items-center gap-2.5">
+                <img
+                  src="/assets/admin-avatar.svg"
+                  alt="Foto profil admin"
+                  className="h-9 w-9 shrink-0 rounded-full border border-slate-200 bg-slate-100 object-cover"
+                />
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-slate-900">
+                    {currentMember.displayName}
+                  </p>
+                  <p className="truncate font-mono text-[11px] text-slate-500">
+                    {currentMember.officerId} · {isAdmin ? 'Admin' : 'Panitia'}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
@@ -1023,11 +1183,18 @@ function MainApp() {
               onClick={() => setMobileMenuOpen(false)}
               aria-hidden="true"
             />
-            <aside className="relative z-50 flex w-64 flex-col bg-white shadow-xl">
+            <aside className="relative z-50 flex w-72 flex-col bg-white shadow-xl">
               <div className="flex h-16 items-center justify-between border-b border-slate-200 px-5">
-                <span className="font-serif text-xl font-bold tracking-tight text-[#1E3A5F]">
-                  Forki<span className="text-[#9A742B]">.JE</span>
-                </span>
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src="/assets/aistudio/GKV106_Federasi_Olahraga_Karate-Do_Indonesia__FORKI_-logobase.net_84a96578.png"
+                    alt="Logo FORKI"
+                    className="h-8 w-auto shrink-0 object-contain"
+                  />
+                  <span className="font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] text-[#1E3A5F] whitespace-nowrap">
+                    FORKI <span className="text-[#9A742B]">JEPARA</span>
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(false)}
@@ -1037,47 +1204,30 @@ function MainApp() {
                   <X className="h-5 w-5" />
                 </button>
               </div>
-              <nav className="flex-1 space-y-4 overflow-y-auto p-3">
-                {(['Forki.JE', 'Sertifikat Lomba', 'Pengaturan'] as NavGroup[]).map((group) => {
-                  const items = visibleNavItems.filter((item) => item.group === group);
-                  if (!items.length) return null;
-                  return (
-                    <div key={group} className="space-y-1">
-                      <p className="px-3 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        {group}
-                      </p>
-                      {items.map((item) => {
-                        const Icon = item.icon;
-                        const active = activeTab === item.id;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              setActiveTab(item.id);
-                              setMobileMenuOpen(false);
-                            }}
-                            className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium ${
-                              active ? 'bg-[#1E3A5F] text-white' : 'text-slate-700 hover:bg-slate-100'
-                            }`}
-                          >
-                            <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                            <span>{item.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  );
-                })}
-              </nav>
-              <div className="border-t border-slate-200 p-4">
+              {renderSidebarNav(true)}
+              <div className="space-y-2.5 border-t border-slate-200 p-4">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src="/assets/admin-avatar.svg"
+                    alt="Foto profil admin"
+                    className="h-9 w-9 shrink-0 rounded-full border border-slate-200 bg-slate-100 object-cover"
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-slate-900">
+                      {currentMember.displayName}
+                    </p>
+                    <p className="truncate font-mono text-[11px] text-slate-500">
+                      {currentMember.officerId} · {isAdmin ? 'Admin' : 'Panitia'}
+                    </p>
+                  </div>
+                </div>
                 <button
                   type="button"
                   onClick={() => void handleSignOut()}
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-red-200 bg-red-50/70 px-3 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100"
                 >
-                  <LogOut className="h-4 w-4" aria-hidden="true" />
-                  Keluar ({currentMember.officerId})
+                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                  Keluar
                 </button>
               </div>
             </aside>
@@ -1116,20 +1266,17 @@ function MainApp() {
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                 <span className="hidden sm:inline">Sinkron Template</span>
               </button>
-              <button
-                type="button"
-                onClick={() => void handleSignOut()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 text-xs font-semibold text-red-700 hover:bg-red-50 whitespace-nowrap shrink-0"
-              >
-                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                Keluar
-              </button>
             </div>
           </header>
 
           <main className="mx-auto w-full max-w-[1320px] flex-1 p-4 sm:p-6">
+            <AnimatePresence>
             {statusBanner && (
-              <div
+              <motion.div
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.2 }}
                 role="status"
                 className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900"
               >
@@ -1142,8 +1289,15 @@ function MainApp() {
                 >
                   <X className="h-4 w-4" />
                 </button>
-              </div>
+              </motion.div>
             )}
+            </AnimatePresence>
+            <motion.div
+              key={`${activeTab}-${activeTab === 'settings' ? settingsSubTab : activeTab === 'template' ? templateSubTab : ''}`}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+            >
 
             {activeTab === 'queue' && (
               <PrintQueuePanel
@@ -1294,6 +1448,7 @@ function MainApp() {
 
             {activeTab === 'template' && (
               <TemplateEditor
+                activeView={templateSubTab}
                 config={certConfig}
                 memberCardTemplates={memberCardTemplates}
                 previewParticipant={activeParticipant || tableItems[0] || null}
@@ -1351,7 +1506,7 @@ function MainApp() {
                   setConfirmState({
                     isOpen: true,
                     title: `Hapus Anggota ${member.memberId}?`,
-                    description: `Data kartu anggota atas nama ${member.name} akan dihapus permanen dari database Forki.JE.`,
+                    description: `Data kartu anggota atas nama ${member.name} akan dihapus permanen dari database FORKI JEPARA.`,
                     confirmLabel: 'Hapus',
                     tone: 'danger',
                     onConfirm: onConfirmed,
@@ -1368,7 +1523,7 @@ function MainApp() {
                   </h1>
                   <p className="mt-1 text-sm text-slate-600">
                     Isi data atlet dan unggah foto secara manual untuk disimpan langsung ke database
-                    Forki.JE dan ditampilkan pada template kartu anggota resmi.
+                    FORKI JEPARA dan ditampilkan pada template kartu anggota resmi.
                   </p>
                 </div>
                 <ForkiCardEditor
@@ -1381,66 +1536,38 @@ function MainApp() {
 
             {(activeTab === 'officers' || activeTab === 'settings') && isAdmin && (
               <div className="space-y-5">
-                {activeTab === 'settings' && (
-                  <>
-                    <div>
-                      <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-                        Pengaturan &amp; QR
-                      </h1>
-                      <p className="mt-1 text-sm text-slate-600">
-                        Kelola QR menu peserta, akun Admin, ganti password, serta backup dan impor
-                        database Firebase.
-                      </p>
-                    </div>
-                    <div
-                      className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1.5"
-                      role="tablist"
-                      aria-label="Bagian Pengaturan"
-                    >
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={settingsSubTab === 'qr'}
-                        onClick={() => setSettingsSubTab('qr')}
-                        className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-colors ${
-                          settingsSubTab === 'qr'
-                            ? 'bg-white text-[#1E3A5F] shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
-                        QR &amp; Acara
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={settingsSubTab === 'admin'}
-                        onClick={() => setSettingsSubTab('admin')}
-                        className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-colors ${
-                          settingsSubTab === 'admin'
-                            ? 'bg-white text-[#1E3A5F] shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                        Akun Admin &amp; Password
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={settingsSubTab === 'database'}
-                        onClick={() => setSettingsSubTab('database')}
-                        className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-colors ${
-                          settingsSubTab === 'database'
-                            ? 'bg-white text-[#7D0606] shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <Database className="h-3.5 w-3.5" aria-hidden="true" />
-                        Database &amp; Backup
-                      </button>
-                    </div>
-                  </>
+                {activeTab === 'settings' && settingsSubTab === 'qr' && (
+                  <div>
+                    <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                      QR &amp; Acara
+                    </h1>
+                    <p className="mt-1 text-sm text-slate-600">
+                      Kelola tautan QR menu peserta, acara aktif utama, serta akun panitia.
+                    </p>
+                  </div>
+                )}
+
+                {activeTab === 'settings' && settingsSubTab === 'admin' && (
+                  <div>
+                    <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                      Akun Admin &amp; Password
+                    </h1>
+                    <p className="mt-1 text-sm text-slate-600">
+                      Kelola daftar akun administrator dan ubah password login Anda secara aman.
+                    </p>
+                  </div>
+                )}
+
+                {activeTab === 'settings' && settingsSubTab === 'database' && (
+                  <div>
+                    <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                      Database &amp; Backup
+                    </h1>
+                    <p className="mt-1 text-sm text-slate-600">
+                      Pantau koneksi backend, unduh paket instalasi, serta lakukan backup dan impor
+                      data.
+                    </p>
+                  </div>
                 )}
 
                 {(activeTab === 'officers' || settingsSubTab === 'qr') && (
@@ -1461,7 +1588,7 @@ function MainApp() {
                   setDefaultEventId(activeEvent.eventId);
                   setDefaultEventTitle(activeEvent.title);
                   setStatusBanner(
-                    `Acara "${activeEvent.title}" ditetapkan sebagai acara aktif utama. Siapa pun yang membuka Forki.JE otomatis tersambung ke acara ini.`
+                    `Acara "${activeEvent.title}" ditetapkan sebagai acara aktif utama. Siapa pun yang membuka FORKI JEPARA otomatis tersambung ke acara ini.`
                   );
                 }}
                 onRenameEvent={async (newTitle: string) => {
@@ -1572,7 +1699,7 @@ function MainApp() {
                       setConfirmState({
                         isOpen: true,
                         title: `Hapus Akses Admin ${account.email}?`,
-                        description: `Akun ${account.displayName} (${account.email}) tidak akan lagi memiliki akses Admin ke database Forki.JE.`,
+                        description: `Akun ${account.displayName} (${account.email}) tidak akan lagi memiliki akses Admin ke database FORKI JEPARA.`,
                         confirmLabel: 'Hapus Akses',
                         tone: 'danger',
                         onConfirm: onConfirmed,
@@ -1592,6 +1719,7 @@ function MainApp() {
                 )}
               </div>
             )}
+            </motion.div>
           </main>
         </div>
       </div>
@@ -1636,7 +1764,11 @@ function MainApp() {
 export default function App() {
   return (
     <AppErrorBoundary>
-      <MainApp />
+      <MotionConfig reducedMotion="user">
+        <SmoothScrollProvider>
+          <MainApp />
+        </SmoothScrollProvider>
+      </MotionConfig>
     </AppErrorBoundary>
   );
 }

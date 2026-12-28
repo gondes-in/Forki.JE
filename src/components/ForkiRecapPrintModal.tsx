@@ -83,7 +83,7 @@ export const ForkiRecapPrintModal: React.FC<ForkiRecapPrintModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Cetak Laporan Rekapitulasi Anggota Forki.JE"
+      aria-label="Cetak Laporan Rekapitulasi Anggota FORKI JEPARA"
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-5"
     >
       <div className="flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">

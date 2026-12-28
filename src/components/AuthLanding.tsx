@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
   Download,
@@ -101,13 +102,32 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-[#F8FAFC] px-4 py-10 text-slate-900">
       <div className="w-full max-w-md">
-        <div className="mb-7 text-center">
-          <h1 className="font-serif text-4xl font-bold tracking-tight text-[#1E3A5F]">
-            Forki<span className="text-[#9A742B]">.JE</span>
+        <motion.div
+          initial={{ opacity: 0, y: -14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+          className="mb-7 flex flex-col items-center text-center"
+        >
+          <motion.img
+            src="/assets/aistudio/GKV106_Federasi_Olahraga_Karate-Do_Indonesia__FORKI_-logobase.net_84a96578.png"
+            alt="Logo FORKI - Federasi Olahraga Karate-Do Indonesia"
+            initial={{ scale: 0.88, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+            whileHover={{ scale: 1.05, y: -2 }}
+            className="mb-3 h-24 w-auto object-contain drop-shadow-sm"
+          />
+          <h1 className="font-[family-name:var(--font-brand)] text-3xl font-extrabold tracking-[0.06em] text-[#1E3A5F] sm:text-4xl">
+            FORKI <span className="text-[#9A742B]">JEPARA</span>
           </h1>
-        </div>
+        </motion.div>
 
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <motion.div
+          initial={{ opacity: 0, y: 20, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.48, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+          className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-shadow duration-300 hover:shadow-md"
+        >
           {/* Clean 2-role switcher */}
           <div className="grid grid-cols-2 border-b border-slate-200 bg-slate-50 p-1.5" role="tablist">
             <button
@@ -147,9 +167,21 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
           </div>
 
           <div className="p-6 sm:p-8">
+            <AnimatePresence mode="wait" initial={false}>
             {roleTab === 'peserta' ? (
-              <div className="flex flex-col items-center text-center">
-                <div className="flex h-64 w-64 items-center justify-center overflow-hidden rounded-2xl border-2 border-slate-200 bg-white p-3 shadow-sm">
+              <motion.div
+                key="peserta"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                className="flex flex-col items-center text-center"
+              >
+                <motion.div
+                  whileHover={{ y: -3, scale: 1.015 }}
+                  transition={{ type: 'spring', stiffness: 360, damping: 24 }}
+                  className="flex h-64 w-64 items-center justify-center overflow-hidden rounded-2xl border-2 border-slate-200 bg-white p-3 shadow-sm transition-shadow hover:shadow-md"
+                >
                   {qrDataUrl ? (
                     <img
                       src={qrDataUrl}
@@ -159,7 +191,7 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
                   ) : (
                     <Loader2 className="h-7 w-7 animate-spin text-[#1E3A5F]" aria-hidden="true" />
                   )}
-                </div>
+                </motion.div>
 
                 <p className="mt-5 text-base font-bold text-[#1E3A5F]">{displayLabel}</p>
 
@@ -190,9 +222,16 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
                     </a>
                   )}
                 </div>
-              </div>
+              </motion.div>
             ) : (
-              <div className="space-y-4">
+              <motion.div
+                key="admin"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                className="space-y-4"
+              >
                 <form onSubmit={(e) => void handleAdminPasswordSubmit(e)} className="space-y-3.5">
                   <div>
                     <h2 className="text-lg font-bold text-slate-900">Login Admin</h2>
@@ -281,25 +320,33 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
                   </button>
                 </div>
                 )}
-              </div>
+              </motion.div>
             )}
+            </AnimatePresence>
 
             {(localError || notice) && (
-              <div
+              <motion.div
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
                 role="alert"
                 className="mt-4 flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800"
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
                 <span>{localError || notice}</span>
-              </div>
+              </motion.div>
             )}
           </div>
-        </div>
+        </motion.div>
       </div>
 
       {/* Fullscreen QR Kiosk Overlay for Laptop / Tablet */}
+      <AnimatePresence>
       {qrFullscreen && qrDataUrl && (
-        <div
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2 }}
           role="dialog"
           aria-modal="true"
           aria-label="QR Code Layar Penuh"
@@ -314,8 +361,13 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
             Tutup
           </button>
 
-          <h2 className="font-serif text-3xl font-bold tracking-tight text-[#1E3A5F] sm:text-4xl">
-            Forki<span className="text-[#9A742B]">.JE</span>
+          <img
+            src="/assets/aistudio/GKV106_Federasi_Olahraga_Karate-Do_Indonesia__FORKI_-logobase.net_84a96578.png"
+            alt="Logo FORKI"
+            className="mb-3 h-16 w-auto object-contain drop-shadow-sm"
+          />
+          <h2 className="font-[family-name:var(--font-brand)] text-3xl font-extrabold tracking-[0.06em] text-[#1E3A5F] sm:text-4xl">
+            FORKI <span className="text-[#9A742B]">JEPARA</span>
           </h2>
 
           <div className="mt-6 flex items-center justify-center rounded-2xl border-2 border-[#1E3A5F]/15 bg-white p-4 shadow-sm">
@@ -340,8 +392,9 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
             <Download className="h-4 w-4" aria-hidden="true" />
             Unduh Barcode (PNG)
           </a>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
   );
 };

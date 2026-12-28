@@ -28,9 +28,11 @@ import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   db,
   handleFirestoreError,
+  isSupabaseMode,
   OperationType,
   PASSWORD_ADMIN_EMAILS,
 } from './firebase';
+import { callSupabaseRpc, requireSupabaseAdminToken } from './supabaseClient';
 import type {
   AppConfigDoc,
   CertificateConfig,
@@ -90,6 +92,10 @@ export function isBootstrappedAdminEmail(email?: string | null): boolean {
 function toDate(val: unknown): Date | null {
   if (val instanceof Timestamp) return val.toDate();
   if (val instanceof Date) return val;
+  if (typeof val === 'string' && val) {
+    const parsed = new Date(val);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
   return null;
 }
 
@@ -230,6 +236,8 @@ function settingsPayloadFromConfig(config: CertificateConfig) {
     nameY: Math.max(0, Math.min(100, Number(config.nameY) || 46)),
     nameFontSize: Math.max(20, Math.min(200, Number(config.nameFontSize) || 102)),
     nameColor: String(config.nameColor || '#0F172A').slice(0, 16),
+    certificateNumberY: Math.max(0, Math.min(100, Number(config.certificateNumberY ?? 25))),
+    certificateNumberFontSize: Math.max(16, Math.min(80, Number(config.certificateNumberFontSize ?? 32))),
     institutionY: Math.max(0, Math.min(100, Number(config.institutionY) || 54)),
     detailY: Math.max(0, Math.min(100, Number(config.detailY) || 63)),
     qrSize: Math.max(60, Math.min(400, Number(config.qrSize) || 170)),
@@ -260,6 +268,7 @@ export async function listOwnedEvents(
 }
 
 export async function getEventDoc(eventId: string): Promise<EventDoc | null> {
+  if (isSupabaseMode() || !db) return null;
   const path = `events/${eventId}`;
   try {
     const snap = await getDoc(doc(db, 'events', eventId));
@@ -275,6 +284,7 @@ export function subscribeEvent(
   onUpdate: (event: EventDoc | null) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
+  if (isSupabaseMode() || !db) return () => {};
   const path = `events/${eventId}`;
   return onSnapshot(
     doc(db, 'events', eventId),
@@ -385,6 +395,7 @@ export async function updateEventTitle(eventId: string, title: string): Promise<
 // ---------- Global Auto-Connect App Config ----------
 
 export async function getAppConfig(): Promise<AppConfigDoc | null> {
+  if (isSupabaseMode() || !db) return null;
   try {
     const snap = await getDoc(doc(db, 'config', 'app'));
     if (!snap.exists()) return null;
@@ -397,6 +408,7 @@ export async function getAppConfig(): Promise<AppConfigDoc | null> {
 export function subscribeAppConfig(
   onUpdate: (cfg: AppConfigDoc | null) => void
 ): Unsubscribe {
+  if (isSupabaseMode() || !db) return () => {};
   return onSnapshot(
     doc(db, 'config', 'app'),
     (snap) => {
@@ -417,7 +429,7 @@ export async function saveAppConfig(
   defaultEventTitle: string,
   options?: { portalQrCode?: string; portalQrLabel?: string }
 ): Promise<void> {
-  const uid = auth.currentUser?.uid;
+  const uid = auth?.currentUser?.uid;
   if (!uid) throw new Error('Hanya Admin utama yang bisa mengubah pengaturan aplikasi.');
   const slug = sanitizeEventSlug(defaultEventId);
   const path = 'config/app';
@@ -459,6 +471,7 @@ export async function hashOfficerPin(
 }
 
 export async function listOfficers(eventId: string): Promise<OfficerDoc[]> {
+  if (isSupabaseMode() || !db) return [];
   const path = `events/${eventId}/officers`;
   try {
     const snap = await getDocs(query(collection(db, path), limit(200)));
@@ -720,8 +733,19 @@ export async function lookupParticipantByBarcode(
   eventId: string,
   rawBarcode: string
 ): Promise<Participant | null> {
-  const key = sanitizeId(rawBarcode, 80);
-  if (!key) return null;
+  const cleaned = rawBarcode.trim();
+  const key = sanitizeId(cleaned, 80);
+  if (!cleaned || !key) return null;
+
+  if (isSupabaseMode()) {
+    const row = await callSupabaseRpc<Record<string, unknown> | null>(
+      'forki_lookup_certificate_by_code',
+      { p_code: cleaned }
+    );
+    if (!row) return null;
+    return mapParticipantDoc(String(row.barcodeKey || key), row);
+  }
+
   const path = `events/${eventId}/participants/${key}`;
   try {
     const snap = await getDoc(doc(db, 'events', eventId, 'participants', key));
@@ -732,6 +756,50 @@ export async function lookupParticipantByBarcode(
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
+}
+
+/**
+ * Public certificate lookup by full name with optional institution filter.
+ * Supports both Supabase mode (RPC) and Firebase mode (prefix query + client filter).
+ */
+export async function lookupCertificatesByName(
+  eventId: string,
+  rawName: string,
+  rawInstitution = '',
+  maxResults = 25
+): Promise<Participant[]> {
+  const normalizedName = rawName.trim().replace(/\s+/g, ' ').toLowerCase();
+  const normalizedInst = rawInstitution.trim().replace(/\s+/g, ' ').toLowerCase();
+  if (normalizedName.length < 3) {
+    throw new Error('Masukkan minimal 3 karakter Nama Lengkap.');
+  }
+
+  if (isSupabaseMode()) {
+    const rows = await callSupabaseRpc<Array<Record<string, unknown>>>(
+      'forki_lookup_certificates_by_name',
+      {
+        p_name: normalizedName,
+        p_institution: normalizedInst,
+      }
+    );
+    return (rows || []).map((r) => mapParticipantDoc(String(r.barcodeKey || ''), r));
+  }
+
+  const matches = await searchParticipantsByName(eventId, normalizedName, 50);
+  const filtered = matches
+    .filter((p) => {
+      const nameMatch = p.name.toLowerCase().includes(normalizedName);
+      const instMatch =
+        !normalizedInst || p.institution.toLowerCase().includes(normalizedInst);
+      return nameMatch && instMatch;
+    })
+    .sort((a, b) => {
+      const aExact = a.name.trim().toLowerCase() === normalizedName ? 0 : 1;
+      const bExact = b.name.trim().toLowerCase() === normalizedName ? 0 : 1;
+      if (aExact !== bExact) return aExact - bExact;
+      return a.name.localeCompare(b.name);
+    });
+  return filtered.slice(0, maxResults);
 }
 
 export async function searchParticipantsByName(
@@ -771,6 +839,9 @@ export async function fetchParticipantsPage(
   lastCursor: QueryDocumentSnapshot | null;
   hasMore: boolean;
 }> {
+  if (isSupabaseMode() || !db) {
+    return { items: [], lastCursor: null, hasMore: false };
+  }
   const pageSize = options.pageSize ?? 50;
   const path = `events/${eventId}/participants`;
   try {
@@ -822,7 +893,7 @@ export async function markParticipantPrinted(
   participant: Participant,
   officer: { uid: string; officerId: string; displayName: string }
 ): Promise<Participant> {
-  const uid = auth.currentUser?.uid || officer.uid;
+  const uid = auth?.currentUser?.uid || officer.uid;
   const batch = writeBatch(db);
   const pRef = doc(db, 'events', eventId, 'participants', participant.barcodeKey);
   const eRef = doc(db, 'events', eventId);
@@ -883,6 +954,24 @@ export async function recordParticipantDownload(
   eventId: string,
   participant: Participant
 ): Promise<Participant> {
+  if (isSupabaseMode()) {
+    try {
+      const row = await callSupabaseRpc<Record<string, unknown> | null>(
+        'forki_record_certificate_download',
+        { p_barcode_key: participant.barcodeKey }
+      );
+      if (row) return mapParticipantDoc(String(row.barcodeKey || participant.barcodeKey), row);
+    } catch {
+      // keep download smooth even if counter update fails
+    }
+    return {
+      ...participant,
+      isDownloaded: true,
+      downloadCount: participant.downloadCount + 1,
+      downloadedAt: formatIndonesianTimestamp(new Date()),
+    };
+  }
+
   const path = `events/${eventId}/participants/${participant.barcodeKey}`;
   try {
     await updateDoc(doc(db, 'events', eventId, 'participants', participant.barcodeKey), {
@@ -979,6 +1068,7 @@ export function subscribeMyPrintTicket(
   barcodeKey: string,
   onUpdate: (ticket: PrintQueueItem | null) => void
 ): Unsubscribe {
+  if (isSupabaseMode() || !db) return () => {};
   return onSnapshot(
     doc(db, 'events', eventId, 'printQueue', barcodeKey),
     (snap) => {
@@ -996,6 +1086,7 @@ export function subscribePrintQueueWaiting(
   onUpdate: (items: PrintQueueItem[]) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
+  if (isSupabaseMode() || !db) return () => {};
   const path = `events/${eventId}/printQueue`;
   const q = query(
     collection(db, path),
@@ -1124,6 +1215,7 @@ export async function recountEventTotals(eventId: string): Promise<{
 }
 
 export async function fetchDownloadedCount(eventId: string): Promise<number> {
+  if (isSupabaseMode() || !db) return 0;
   try {
     const colRef = collection(db, 'events', eventId, 'participants');
     const snap = await getCountFromServer(
@@ -1296,6 +1388,50 @@ export async function exportParticipantsCsv(
 export async function loadCertificateSettings(
   eventId: string
 ): Promise<Partial<CertificateConfig> | null> {
+  if (isSupabaseMode()) {
+    try {
+      const data = await callSupabaseRpc<Record<string, unknown> | null>(
+        'forki_get_certificate_settings'
+      );
+      if (!data) return null;
+      return {
+        theme: (data.theme as CertificateConfig['theme']) || DEFAULT_CERT_CONFIG.theme,
+        eventName: String(data.eventName ?? DEFAULT_CERT_CONFIG.eventName),
+        organizer: String(data.organizer ?? DEFAULT_CERT_CONFIG.organizer),
+        heading: String(data.heading ?? DEFAULT_CERT_CONFIG.heading),
+        subtitle: String(data.subtitle ?? DEFAULT_CERT_CONFIG.subtitle),
+        bodyPrefix: String(data.bodyPrefix ?? DEFAULT_CERT_CONFIG.bodyPrefix),
+        cityAndDate: String(data.cityAndDate ?? DEFAULT_CERT_CONFIG.cityAndDate),
+        signatory1Name: String(data.signatory1Name ?? DEFAULT_CERT_CONFIG.signatory1Name),
+        signatory1Title: String(data.signatory1Title ?? DEFAULT_CERT_CONFIG.signatory1Title),
+        signatory2Name: String(data.signatory2Name ?? DEFAULT_CERT_CONFIG.signatory2Name),
+        signatory2Title: String(data.signatory2Title ?? DEFAULT_CERT_CONFIG.signatory2Title),
+        showQrCode: Boolean(data.showQrCode),
+        showCertificateNumber: Boolean(data.showCertificateNumber),
+        showInstitution: Boolean(data.showInstitution),
+        showAward: Boolean(data.showAward),
+        showBuiltinTextOnCustom: Boolean(data.showBuiltinTextOnCustom),
+        nameY: Number(data.nameY ?? DEFAULT_CERT_CONFIG.nameY),
+        nameFontSize: Number(data.nameFontSize ?? DEFAULT_CERT_CONFIG.nameFontSize),
+        nameColor: String(data.nameColor ?? DEFAULT_CERT_CONFIG.nameColor),
+        certificateNumberY: Number(
+          data.certificateNumberY ?? DEFAULT_CERT_CONFIG.certificateNumberY ?? 25
+        ),
+        certificateNumberFontSize: Number(
+          data.certificateNumberFontSize ?? DEFAULT_CERT_CONFIG.certificateNumberFontSize ?? 32
+        ),
+        institutionY: Number(data.institutionY ?? DEFAULT_CERT_CONFIG.institutionY),
+        detailY: Number(data.detailY ?? DEFAULT_CERT_CONFIG.detailY),
+        qrSize: Number(data.qrSize ?? DEFAULT_CERT_CONFIG.qrSize),
+        qrX: Number(data.qrX ?? DEFAULT_CERT_CONFIG.qrX),
+        qrY: Number(data.qrY ?? DEFAULT_CERT_CONFIG.qrY),
+        hasCustomBg: Boolean(data.hasCustomBg),
+      };
+    } catch {
+      return null;
+    }
+  }
+  if (!db) return null;
   const path = `events/${eventId}/settings/certificate`;
   try {
     const snap = await getDoc(doc(db, 'events', eventId, 'settings', 'certificate'));
@@ -1321,6 +1457,12 @@ export async function loadCertificateSettings(
       nameY: Number(data.nameY ?? DEFAULT_CERT_CONFIG.nameY),
       nameFontSize: Number(data.nameFontSize ?? DEFAULT_CERT_CONFIG.nameFontSize),
       nameColor: String(data.nameColor ?? DEFAULT_CERT_CONFIG.nameColor),
+      certificateNumberY: Number(
+        data.certificateNumberY ?? DEFAULT_CERT_CONFIG.certificateNumberY ?? 25
+      ),
+      certificateNumberFontSize: Number(
+        data.certificateNumberFontSize ?? DEFAULT_CERT_CONFIG.certificateNumberFontSize ?? 32
+      ),
       institutionY: Number(data.institutionY ?? DEFAULT_CERT_CONFIG.institutionY),
       detailY: Number(data.detailY ?? DEFAULT_CERT_CONFIG.detailY),
       qrSize: Number(data.qrSize ?? DEFAULT_CERT_CONFIG.qrSize),
@@ -1337,6 +1479,16 @@ export async function saveCertificateSettings(
   eventId: string,
   config: CertificateConfig
 ): Promise<void> {
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const { updatedAt: _unused, ...plainPayload } = settingsPayloadFromConfig(config);
+    void _unused;
+    await callSupabaseRpc('forki_save_certificate_settings', {
+      p_token: token,
+      p_settings: plainPayload,
+    });
+    return;
+  }
   const path = `events/${eventId}/settings/certificate`;
   try {
     await setDoc(doc(db, 'events', eventId, 'settings', 'certificate'), settingsPayloadFromConfig(config));
@@ -1349,6 +1501,17 @@ export async function loadTemplateAsset(
   eventId: string,
   assetId: TemplateAssetId
 ): Promise<string | null> {
+  if (isSupabaseMode()) {
+    try {
+      const dataUrl = await callSupabaseRpc<string | null>('forki_get_template_asset', {
+        p_asset_id: assetId,
+      });
+      return typeof dataUrl === 'string' && dataUrl ? dataUrl : null;
+    } catch {
+      return null;
+    }
+  }
+  if (!db) return null;
   const path = `events/${eventId}/assets/${assetId}`;
   try {
     const snap = await getDoc(doc(db, 'events', eventId, 'assets', assetId));
@@ -1365,7 +1528,16 @@ export async function saveTemplateAsset(
   assetId: TemplateAssetId,
   dataUrl: string
 ): Promise<void> {
-  const uid = auth.currentUser?.uid;
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    await callSupabaseRpc('forki_save_template_asset', {
+      p_token: token,
+      p_asset_id: assetId,
+      p_data_url: dataUrl,
+    });
+    return;
+  }
+  const uid = auth?.currentUser?.uid;
   if (!uid) throw new Error('Anda belum masuk.');
   const path = `events/${eventId}/assets/${assetId}`;
   try {
@@ -1383,6 +1555,14 @@ export async function deleteTemplateAsset(
   eventId: string,
   assetId: TemplateAssetId
 ): Promise<void> {
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    await callSupabaseRpc('forki_delete_template_asset', {
+      p_token: token,
+      p_asset_id: assetId,
+    });
+    return;
+  }
   const path = `events/${eventId}/assets/${assetId}`;
   try {
     await deleteDoc(doc(db, 'events', eventId, 'assets', assetId));

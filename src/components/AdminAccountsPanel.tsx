@@ -182,21 +182,28 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
         </div>
         <p className="mt-1 text-sm text-slate-600">
           Ganti password akun Admin Anda sendiri atau tambahkan akun Admin baru untuk mengelola
-          Forki.JE tanpa membagikan password utama.
+          FORKI JEPARA tanpa membagikan password utama.
         </p>
       </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {/* Card 1: Change Own Password */}
         <div className="rounded-lg border border-slate-200 p-4 space-y-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <KeyRound className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
-              <h3 className="text-sm font-semibold text-slate-900">Ganti Password Akun Saya</h3>
+          <div className="flex items-center gap-3">
+            <img
+              src="/assets/admin-avatar.svg"
+              alt="Foto profil admin"
+              className="h-12 w-12 shrink-0 rounded-full border border-slate-200 bg-slate-100 object-cover"
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
+                <h3 className="text-sm font-semibold text-slate-900">Ganti Password Akun Saya</h3>
+              </div>
+              <p className="mt-1 truncate text-xs text-slate-500">
+                Akun aktif: <span className="font-mono font-semibold text-slate-800">{currentUser.email}</span>
+              </p>
             </div>
-            <p className="mt-1 text-xs text-slate-500">
-              Akun aktif: <span className="font-mono font-semibold text-slate-800">{currentUser.email}</span>
-            </p>
           </div>
 
           {!isPasswordAccount ? (
@@ -487,7 +494,16 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
                 {!isSupabaseMode() &&
                   [BOOTSTRAPPED_ADMIN_EMAIL, ...PASSWORD_ADMIN_EMAILS].map((email) => (
                     <tr key={email} className="bg-white">
-                      <td className="px-3 py-2 font-medium text-slate-800">Admin Utama</td>
+                      <td className="px-3 py-2 font-medium text-slate-800">
+                        <div className="flex items-center gap-2">
+                          <img
+                            src="/assets/admin-avatar.svg"
+                            alt=""
+                            className="h-7 w-7 shrink-0 rounded-full border border-slate-200 bg-slate-100 object-cover"
+                          />
+                          <span>Admin Utama</span>
+                        </div>
+                      </td>
                       <td className="px-3 py-2 font-mono text-slate-700">{email}</td>
                       <td className="px-3 py-2">
                         <span className="font-semibold text-emerald-700">Aktif (Utama)</span>
@@ -499,7 +515,16 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
                 {/* Registered Admins from Firestore /admins or Supabase forki_admins */}
                 {admins.map((acc) => (
                   <tr key={acc.uid} className="bg-white">
-                    <td className="px-3 py-2 font-medium text-slate-900">{acc.displayName}</td>
+                    <td className="px-3 py-2 font-medium text-slate-900">
+                      <div className="flex items-center gap-2">
+                        <img
+                          src="/assets/admin-avatar.svg"
+                          alt=""
+                          className="h-7 w-7 shrink-0 rounded-full border border-slate-200 bg-slate-100 object-cover"
+                        />
+                        <span>{acc.displayName}</span>
+                      </div>
+                    </td>
                     <td className="px-3 py-2 font-mono text-slate-700">{acc.email}</td>
                     <td className="px-3 py-2">
                       <span

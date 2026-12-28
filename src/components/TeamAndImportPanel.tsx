@@ -463,7 +463,7 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
               <span className="font-mono font-semibold text-slate-900">{event.eventId}</span>.{' '}
               {isDefaultEvent ? (
                 <span className="font-semibold text-emerald-700">
-                  Sedang menjadi acara aktif utama — siapa pun yang membuka Forki.JE otomatis
+                  Sedang menjadi acara aktif utama — siapa pun yang membuka FORKI JEPARA otomatis
                   tersambung ke acara ini.
                 </span>
               ) : (

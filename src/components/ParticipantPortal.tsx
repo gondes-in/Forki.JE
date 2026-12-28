@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
+import { motion } from 'motion/react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -15,11 +16,13 @@ import {
 } from 'lucide-react';
 import type { CertificateConfig, EventDoc, ForkiMember, Participant, PrintQueueItem } from '../types';
 import { lookupForkiMemberById } from '../lib/forkiMemberService';
+import { isSupabaseMode } from '../lib/firebase';
 import { ForkiMemberCard } from './ForkiMemberCard';
 import {
   getEventDoc,
   loadCertificateSettings,
   loadTemplateAsset,
+  lookupCertificatesByName,
   lookupParticipantByBarcode,
   recordParticipantDownload,
   requestParticipantPrintQueue,
@@ -73,6 +76,12 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
   }>({ frontDataUrl: null, backDataUrl: null });
   const [isLoadingEvent, setIsLoadingEvent] = useState(false);
 
+  const [certSearchMode, setCertSearchMode] = useState<'name' | 'code'>(
+    initialCode ? 'code' : 'name'
+  );
+  const [nameInput, setNameInput] = useState('');
+  const [institutionFilter, setInstitutionFilter] = useState('');
+  const [matchedParticipants, setMatchedParticipants] = useState<Participant[]>([]);
   const [codeInput, setCodeInput] = useState(initialCode);
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -103,13 +112,16 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
     setIsLoadingEvent(true);
     setErrorMsg(null);
     try {
-      const ev = await getEventDoc(slug);
-      if (!ev) {
-        setEventDoc(null);
-        setErrorMsg(`Kode acara "${slug}" tidak ditemukan. Periksa kembali tautan dari panitia.`);
-        return null;
+      let ev: EventDoc | null = null;
+      if (!isSupabaseMode()) {
+        ev = await getEventDoc(slug);
+        if (!ev) {
+          setEventDoc(null);
+          setErrorMsg(`Kode acara "${slug}" tidak ditemukan. Periksa kembali tautan dari panitia.`);
+          return null;
+        }
+        setEventDoc(ev);
       }
-      setEventDoc(ev);
       setActiveEventId(slug);
       loadedEventRef.current = slug;
 
@@ -137,7 +149,17 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
         frontDataUrl: cardFront,
         backDataUrl: cardBack,
       });
-      return ev;
+      return ev || ({
+        eventId: slug,
+        title: portalQrLabel || 'FORKI JEPARA',
+        ownerId: '',
+        totalParticipants: 0,
+        printedCount: 0,
+        downloadedCount: 0,
+        printQueueCount: 0,
+        createdAt: null,
+        updatedAt: null,
+      } satisfies EventDoc);
     } catch {
       setErrorMsg('Gagal memuat data acara. Periksa koneksi internet Anda.');
       return null;
@@ -216,39 +238,99 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
 
   const handleLookup = useCallback(
     async (rawCode: string, slugOverride?: string) => {
-      const slug = sanitizeEventSlug(slugOverride || eventInput || activeEventId);
+      const slug = sanitizeEventSlug(slugOverride || eventInput || activeEventId || 'acara-utama');
       const cleaned = rawCode.trim();
-      if (!slug) {
+      if (!isSupabaseMode() && !slug) {
         setErrorMsg('Masukkan Kode Acara dari panitia terlebih dahulu.');
         return;
       }
       if (!cleaned) {
-        setErrorMsg('Masukkan kode atau barcode peserta Anda.');
+        setErrorMsg('Masukkan kode atau nomor sertifikat Anda.');
         return;
       }
       setErrorMsg(null);
       setNoticeMsg(null);
+      setMatchedParticipants([]);
       setIsLookingUp(true);
       try {
-        const ev = await loadPublicEventAndTemplate(slug);
-        if (!ev) return;
+        if (!isSupabaseMode()) {
+          const ev = await loadPublicEventAndTemplate(slug);
+          if (!ev) return;
+        } else {
+          await loadPublicEventAndTemplate(slug);
+        }
         const found = await lookupParticipantByBarcode(slug, cleaned);
         if (!found) {
           setParticipant(null);
           setErrorMsg(
-            `Kode peserta "${cleaned}" tidak ditemukan. Periksa huruf dan angka pada kartu Anda.`
+            `Kode atau nomor sertifikat "${cleaned}" tidak ditemukan. Periksa kembali penulisan atau coba cari lewat Nama Lengkap.`
           );
           return;
         }
         setParticipant(found);
         await stopCamera();
-      } catch {
-        setErrorMsg('Gagal mencari data peserta. Silakan coba lagi.');
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Gagal mencari data sertifikat. Silakan coba lagi.'
+        );
       } finally {
         setIsLookingUp(false);
       }
     },
     [eventInput, activeEventId, loadPublicEventAndTemplate, stopCamera]
+  );
+
+  const handleLookupByName = useCallback(
+    async (rawName: string, rawInst: string) => {
+      const slug = sanitizeEventSlug(eventInput || activeEventId || 'acara-utama');
+      const cleanedName = rawName.trim().replace(/\s+/g, ' ');
+      if (!isSupabaseMode() && !slug) {
+        setErrorMsg('Masukkan Kode Acara dari panitia terlebih dahulu.');
+        return;
+      }
+      if (cleanedName.length < 3) {
+        setErrorMsg('Masukkan minimal 3 karakter Nama Lengkap.');
+        return;
+      }
+      setErrorMsg(null);
+      setNoticeMsg(null);
+      setParticipant(null);
+      setMatchedParticipants([]);
+      setIsLookingUp(true);
+      try {
+        if (!isSupabaseMode()) {
+          const ev = await loadPublicEventAndTemplate(slug);
+          if (!ev) return;
+        } else {
+          await loadPublicEventAndTemplate(slug);
+        }
+        const results = await lookupCertificatesByName(slug, cleanedName, rawInst);
+        if (results.length === 0) {
+          setErrorMsg(
+            rawInst.trim()
+              ? `Sertifikat atas nama "${cleanedName}" dari "${rawInst.trim()}" tidak ditemukan.`
+              : `Sertifikat atas nama "${cleanedName}" tidak ditemukan. Periksa ejaan nama lengkap Anda.`
+          );
+          return;
+        }
+        if (results.length === 1) {
+          setParticipant(results[0]);
+        } else {
+          setMatchedParticipants(results);
+        }
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Gagal mencari sertifikat berdasarkan nama. Pastikan SQL sertifikat Supabase sudah dijalankan.'
+        );
+      } finally {
+        setIsLookingUp(false);
+      }
+    },
+    [eventInput, activeEventId, loadPublicEventAndTemplate]
   );
 
   const startCamera = useCallback(async () => {
@@ -346,7 +428,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
     setParticipant(null);
     setTicket(null);
     setPreviewDataUrl(null);
-    setCodeInput('');
+    setMatchedParticipants([]);
     setNoticeMsg(null);
     setErrorMsg(null);
   };
@@ -363,8 +445,8 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
         <div className="mx-auto flex h-16 max-w-4xl items-center justify-between gap-4 px-4 sm:px-6">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="font-serif text-lg font-bold tracking-tight whitespace-nowrap">
-                Forki<span className="text-[#E3C16F]">.JE</span>
+              <span className="font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] whitespace-nowrap">
+                FORKI <span className="text-[#E3C16F]">JEPARA</span>
               </span>
               <span className="text-xs font-medium text-white/75 whitespace-nowrap">
                 · Peserta
@@ -394,7 +476,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
         <div
           className="mx-auto grid max-w-md grid-cols-2 rounded-xl border border-slate-200 bg-slate-100 p-1"
           role="tablist"
-          aria-label="Pilih layanan Forki.JE"
+          aria-label="Pilih layanan FORKI JEPARA"
         >
           <button
             type="button"
@@ -436,18 +518,30 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
           !foundMember ? (
             <div className="mx-auto max-w-lg space-y-5">
               <div className="grid grid-cols-3 gap-2 text-center text-[11px] text-slate-600">
-                <div className="rounded-lg border border-slate-200 bg-white px-2 py-2.5">
-                  <span className="font-mono font-bold text-[#7D0606]">1.</span> Scan Barcode
-                </div>
-                <div className="rounded-lg border border-slate-200 bg-white px-2 py-2.5">
-                  <span className="font-mono font-bold text-[#7D0606]">2.</span> Isi No. Regestrasi
-                </div>
-                <div className="rounded-lg border border-slate-200 bg-white px-2 py-2.5">
-                  <span className="font-mono font-bold text-[#7D0606]">3.</span> Kartu Anggota
-                </div>
+                {[
+                  { n: '1.', label: 'Scan Barcode' },
+                  { n: '2.', label: 'Isi No. Regestrasi' },
+                  { n: '3.', label: 'Kartu Anggota' },
+                ].map((step, idx) => (
+                  <motion.div
+                    key={step.n}
+                    initial={{ opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.35, delay: idx * 0.06, ease: [0.16, 1, 0.3, 1] }}
+                    whileHover={{ y: -2 }}
+                    className="rounded-lg border border-slate-200 bg-white px-2 py-2.5 shadow-2xs transition-shadow hover:shadow-sm"
+                  >
+                    <span className="font-mono font-bold text-[#7D0606]">{step.n}</span> {step.label}
+                  </motion.div>
+                ))}
               </div>
 
-              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+              <motion.section
+                initial={{ opacity: 0, y: 16, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{ duration: 0.4, delay: 0.14, ease: [0.16, 1, 0.3, 1] }}
+                className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm transition-shadow duration-300 hover:shadow-md sm:p-8"
+              >
                 <p className="text-xs font-semibold tracking-wider text-[#7D0606]">
                   FORKI Kabupaten Jepara
                 </p>
@@ -475,7 +569,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                         if (!res) {
                           setFoundMember(null);
                           setMemberError(
-                            `No. Regestrasi "${trimmed}" tidak ditemukan di database Forki.JE. Periksa huruf, titik, dan angka pada kartu Anda.`
+                            `No. Regestrasi "${trimmed}" tidak ditemukan di database FORKI JEPARA. Periksa huruf, titik, dan angka pada kartu Anda.`
                           );
                           return;
                         }
@@ -530,7 +624,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                     Tampilkan Kartu Anggota
                   </button>
                 </form>
-              </section>
+              </motion.section>
             </div>
           ) : (
             <div className="mx-auto w-full min-w-0 max-w-2xl space-y-4">
@@ -559,13 +653,14 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
             {/* Compact 3-step participant flow indicator */}
             <div className="grid grid-cols-3 gap-2 text-center text-[11px] text-slate-600">
               <div className="rounded-lg border border-slate-200 bg-white px-2 py-2.5">
-                <span className="font-mono font-bold text-[#1E3A5F]">1.</span> Scan / Isi Kode
+                <span className="font-mono font-bold text-[#1E3A5F]">1.</span>{' '}
+                {certSearchMode === 'name' ? 'Isi Nama Lengkap' : 'Scan / Isi Kode'}
               </div>
               <div className="rounded-lg border border-slate-200 bg-white px-2 py-2.5">
-                <span className="font-mono font-bold text-[#1E3A5F]">2.</span> PDF / Antre Cetak
+                <span className="font-mono font-bold text-[#1E3A5F]">2.</span> Pilih Sertifikat
               </div>
               <div className="rounded-lg border border-slate-200 bg-white px-2 py-2.5">
-                <span className="font-mono font-bold text-[#1E3A5F]">3.</span> Ambil Sertifikat
+                <span className="font-mono font-bold text-[#1E3A5F]">3.</span> Unduh PDF
               </div>
             </div>
 
@@ -574,119 +669,278 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                 Layanan Peserta Lomba
               </p>
               <h1 className="mt-1.5 font-serif text-2xl font-bold text-slate-900 sm:text-3xl">
-                Ambil Sertifikat Anda
+                Cek &amp; Ambil Sertifikat
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                Masukkan atau scan kode barcode pada kartu peserta untuk{' '}
-                <strong>mengunduh PDF</strong> atau <strong>masuk antrian cetak panitia</strong>.
+                {certSearchMode === 'name'
+                  ? 'Masukkan Nama Lengkap Anda (opsional: tambah asal instansi/perguruan jika ada nama yang sama) untuk mengunduh sertifikat PDF.'
+                  : 'Masukkan kode peserta atau nomor sertifikat, atau scan barcode/QR pada kartu peserta Anda.'}
               </p>
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleLookup(codeInput);
-              }}
-              className="mt-6 space-y-4"
-            >
-              {!initialEventId && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">
-                    Kode Acara Lomba
-                  </label>
-                  <input
-                    type="text"
-                    value={eventInput}
-                    onChange={(e) => setEventInput(e.target.value)}
-                    placeholder="Contoh: lomba-sains-2026"
-                    required
-                    className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#1E3A5F] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/15"
-                  />
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">
-                  Kode / Barcode Peserta
-                </label>
-                <div className="mt-1.5 flex gap-2">
-                  <input
-                    type="text"
-                    value={codeInput}
-                    onChange={(e) => setCodeInput(e.target.value)}
-                    placeholder="Ketik kode peserta Anda…"
-                    autoComplete="off"
-                    required
-                    className="h-11 flex-1 rounded-lg border border-slate-300 bg-white px-3.5 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#1E3A5F] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/15"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => (cameraOpen ? void stopCamera() : void startCamera())}
-                    className="inline-flex h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                    title={cameraOpen ? 'Tutup kamera' : 'Scan dengan kamera HP'}
-                  >
-                    {cameraOpen ? (
-                      <>
-                        <CameraOff className="h-4 w-4 text-red-700" aria-hidden="true" />
-                        Tutup
-                      </>
-                    ) : (
-                      <>
-                        <Camera className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
-                        Scan
-                      </>
-                    )}
-                  </button>
-                </div>
+              {/* Mode Switcher: Nama Lengkap (default) vs Kode / No. Sertifikat */}
+              <div
+                className="mt-5 grid grid-cols-2 rounded-lg border border-slate-200 bg-slate-100 p-0.5"
+                role="tablist"
+                aria-label="Pilih metode pencarian sertifikat"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={certSearchMode === 'name'}
+                  onClick={() => {
+                    setCertSearchMode('name');
+                    setErrorMsg(null);
+                    setMatchedParticipants([]);
+                    void stopCamera();
+                  }}
+                  className={`h-8 rounded-md text-xs font-semibold transition-colors ${
+                    certSearchMode === 'name'
+                      ? 'bg-white text-[#1E3A5F] shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Nama Lengkap
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={certSearchMode === 'code'}
+                  onClick={() => {
+                    setCertSearchMode('code');
+                    setErrorMsg(null);
+                    setMatchedParticipants([]);
+                  }}
+                  className={`h-8 rounded-md text-xs font-semibold transition-colors ${
+                    certSearchMode === 'code'
+                      ? 'bg-white text-[#1E3A5F] shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Kode / No. Sertifikat
+                </button>
               </div>
 
-              {cameraOpen && (
-                <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-900/5 p-2">
-                  <div id="portal-qr-region" className="mx-auto w-full max-w-[320px]" />
-                  <p className="mt-2 text-center text-xs text-slate-600">
-                    Arahkan kamera ke barcode atau QR Code kartu peserta Anda.
-                  </p>
-                </div>
-              )}
-
-              {cameraError && (
-                <p className="text-xs text-red-700">{cameraError}</p>
-              )}
-
-              {errorMsg && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
-                >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
-                  <span>{errorMsg}</span>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={isLookingUp || isLoadingEvent || !codeInput.trim()}
-                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#1E3A5F] px-5 text-sm font-semibold text-white hover:bg-[#162C49] disabled:opacity-55"
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (certSearchMode === 'name') {
+                    void handleLookupByName(nameInput, institutionFilter);
+                  } else {
+                    void handleLookup(codeInput);
+                  }
+                }}
+                className="mt-5 space-y-4"
               >
-                {isLookingUp || isLoadingEvent ? (
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Search className="h-4 w-4" aria-hidden="true" />
+                {!initialEventId && !isSupabaseMode() && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Kode Acara Lomba
+                    </label>
+                    <input
+                      type="text"
+                      value={eventInput}
+                      onChange={(e) => setEventInput(e.target.value)}
+                      placeholder="Contoh: lomba-sains-2026"
+                      required
+                      className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#1E3A5F] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/15"
+                    />
+                  </div>
                 )}
-                Cek Sertifikat Saya
-              </button>
-            </form>
+
+                {certSearchMode === 'name' ? (
+                  <>
+                    <div>
+                      <label
+                        htmlFor="cert-name-lookup"
+                        className="block text-xs font-semibold text-slate-700"
+                      >
+                        Nama Lengkap Peserta
+                      </label>
+                      <input
+                        id="cert-name-lookup"
+                        type="text"
+                        value={nameInput}
+                        onChange={(e) => setNameInput(e.target.value)}
+                        placeholder="Ketik nama lengkap Anda…"
+                        autoComplete="name"
+                        required
+                        className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E3A5F] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/15"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="cert-inst-lookup"
+                        className="block text-xs font-semibold text-slate-700"
+                      >
+                        Asal Instansi / Perguruan{' '}
+                        <span className="font-normal text-slate-400">(Opsional)</span>
+                      </label>
+                      <input
+                        id="cert-inst-lookup"
+                        type="text"
+                        value={institutionFilter}
+                        onChange={(e) => setInstitutionFilter(e.target.value)}
+                        placeholder="Contoh: INKAI / SDN 1 Jepara"
+                        autoComplete="organization"
+                        className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E3A5F] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/15"
+                      />
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Membantu menyaring hasil jika terdapat nama peserta yang sama.
+                      </p>
+                    </div>
+                  </>
+                ) : (
+                  <div>
+                    <label
+                      htmlFor="cert-code-lookup"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Kode Peserta / Nomor Sertifikat
+                    </label>
+                    <div className="mt-1.5 flex gap-2">
+                      <input
+                        id="cert-code-lookup"
+                        type="text"
+                        value={codeInput}
+                        onChange={(e) => setCodeInput(e.target.value)}
+                        placeholder="Contoh: 001/SERT/2026 atau PSR-0001"
+                        autoComplete="off"
+                        required
+                        className="h-11 flex-1 rounded-lg border border-slate-300 bg-white px-3.5 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#1E3A5F] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/15"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => (cameraOpen ? void stopCamera() : void startCamera())}
+                        className="inline-flex h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                        title={cameraOpen ? 'Tutup kamera' : 'Scan dengan kamera HP'}
+                      >
+                        {cameraOpen ? (
+                          <>
+                            <CameraOff className="h-4 w-4 text-red-700" aria-hidden="true" />
+                            Tutup
+                          </>
+                        ) : (
+                          <>
+                            <Camera className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
+                            Scan
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {cameraOpen && certSearchMode === 'code' && (
+                  <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-900/5 p-2">
+                    <div id="portal-qr-region" className="mx-auto w-full max-w-[320px]" />
+                    <p className="mt-2 text-center text-xs text-slate-600">
+                      Arahkan kamera ke barcode atau QR Code kartu peserta Anda.
+                    </p>
+                  </div>
+                )}
+
+                {cameraError && (
+                  <p className="text-xs text-red-700">{cameraError}</p>
+                )}
+
+                {errorMsg && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+                  >
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={
+                    isLookingUp ||
+                    isLoadingEvent ||
+                    (certSearchMode === 'name'
+                      ? nameInput.trim().length < 3
+                      : !codeInput.trim())
+                  }
+                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#1E3A5F] px-5 text-sm font-semibold text-white hover:bg-[#162C49] disabled:opacity-55"
+                >
+                  {isLookingUp || isLoadingEvent ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Search className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  Cek Sertifikat Saya
+                </button>
+              </form>
+
+              {matchedParticipants.length > 1 && (
+                <div className="mt-6 space-y-2.5 border-t border-slate-100 pt-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-slate-900">
+                      Ditemukan {matchedParticipants.length} sertifikat — pilih milik Anda:
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    {matchedParticipants.map((item) => (
+                      <button
+                        key={item.barcodeKey}
+                        type="button"
+                        onClick={() => setParticipant(item)}
+                        className="flex w-full items-start justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-left transition-colors hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/5"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-slate-900">
+                            {item.name}
+                          </p>
+                          <p className="mt-0.5 text-xs text-slate-600">
+                            {[item.institution, item.category, item.award]
+                              .filter(Boolean)
+                              .join(' · ') || 'Peserta'}
+                          </p>
+                          {item.eventName && (
+                            <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                              {item.eventName}
+                            </p>
+                          )}
+                        </div>
+                        <span className="shrink-0 rounded-md bg-white px-2 py-1 font-mono text-[10px] font-semibold text-[#1E3A5F] ring-1 ring-slate-200">
+                          {item.certificateNumber || item.barcode}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </section>
           </div>
         ) : (
           <div className="space-y-5">
-            <button
-              type="button"
-              onClick={handleResetLookup}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1E3A5F] hover:underline"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              Cek Kode Peserta Lain
-            </button>
+            <div className="flex flex-wrap items-center gap-4">
+              {matchedParticipants.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setParticipant(null);
+                    setPreviewDataUrl(null);
+                    setNoticeMsg(null);
+                    setErrorMsg(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1E3A5F] hover:underline"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  Kembali ke Daftar ({matchedParticipants.length})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleResetLookup}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#1E3A5F] hover:underline"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                Cek Sertifikat Lain
+              </button>
+            </div>
 
             {noticeMsg && (
               <div
@@ -844,28 +1098,32 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                     Unduh PDF ke Perangkat
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => void handleEnqueuePrint()}
-                    disabled={isQueueing || isWaiting}
-                    className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg border border-[#1E3A5F] bg-white px-4 text-sm font-semibold text-[#1E3A5F] hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {isQueueing ? (
-                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Printer className="h-4 w-4" aria-hidden="true" />
-                    )}
-                    {isWaiting
-                      ? 'Sudah di Antrian Cetak'
-                      : isAlreadyPrinted
-                        ? 'Minta Cetak Ulang ke Panitia'
-                        : 'Masuk Antrian Cetak Panitia'}
-                  </button>
+                  {!isSupabaseMode() && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void handleEnqueuePrint()}
+                        disabled={isQueueing || isWaiting}
+                        className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg border border-[#1E3A5F] bg-white px-4 text-sm font-semibold text-[#1E3A5F] hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {isQueueing ? (
+                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Printer className="h-4 w-4" aria-hidden="true" />
+                        )}
+                        {isWaiting
+                          ? 'Sudah di Antrian Cetak'
+                          : isAlreadyPrinted
+                            ? 'Minta Cetak Ulang ke Panitia'
+                            : 'Masuk Antrian Cetak Panitia'}
+                      </button>
 
-                  <p className="pt-1 text-center text-[11px] leading-relaxed text-slate-500">
-                    Ingin dicetak fisik? Pilih <strong>Masuk Antrian Cetak</strong> agar langsung
-                    tampil di printer meja panitia.
-                  </p>
+                      <p className="pt-1 text-center text-[11px] leading-relaxed text-slate-500">
+                        Ingin dicetak fisik? Pilih <strong>Masuk Antrian Cetak</strong> agar langsung
+                        tampil di printer meja panitia.
+                      </p>
+                    </>
+                  )}
                 </div>
               </div>
             </div>

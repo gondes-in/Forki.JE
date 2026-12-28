@@ -154,7 +154,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
     try {
       const saved = await upsertForkiMember(draft);
       setSuccessMsg(
-        `Kartu anggota ${saved.name} (${saved.memberId}) berhasil disimpan ke database Forki.JE.`
+        `Kartu anggota ${saved.name} (${saved.memberId}) berhasil disimpan ke database FORKI JEPARA.`
       );
     } catch (err) {
       let friendly = 'Gagal menyimpan data kartu anggota ke database.';

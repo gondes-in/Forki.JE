@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -40,6 +40,7 @@ interface TemplateEditorProps {
   onUploadCloudAsset: (assetId: TemplateAssetId, dataUrl: string) => Promise<void>;
   onDeleteCloudAsset: (assetId: TemplateAssetId) => Promise<void>;
   onOpenCardEditor?: () => void;
+  activeView?: 'member' | 'certificate';
 }
 
 const BUILTIN_THEMES: Array<{ id: CertificateThemeId; label: string; desc: string }> = [
@@ -82,14 +83,30 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   onUploadCloudAsset,
   onDeleteCloudAsset,
   onOpenCardEditor,
+  activeView,
 }) => {
-  const [templateTab, setTemplateTab] = useState<'member' | 'certificate'>('member');
+  const [internalTab, setInternalTab] = useState<'member' | 'certificate'>('member');
+  const templateTab = activeView ?? internalTab;
+  const setTemplateTab = setInternalTab;
   const [certPreviewSide, setCertPreviewSide] = useState<'front' | 'back'>('front');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const backCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadingKey, setUploadingKey] = useState<TemplateAssetId | null>(null);
-  const sample = previewParticipant || PLACEHOLDER_PREVIEW;
+  const [previewName, setPreviewName] = useState('');
+  const [previewCertNumber, setPreviewCertNumber] = useState('');
+  const baseSample = previewParticipant || PLACEHOLDER_PREVIEW;
+  const sample = useMemo(
+    () => ({
+      ...baseSample,
+      name: previewName.trim() || baseSample.name || PLACEHOLDER_PREVIEW.name,
+      certificateNumber:
+        previewCertNumber.trim() ||
+        baseSample.certificateNumber ||
+        PLACEHOLDER_PREVIEW.certificateNumber,
+    }),
+    [baseSample, previewName, previewCertNumber]
+  );
 
   useEffect(() => {
     if (templateTab !== 'certificate') return;
@@ -243,41 +260,43 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
         </div>
       </div>
 
-      {/* Mode Switcher: Template Kartu Anggota Forki.JE vs Template Sertifikat */}
-      <div
-        className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1"
-        role="tablist"
-        aria-label="Pilih jenis template"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={templateTab === 'member'}
-          onClick={() => setTemplateTab('member')}
-          className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-colors ${
-            templateTab === 'member'
-              ? 'bg-white text-[#7D0606] shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
+      {/* Mode Switcher shown only when used uncontrolled */}
+      {!activeView && (
+        <div
+          className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1"
+          role="tablist"
+          aria-label="Pilih jenis template"
         >
-          <IdCard className="h-3.5 w-3.5" aria-hidden="true" />
-          Template Kartu Anggota
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={templateTab === 'certificate'}
-          onClick={() => setTemplateTab('certificate')}
-          className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-colors ${
-            templateTab === 'certificate'
-              ? 'bg-white text-[#1E3A5F] shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <FileBadge2 className="h-3.5 w-3.5" aria-hidden="true" />
-          Template Sertifikat
-        </button>
-      </div>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={templateTab === 'member'}
+            onClick={() => setTemplateTab('member')}
+            className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-colors ${
+              templateTab === 'member'
+                ? 'bg-white text-[#7D0606] shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <IdCard className="h-3.5 w-3.5" aria-hidden="true" />
+            Template Kartu Anggota
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={templateTab === 'certificate'}
+            onClick={() => setTemplateTab('certificate')}
+            className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-colors ${
+              templateTab === 'certificate'
+                ? 'bg-white text-[#1E3A5F] shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <FileBadge2 className="h-3.5 w-3.5" aria-hidden="true" />
+            Template Sertifikat
+          </button>
+        </div>
+      )}
 
       {templateTab === 'member' ? (
         <div className="space-y-6">
@@ -644,10 +663,105 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
             </div>
           </section>
 
+          {/* Dynamic participant name & certificate number preview inputs */}
+          <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Nama Peserta &amp; Nomor Sertifikat
+                </h2>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
+                  Otomatis terisi dari menu <span className="font-semibold text-slate-700">Data Sertifikat</span> saat dicetak/diunduh. Isi di bawah untuk menguji tampilan di pratinjau.
+                </p>
+              </div>
+              {(previewName || previewCertNumber) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreviewName('');
+                    setPreviewCertNumber('');
+                  }}
+                  className="shrink-0 text-[11px] font-semibold text-[#1E3A5F] hover:underline"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Contoh Nama Peserta
+                </label>
+                <input
+                  type="text"
+                  value={previewName}
+                  onChange={(e) => setPreviewName(e.target.value)}
+                  placeholder={baseSample.name || PLACEHOLDER_PREVIEW.name}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Contoh Nomor Sertifikat
+                </label>
+                <input
+                  type="text"
+                  value={previewCertNumber}
+                  onChange={(e) => setPreviewCertNumber(e.target.value)}
+                  placeholder={baseSample.certificateNumber || PLACEHOLDER_PREVIEW.certificateNumber}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 font-mono text-sm focus:border-[#1E3A5F] focus:outline-none"
+                />
+              </div>
+            </div>
+          </section>
+
           {/* Calibration sliders */}
           <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
             <h2 className="text-sm font-semibold text-slate-900">Atur Posisi Teks &amp; QR</h2>
             <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="flex justify-between text-[11px] font-medium text-slate-600">
+                  <span>Posisi Nomor (Y)</span>
+                  <span className="font-mono tabular-nums">
+                    {config.certificateNumberY ?? DEFAULT_CERT_CONFIG.certificateNumberY ?? 25}%
+                  </span>
+                </label>
+                <input
+                  type="range"
+                  min={5}
+                  max={85}
+                  value={config.certificateNumberY ?? DEFAULT_CERT_CONFIG.certificateNumberY ?? 25}
+                  onChange={(e) =>
+                    onChange({ ...config, certificateNumberY: Number(e.target.value) })
+                  }
+                  className="mt-1 w-full accent-[#1E3A5F]"
+                />
+              </div>
+              <div>
+                <label className="flex justify-between text-[11px] font-medium text-slate-600">
+                  <span>Ukuran Nomor</span>
+                  <span className="font-mono tabular-nums">
+                    {config.certificateNumberFontSize ??
+                      DEFAULT_CERT_CONFIG.certificateNumberFontSize ??
+                      32}
+                    px
+                  </span>
+                </label>
+                <input
+                  type="range"
+                  min={18}
+                  max={64}
+                  value={
+                    config.certificateNumberFontSize ??
+                    DEFAULT_CERT_CONFIG.certificateNumberFontSize ??
+                    32
+                  }
+                  onChange={(e) =>
+                    onChange({ ...config, certificateNumberFontSize: Number(e.target.value) })
+                  }
+                  className="mt-1 w-full accent-[#1E3A5F]"
+                />
+              </div>
               <div>
                 <label className="flex justify-between text-[11px] font-medium text-slate-600">
                   <span>Posisi Nama (Y)</span>
@@ -917,9 +1031,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
               </h2>
               <span className="text-xs text-slate-500">
                 {certPreviewSide === 'front'
-                  ? previewParticipant
-                    ? `Contoh: ${previewParticipant.name}`
-                    : 'Contoh teks pratinjau'
+                  ? `Pratinjau: ${sample.name}${config.showCertificateNumber ? ` · No: ${sample.certificateNumber || sample.barcode}` : ''}`
                   : config.customBgBackDataUrl
                     ? 'Halaman ke-2 PDF sertifikat (A4 lanskap)'
                     : 'Belum ada template belakang yang diunggah'}

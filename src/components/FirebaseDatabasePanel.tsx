@@ -134,7 +134,7 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
 
   const handleCopyDbInfo = async () => {
     const info = [
-      `Aplikasi: Forki.JE`,
+      `Aplikasi: FORKI JEPARA`,
       `Mode Backend: ${supabaseActive ? 'Supabase (SQL)' : 'Firebase Firestore'}`,
       `${supabaseActive ? 'Supabase URL' : 'Project ID'}: ${activeDbLabel}`,
       `Database: ${activeDbId}`,
@@ -348,7 +348,7 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
           <p className="mt-1 text-sm text-slate-600">
             Unduh paket siap pakai lengkap dengan <code className="font-mono">schema.sql</code>,{' '}
             <code className="font-mono">config.json</code>, dan panduan PDF agar siapa pun bisa
-            memasang Forki.JE menggunakan akun Supabase &amp; Cloudflare Pages masing-masing.
+            memasang FORKI JEPARA menggunakan akun Supabase &amp; Cloudflare Pages masing-masing.
           </p>
         </div>
 

@@ -157,7 +157,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
       setAllMembers(rows);
       setTotalCount(count || rows.length);
     } catch {
-      setErrorMsg('Gagal memuat daftar anggota Forki.JE.');
+      setErrorMsg('Gagal memuat daftar anggota FORKI JEPARA.');
     } finally {
       setIsLoading(false);
     }
@@ -325,7 +325,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
       const saved = await upsertForkiMember(form);
       setFormOpen(false);
       onStatusMessage(
-        `Data atlet ${saved.memberId} (${saved.name}) berhasil disimpan ke database Forki.JE.`
+        `Data atlet ${saved.memberId} (${saved.name}) berhasil disimpan ke database FORKI JEPARA.`
       );
       void reloadMembers();
     } catch (err) {
@@ -431,7 +431,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
       onStatusMessage(
         hasActiveFilter
           ? `${filteredMembers.length} data terfilter berhasil diekspor ke Excel (.xlsx) rapi.`
-          : 'Data anggota Forki.JE berhasil diekspor ke Excel (.xlsx) rapi.'
+          : 'Data anggota FORKI JEPARA berhasil diekspor ke Excel (.xlsx) rapi.'
       );
     } catch {
       setErrorMsg('Gagal mengekspor file Excel (.xlsx).');
@@ -455,7 +455,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
       onStatusMessage(
         hasActiveFilter
           ? `${filteredMembers.length} data terfilter berhasil diekspor (7 kolom termasuk Link Foto).`
-          : 'Data anggota Forki.JE berhasil diekspor (7 kolom termasuk Link Foto).'
+          : 'Data anggota FORKI JEPARA berhasil diekspor (7 kolom termasuk Link Foto).'
       );
     } catch {
       setErrorMsg('Gagal mengekspor data anggota.');
@@ -470,7 +470,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     try {
       const res = await seedSampleForkiMembers();
       onStatusMessage(
-        `${res.imported} data atlet (No. Urut 1–30, A.2026120001–A.2026120030) berhasil dimasukkan ke database Forki.JE.`
+        `${res.imported} data atlet (No. Urut 1–30, A.2026120001–A.2026120030) berhasil dimasukkan ke database FORKI JEPARA.`
       );
       void reloadMembers();
     } catch (err) {
@@ -509,7 +509,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
           <div>
             <div className="flex items-center gap-2">
               <IdCard className="h-5 w-5 text-[#7D0606]" aria-hidden="true" />
-              <h2 className="text-lg font-bold text-slate-900">Database Anggota Forki.JE</h2>
+              <h2 className="text-lg font-bold text-slate-900">Database Anggota FORKI JEPARA</h2>
             </div>
             <p className="mt-1 text-xs text-slate-600">
               Total terdaftar:{' '}
@@ -1025,7 +1025,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
             <p className="mt-3 text-sm font-semibold text-slate-800">
               {hasActiveFilter
                 ? 'Tidak ada atlet sesuai filter'
-                : 'Belum ada data atlet di database Forki.JE'}
+                : 'Belum ada data atlet di database FORKI JEPARA'}
             </p>
             <p className="mt-1 max-w-md text-xs text-slate-500">
               {hasActiveFilter
@@ -1227,7 +1227,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={editingMember ? 'Edit Atlet Forki.JE' : 'Tambah Atlet Forki.JE'}
+          aria-label={editingMember ? 'Edit Atlet FORKI JEPARA' : 'Tambah Atlet FORKI JEPARA'}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
         >
           <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
@@ -1565,7 +1565,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Pratinjau Kartu Anggota Forki.JE"
+          aria-label="Pratinjau Kartu Anggota FORKI JEPARA"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2.5 sm:p-4"
         >
           <div className="max-h-[96dvh] w-full max-w-2xl min-w-0 overflow-y-auto overflow-x-hidden rounded-2xl bg-slate-50 p-3 shadow-2xl sm:p-5">

@@ -31,6 +31,8 @@ export const DEFAULT_CERT_CONFIG: CertificateConfig = {
   nameY: 46,
   nameFontSize: 102,
   nameColor: '#0F172A',
+  certificateNumberY: 25,
+  certificateNumberFontSize: 32,
   institutionY: 54,
   detailY: 63,
   qrSize: 170,
@@ -363,15 +365,20 @@ export async function renderCertificateToCanvas(
     ctx.font = '700 84px "Playfair Display", Georgia, serif';
     ctx.fillText(config.heading.trim() || 'SERTIFIKAT PENGHARGAAN', cx, headerTop + 98);
 
+    const certNumFontSize = config.certificateNumberFontSize ?? 28;
+    const certNumYPos =
+      config.certificateNumberY != null
+        ? (CERT_HEIGHT * config.certificateNumberY) / 100
+        : headerTop + 174;
     if (config.showCertificateNumber && (participant.certificateNumber || participant.barcode)) {
       ctx.fillStyle = palette.muted;
-      ctx.font = '500 28px "JetBrains Mono", monospace';
+      ctx.font = `500 ${certNumFontSize}px "JetBrains Mono", monospace`;
       ctx.fillText(
         participant.certificateNumber
           ? `Nomor: ${participant.certificateNumber}`
           : `Kode Peserta: ${participant.barcode}`,
         cx,
-        headerTop + 174
+        certNumYPos
       );
     }
 
@@ -389,11 +396,18 @@ export async function renderCertificateToCanvas(
       cx,
       (CERT_HEIGHT * Math.max(25, config.nameY - 8)) / 100
     );
-  } else if (config.showCertificateNumber && participant.certificateNumber) {
-    // Subtle certificate number on custom image template
+  } else if (config.showCertificateNumber && (participant.certificateNumber || participant.barcode)) {
+    const certNumFontSize = config.certificateNumberFontSize ?? 32;
+    const certNumYPercent = config.certificateNumberY ?? Math.max(8, config.nameY - 12);
     ctx.fillStyle = config.nameColor || '#0F172A';
-    ctx.font = '500 26px "JetBrains Mono", monospace';
-    ctx.fillText(participant.certificateNumber, cx, (CERT_HEIGHT * Math.max(8, config.nameY - 12)) / 100);
+    ctx.font = `600 ${certNumFontSize}px "JetBrains Mono", monospace`;
+    ctx.fillText(
+      participant.certificateNumber
+        ? `Nomor: ${participant.certificateNumber}`
+        : `Kode Peserta: ${participant.barcode}`,
+      cx,
+      (CERT_HEIGHT * certNumYPercent) / 100
+    );
   }
 
   // Participant Name

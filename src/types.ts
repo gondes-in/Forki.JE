@@ -137,6 +137,8 @@ export interface CertificateConfig {
   nameY: number;
   nameFontSize: number;
   nameColor: string;
+  certificateNumberY?: number;
+  certificateNumberFontSize?: number;
   institutionY: number;
   detailY: number;
   qrSize: number;

@@ -318,7 +318,7 @@ export function downloadForkiRecapPdf(options: ForkiRecapPdfOptions): void {
     doc.setFontSize(7.2);
     doc.setTextColor(100, 116, 139);
     doc.text(
-      `Arsip Pengurus Forki.JE  •  ${options.filterLabel}  •  Dicetak ${reportDate}`,
+      `Arsip Pengurus FORKI JEPARA  •  ${options.filterLabel}  •  Dicetak ${reportDate}`,
       MX,
       PAGE_H - 6
     );
@@ -378,7 +378,7 @@ export function printForkiRecapViaIframe(options: ForkiRecapPdfOptions): void {
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <title>Laporan Rekapitulasi Anggota Forki.JE</title>
+  <title>Laporan Rekapitulasi Anggota FORKI JEPARA</title>
   <style>
     @page { size: A4 landscape; margin: 10mm; }
     * { box-sizing: border-box; }
