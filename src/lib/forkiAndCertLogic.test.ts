@@ -109,6 +109,58 @@ test('mapCertificateSpreadsheetRow maps Indonesian columns and falls back barcod
   assert.equal(mapped.institution, 'INKAI Jepara');
 });
 
+test('mapCertificateSpreadsheetRow maps UKT KOTA TEGAL Ijazah Excel columns accurately', () => {
+  const row = mapCertificateSpreadsheetRow({
+    No: '1',
+    'Nomor Ijazah': '292/151126-KTGL/SHINDOKA-JT',
+    Nama: 'JIHAN ZULFIA',
+    'Tempat Tanggal Lahir': 'Tegal, 15 Mei 2014',
+    Alamat: 'SHINDOKA KOTA TEGAL',
+    'Tanggal Ujian': '15 NOVEMBER 2026',
+    Pengcab: 'SHINDOKA',
+    Sabuk: 'COKLAT KYU 1',
+    Kyu: '1',
+    Dikeluarkan: 'Jepara',
+    'Pada Tanggal': '8 Desember 2026',
+  });
+
+  assert.ok(row);
+  assert.equal(row.barcode, '292/151126-KTGL/SHINDOKA-JT');
+  assert.equal(row.certificateNumber, '292/151126-KTGL/SHINDOKA-JT');
+  assert.equal(row.name, 'JIHAN ZULFIA');
+  assert.equal(row.institution, 'SHINDOKA KOTA TEGAL');
+  assert.equal(row.category, 'COKLAT KYU 1');
+  assert.equal(row.award, 'Kyu 1');
+  assert.equal(row.eventName, 'UKT 15 NOVEMBER 2026');
+  assert.equal(row.organizer, 'Jepara, 8 Desember 2026');
+});
+
+test('mapCertificateSpreadsheetRow handles pipe-separated Pengcab, home street Alamat, and Excel date serials', () => {
+  const piped = mapCertificateSpreadsheetRow({
+    'Nomor Ijazah': '300/151126-KTGL/SHINDOKA-JT',
+    Nama: 'JIBRIL AL KAUTZAR BARRAQIE',
+    Alamat: 'Jl. Merpati No. 12 Tegal',
+    'Tanggal Ujian': '46341', // 2026-11-15
+    Pengcab: 'SHINDOKA | BIRU',
+    Sabuk: '4',
+    Kyu: 'Kyu 4',
+    Dikeluarkan: 'Jepara',
+    'Pada Tanggal': '46364', // 2026-12-08
+  });
+
+  assert.ok(piped);
+  assert.equal(piped.institution, 'SHINDOKA');
+  assert.equal(piped.category, 'BIRU');
+  assert.equal(piped.award, 'Kyu 4');
+  assert.equal(piped.eventName, 'UKT 15 November 2026');
+  assert.equal(piped.organizer, 'Jepara, 8 Desember 2026');
+});
+
+test('mapCertificateSpreadsheetRow returns null when name or barcode/certificate/ijazah number is missing', () => {
+  assert.equal(mapCertificateSpreadsheetRow({ No: '1', Nama: 'Tanpa Nomor' }), null);
+  assert.equal(mapCertificateSpreadsheetRow({ No: '2', 'Nomor Ijazah': '123/ABC' }), null);
+});
+
 test('buildCertificatesCsvText and buildCertificatesXlsxBytes output strictly certificate list', () => {
   const sample: Participant[] = [
     {

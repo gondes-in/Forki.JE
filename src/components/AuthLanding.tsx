@@ -185,8 +185,8 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
             whileHover={{ scale: 1.05, y: -2 }}
             className="mb-3 h-24 w-auto object-contain drop-shadow-sm"
           />
-          <h1 className="font-[family-name:var(--font-brand)] text-3xl font-extrabold tracking-[0.06em] text-[#1E3A5F] sm:text-4xl">
-            FORKI <span className="text-[#9A742B]">JEPARA</span>
+          <h1 className="forki-wordmark font-[family-name:var(--font-brand)] text-3xl font-extrabold tracking-[0.06em] sm:text-4xl">
+            FORKI JEPARA
           </h1>
         </motion.div>
 
@@ -417,8 +417,8 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
             alt="Logo FORKI JEPARA"
             className="mb-3 h-16 w-auto object-contain drop-shadow-sm"
           />
-          <h2 className="font-[family-name:var(--font-brand)] text-3xl font-extrabold tracking-[0.06em] text-[#1E3A5F] sm:text-4xl">
-            FORKI <span className="text-[#9A742B]">JEPARA</span>
+          <h2 className="forki-wordmark font-[family-name:var(--font-brand)] text-3xl font-extrabold tracking-[0.06em] sm:text-4xl">
+            FORKI JEPARA
           </h2>
 
           <div className="mt-6 flex items-center justify-center rounded-2xl border-2 border-[#1E3A5F]/15 bg-white p-4 shadow-sm">

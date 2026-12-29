@@ -1520,15 +1520,31 @@ export async function importParticipantsBatch(
         eventName: item.eventName || '',
         organizer: item.organizer || '',
       }));
-      const res = await callSupabaseRpc<{
+      let res: {
         imported?: number;
         skipped?: number;
         totalParticipants?: number;
         printedCount?: number;
-      }>('forki_certificates_import_batch', {
-        p_token: token,
-        p_rows: chunk,
-      });
+      };
+      try {
+        res = await callSupabaseRpc<{
+          imported?: number;
+          skipped?: number;
+          totalParticipants?: number;
+          printedCount?: number;
+        }>('forki_certificates_import_batch', {
+          p_token: token,
+          p_rows: chunk,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (/could not find the function|does not exist|pgrst202/i.test(msg)) {
+          throw new Error(
+            'Fungsi impor sertifikat belum aktif di database Supabase Anda. Salin dan jalankan seluruh isi file PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt di Supabase SQL Editor, lalu coba impor lagi.'
+          );
+        }
+        throw err;
+      }
       imported += Number(res?.imported || chunk.length);
       skipped += Number(res?.skipped || 0);
       lastTotal = Number(res?.totalParticipants || lastTotal);

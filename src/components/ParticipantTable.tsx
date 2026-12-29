@@ -180,7 +180,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
         .filter((x): x is CsvParticipantInput => Boolean(x));
       if (!mapped.length) {
         throw new Error(
-          'Tidak ada baris sertifikat valid. Gunakan kolom: Kode / Barcode, Nama Peserta, Asal Instansi, Kategori Lomba, Predikat / Juara, Nomor Sertifikat, Nama Event, Penyelenggara.'
+          'Tidak ada baris sertifikat valid. Mendukung Format Sertifikat (Kode / Barcode, Nama Peserta, Asal Instansi, Kategori Lomba, Predikat / Juara, Nomor Sertifikat, Nama Event, Penyelenggara) maupun Format Ijazah / UKT (Nomor Ijazah, Nama, Alamat, Tanggal Ujian, Pengcab, Sabuk, Kyu, Dikeluarkan, Pada Tanggal).'
         );
       }
       setImportProgress({ done: 0, total: mapped.length });
@@ -311,10 +311,22 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
       {importError && (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800"
+          className="flex flex-wrap items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
-          <span>{importError}</span>
+          <div className="min-w-0 flex-1 space-y-2">
+            <p>{importError}</p>
+            {importError.includes('PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt') && (
+              <a
+                href="/PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt"
+                download="PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt"
+                className="inline-flex items-center gap-1.5 rounded-md border border-red-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-800 hover:bg-red-100"
+              >
+                <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
+                Unduh PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt
+              </a>
+            )}
+          </div>
         </div>
       )}
 

@@ -1251,8 +1251,8 @@ function MainApp() {
               alt="Logo FORKI JEPARA"
               className="h-8 w-auto shrink-0 object-contain"
             />
-            <span className="font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] text-[#1E3A5F] whitespace-nowrap">
-              FORKI <span className="text-[#9A742B]">JEPARA</span>
+            <span className="forki-wordmark font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] whitespace-nowrap">
+              FORKI JEPARA
             </span>
           </div>
 
@@ -1315,8 +1315,8 @@ function MainApp() {
                     alt="Logo FORKI JEPARA"
                     className="h-8 w-auto shrink-0 object-contain"
                   />
-                  <span className="font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] text-[#1E3A5F] whitespace-nowrap">
-                    FORKI <span className="text-[#9A742B]">JEPARA</span>
+                  <span className="forki-wordmark font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] whitespace-nowrap">
+                    FORKI JEPARA
                   </span>
                 </div>
                 <button

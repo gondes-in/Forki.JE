@@ -451,8 +451,8 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                 alt="Logo FORKI JEPARA"
                 className="h-7 w-auto shrink-0 object-contain"
               />
-              <span className="font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] whitespace-nowrap">
-                FORKI <span className="text-[#E3C16F]">JEPARA</span>
+              <span className="forki-wordmark-on-dark font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] whitespace-nowrap">
+                FORKI JEPARA
               </span>
               <span className="text-xs font-medium text-white/75 whitespace-nowrap">
                 · Peserta

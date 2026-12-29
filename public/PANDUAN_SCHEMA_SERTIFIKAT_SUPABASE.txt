@@ -895,3 +895,6 @@ END;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.forki_save_portal_display_options(TEXT, BOOLEAN, BOOLEAN) TO anon, authenticated;
+
+-- Segarkan cache skema Supabase agar fungsi RPC langsung terbaca oleh aplikasi
+NOTIFY pgrst, 'reload schema';
