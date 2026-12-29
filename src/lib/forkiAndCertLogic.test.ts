@@ -15,6 +15,7 @@ import {
 import { buildCertificatesXlsxBytes } from './xlsxExporter';
 import { buildForkiRecapSummary } from './forkiReportSummary';
 import { computeQrLogoLayout, generateQrWithLogoDataUrl } from './qrWithLogo';
+import { buildBatchCertificatesPdfFilename } from './certificateRenderer';
 import type { ForkiMember, Participant } from '../types';
 
 test('parseForkiValidUntilDate parses Indonesian, numeric, and Month-Year formats', () => {
@@ -220,4 +221,15 @@ test('computeQrLogoLayout centers badge within safe ECC-H area and generateQrWit
 
   const dataUrl = await generateQrWithLogoDataUrl('https://example.com/?event=forki-jepara&portal=1');
   assert.ok(dataUrl.startsWith('data:image/png;base64,'));
+});
+
+test('buildBatchCertificatesPdfFilename sanitizes event slug and embeds participant count and A4 label', () => {
+  assert.equal(
+    buildBatchCertificatesPdfFilename('kejurkab jepara/2026!', 128),
+    'Semua_Sertifikat_kejurkab_jepara_2026_128_Peserta_A4.pdf'
+  );
+  assert.equal(
+    buildBatchCertificatesPdfFilename('', 0),
+    'Semua_Sertifikat_FORKI_JEPARA_0_Peserta_A4.pdf'
+  );
 });

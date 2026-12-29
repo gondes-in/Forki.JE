@@ -1,7 +1,7 @@
-import QRCode from 'qrcode';
 import { jsPDF } from 'jspdf';
 import type { CertificateConfig, Participant } from '../types';
 import { resolveCertificateBarcodeValue } from './certificateUtils';
+import { generateQrWithLogoDataUrl } from './qrWithLogo';
 
 export const CERT_WIDTH = 2480;
 export const CERT_HEIGHT = 1754;
@@ -536,10 +536,11 @@ export async function renderCertificateToCanvas(
   if (config.showQrCode && (participant.barcode || participant.certificateNumber)) {
     try {
       const payload = resolveCertificateBarcodeValue(participant);
-      const qrDataUrl = await QRCode.toDataURL(payload, {
-        width: 320,
+      const qrDataUrl = await generateQrWithLogoDataUrl(payload, {
+        width: 420,
         margin: 1,
-        color: { dark: '#0F172A', light: '#FFFFFF' },
+        darkColor: '#0F172A',
+        lightColor: '#FFFFFF',
       });
       const qrImg = await loadImage(qrDataUrl);
       const qSize = config.qrSize;
@@ -640,4 +641,88 @@ export async function downloadCertificatePdf(
   const filename = safeCode ? `Sertifikat_${safeCode}_${safeName}.pdf` : `Sertifikat_${safeName}.pdf`;
   pdf.save(filename);
   return dataUrl;
+}
+
+export function buildBatchCertificatesPdfFilename(eventId: string, count: number): string {
+  const safeEvent = (eventId || 'FORKI_JEPARA')
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '');
+  const safeCount = Math.max(0, Math.floor(Number(count) || 0));
+  return `Semua_Sertifikat_${safeEvent || 'FORKI_JEPARA'}_${safeCount}_Peserta_A4.pdf`;
+}
+
+export interface BatchCertificatesPdfOptions {
+  eventId?: string;
+  includeBack?: boolean;
+  onProgress?: (done: number, total: number) => void;
+}
+
+/**
+ * Generates and downloads a single multi-page A4 landscape PDF (297mm × 210mm)
+ * containing every certificate in the provided array.
+ * Uses high-quality JPEG frames and caches the back canvas once so large batches remain fast.
+ */
+export async function downloadAllCertificatesPdf(
+  config: CertificateConfig,
+  participants: Array<
+    Pick<
+      Participant,
+      'barcode' | 'name' | 'institution' | 'category' | 'award' | 'certificateNumber'
+    > &
+      Partial<Pick<Participant, 'eventName' | 'organizer'>>
+  >,
+  options: BatchCertificatesPdfOptions = {}
+): Promise<string> {
+  if (!participants.length) {
+    throw new Error('Belum ada data sertifikat untuk diunduh sebagai PDF.');
+  }
+
+  const total = participants.length;
+  const pdf = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
+  const canvas = document.createElement('canvas');
+  let backDataUrl: string | null = null;
+  if ((options.includeBack ?? true) && config.customBgBackDataUrl) {
+    const backCanvas = document.createElement('canvas');
+    const renderedBack = await renderCertificateBackToCanvas(
+      backCanvas,
+      config.customBgBackDataUrl
+    );
+    if (renderedBack) {
+      backDataUrl = backCanvas.toDataURL('image/jpeg', 0.9);
+    }
+  }
+
+  for (let i = 0; i < total; i++) {
+    const participant = participants[i];
+    if (i > 0) {
+      pdf.addPage('a4', 'landscape');
+    }
+
+    await renderCertificateToCanvas(canvas, config, participant);
+    const frontDataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    pdf.addImage(frontDataUrl, 'JPEG', 0, 0, 297, 210, undefined, 'FAST');
+
+    if (backDataUrl) {
+      pdf.addPage('a4', 'landscape');
+      pdf.addImage(backDataUrl, 'JPEG', 0, 0, 297, 210, undefined, 'FAST');
+    }
+
+    options.onProgress?.(i + 1, total);
+
+    // Yield to event loop so progress UI paints smoothly on large batches
+    if (i < total - 1) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+  }
+
+  const filename = buildBatchCertificatesPdfFilename(options.eventId || 'FORKI_JEPARA', total);
+  pdf.save(filename);
+  return filename;
 }

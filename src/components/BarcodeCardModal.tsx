@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import QRCode from 'qrcode';
 import JsBarcode from 'jsbarcode';
 import { Download, Printer, X } from 'lucide-react';
 import type { Participant } from '../types';
 import { resolveCertificateBarcodeValue } from '../lib/certificateUtils';
+import { generateQrWithLogoDataUrl } from '../lib/qrWithLogo';
 
 interface CardAssets {
   key: string;
@@ -57,10 +57,11 @@ export const BarcodeCardModal: React.FC<BarcodeCardModalProps> = ({
       for (const p of participants.slice(0, 60)) {
         const code = resolveCertificateBarcodeValue(p);
         try {
-          const qrUrl = await QRCode.toDataURL(code, {
-            width: 320,
+          const qrUrl = await generateQrWithLogoDataUrl(code, {
+            width: 360,
             margin: 1,
-            color: { dark: '#0F172A', light: '#FFFFFF' },
+            darkColor: '#0F172A',
+            lightColor: '#FFFFFF',
           });
           const barcodeUrl = generateBarcodeDataUrl(code);
           next[p.barcodeKey] = { key: p.barcodeKey, qrUrl, barcodeUrl };
@@ -213,7 +214,12 @@ export const PrintableCardsSheet: React.FC<{
       for (const p of participants.slice(0, 60)) {
         const code = resolveCertificateBarcodeValue(p);
         try {
-          const qrUrl = await QRCode.toDataURL(code, { width: 220, margin: 1 });
+          const qrUrl = await generateQrWithLogoDataUrl(code, {
+            width: 280,
+            margin: 1,
+            darkColor: '#0F172A',
+            lightColor: '#FFFFFF',
+          });
           const barcodeUrl = generateBarcodeDataUrl(code);
           next[p.barcodeKey] = { key: p.barcodeKey, qrUrl, barcodeUrl };
         } catch {

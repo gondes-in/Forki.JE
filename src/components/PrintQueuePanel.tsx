@@ -7,7 +7,6 @@ import {
   Loader2,
   Printer,
   QrCode,
-  RefreshCw,
   Trash2,
   X,
 } from 'lucide-react';
@@ -21,10 +20,8 @@ interface PrintQueuePanelProps {
   portalQrLabel?: string;
   queueItems: PrintQueueItem[];
   downloadedCount: number;
-  isLoading: boolean;
   isAdmin: boolean;
   certConfig: CertificateConfig;
-  onRefreshStats: () => Promise<void>;
   onLookupFullParticipant: (barcodeKey: string) => Promise<Participant | null>;
   onPrintQueuedCertificate: (dataUrl: string, participant: Participant) => void;
   onRemoveFromQueue: (item: PrintQueueItem) => void;
@@ -36,10 +33,8 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
   portalQrLabel = '',
   queueItems,
   downloadedCount,
-  isLoading,
   isAdmin,
   certConfig,
-  onRefreshStats,
   onLookupFullParticipant,
   onPrintQueuedCertificate,
   onRemoveFromQueue,
@@ -145,14 +140,6 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
           >
             <QrCode className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
             QR Portal Peserta
-          </button>
-          <button
-            type="button"
-            onClick={() => void onRefreshStats()}
-            className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-          >
-            <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
-            Perbarui Ringkasan
           </button>
         </div>
       </div>

@@ -85,7 +85,7 @@ import {
   upsertOfficer,
 } from './lib/firestoreService';
 import { buildCertificatesXlsxBytes, triggerXlsxDownload } from './lib/xlsxExporter';
-import { DEFAULT_CERT_CONFIG } from './lib/certificateRenderer';
+import { DEFAULT_CERT_CONFIG, downloadAllCertificatesPdf } from './lib/certificateRenderer';
 import { AuthLanding } from './components/AuthLanding';
 import { ParticipantPortal } from './components/ParticipantPortal';
 import { EventGate } from './components/EventGate';
@@ -281,7 +281,6 @@ function MainApp() {
   // Live print queue & downloaded count
   const [queueItems, setQueueItems] = useState<PrintQueueItem[]>([]);
   const [downloadedCount, setDownloadedCount] = useState(0);
-  const [isLoadingQueueStats, setIsLoadingQueueStats] = useState(false);
 
   // Certificate config & synced template assets
   const [certConfig, setCertConfig] = useState<CertificateConfig>(DEFAULT_CERT_CONFIG);
@@ -315,6 +314,10 @@ function MainApp() {
   const [officers, setOfficers] = useState<OfficerDoc[]>([]);
   const [isLoadingOfficers, setIsLoadingOfficers] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [isDownloadingAllPdf, setIsDownloadingAllPdf] = useState(false);
+  const [pdfExportProgress, setPdfExportProgress] = useState<{ done: number; total: number } | null>(
+    null
+  );
   const [bootstrappingAdmin, setBootstrappingAdmin] = useState(false);
 
   // Modals & printing
@@ -671,28 +674,23 @@ function MainApp() {
   }, [currentMember, activeTab]);
 
   const refreshDownloadedStats = useCallback(async (eventId: string) => {
-    setIsLoadingQueueStats(true);
-    try {
-      if (isSupabaseMode()) {
-        const stats = await recountEventTotals(eventId);
-        setDownloadedCount(stats.downloadedCount);
-        setActiveEvent((prev) =>
-          prev
-            ? {
-                ...prev,
-                totalParticipants: stats.totalParticipants,
-                printedCount: stats.printedCount,
-                downloadedCount: stats.downloadedCount,
-                printQueueCount: stats.printQueueCount,
-              }
-            : prev
-        );
-      } else {
-        const count = await fetchDownloadedCount(eventId);
-        setDownloadedCount(count);
-      }
-    } finally {
-      setIsLoadingQueueStats(false);
+    if (isSupabaseMode()) {
+      const stats = await recountEventTotals(eventId);
+      setDownloadedCount(stats.downloadedCount);
+      setActiveEvent((prev) =>
+        prev
+          ? {
+              ...prev,
+              totalParticipants: stats.totalParticipants,
+              printedCount: stats.printedCount,
+              downloadedCount: stats.downloadedCount,
+              printQueueCount: stats.printQueueCount,
+            }
+          : prev
+      );
+    } else {
+      const count = await fetchDownloadedCount(eventId);
+      setDownloadedCount(count);
     }
   }, []);
 
@@ -795,6 +793,36 @@ function MainApp() {
       setIsExporting(false);
     }
   }, [activeEvent?.eventId]);
+
+  const handleDownloadAllCertificatesPdf = useCallback(async () => {
+    if (!activeEvent?.eventId || isDownloadingAllPdf) return;
+    setIsDownloadingAllPdf(true);
+    setPdfExportProgress(null);
+    try {
+      const all = await fetchAllParticipants(activeEvent.eventId);
+      if (!all.length) {
+        setStatusBanner('Belum ada data sertifikat untuk diunduh sebagai PDF.');
+        return;
+      }
+      setPdfExportProgress({ done: 0, total: all.length });
+      const filename = await downloadAllCertificatesPdf(certConfig, all, {
+        eventId: activeEvent.eventId,
+        onProgress: (done, total) => setPdfExportProgress({ done, total }),
+      });
+      setStatusBanner(
+        `Berhasil mengunduh ${all.length.toLocaleString('id-ID')} sertifikat dalam 1 file PDF A4 (${filename}).`
+      );
+    } catch (err) {
+      setStatusBanner(
+        err instanceof Error
+          ? err.message
+          : 'Gagal membuat file PDF A4 seluruh sertifikat.'
+      );
+    } finally {
+      setIsDownloadingAllPdf(false);
+      setPdfExportProgress(null);
+    }
+  }, [activeEvent?.eventId, certConfig, isDownloadingAllPdf]);
 
   // Auth actions
   const handleSignIn = async () => {
@@ -1364,7 +1392,8 @@ function MainApp() {
                           activeEvent.eventId,
                           tableFilter,
                           cursorStack[cursorStack.length - 1] ?? null,
-                          tablePage
+                          tablePage,
+                          tablePageSize
                         );
                       } else if (activeTab === 'officers') {
                         await refreshOfficers();
@@ -1439,10 +1468,8 @@ function MainApp() {
                 portalQrLabel={portalQrLabel}
                 queueItems={queueItems}
                 downloadedCount={downloadedCount}
-                isLoading={isLoadingQueueStats}
                 isAdmin={isAdmin}
                 certConfig={certConfig}
-                onRefreshStats={() => refreshDownloadedStats(activeEvent.eventId)}
                 onLookupFullParticipant={(key) =>
                   lookupParticipantByBarcode(activeEvent.eventId, key)
                 }
@@ -1535,13 +1562,6 @@ function MainApp() {
                   if (!isSearchActive) {
                     setCursorStack([null]);
                   }
-                }}
-                onRefresh={() => {
-                  setCursorStack([null]);
-                  setIsSearchActive(false);
-                  setActiveSearchQuery('');
-                  void loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize);
-                  void refreshDownloadedStats(activeEvent.eventId);
                 }}
                 onSearchServer={async (text) => {
                   const cleaned = text.trim();
@@ -1646,8 +1666,11 @@ function MainApp() {
                 }}
                 onExportCsv={handleExportCsv}
                 onExportXlsx={handleExportCertificatesXlsx}
+                onDownloadAllPdf={handleDownloadAllCertificatesPdf}
                 onStatusMessage={(msg) => setStatusBanner(msg)}
                 isExporting={isExporting}
+                isDownloadingPdf={isDownloadingAllPdf}
+                pdfProgress={pdfExportProgress}
                 onSeedDemoParticipants={async () => {
                   try {
                     await seedDemoParticipants(activeEvent.eventId);

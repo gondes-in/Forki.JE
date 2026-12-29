@@ -4,12 +4,12 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  FileDown,
   FileSpreadsheet,
   Loader2,
   Plus,
   Printer,
   QrCode,
-  RefreshCw,
   Search,
   Trash2,
   Upload,
@@ -43,7 +43,6 @@ interface ParticipantTableProps {
   onChangeFilter: (next: ParticipantFilter) => void;
   onGoToPage: (page: number) => void;
   onChangePageSize: (nextSize: number) => void;
-  onRefresh: () => void;
   onSearchServer: (text: string) => Promise<void>;
   onClearSearch: () => void;
   isSearchActive: boolean;
@@ -59,8 +58,11 @@ interface ParticipantTableProps {
   onSeedDemoParticipants?: () => Promise<void>;
   onExportCsv?: () => Promise<void>;
   onExportXlsx?: () => Promise<void>;
+  onDownloadAllPdf?: () => Promise<void>;
   onStatusMessage?: (msg: string) => void;
   isExporting?: boolean;
+  isDownloadingPdf?: boolean;
+  pdfProgress?: { done: number; total: number } | null;
 }
 
 export const ParticipantTable: React.FC<ParticipantTableProps> = ({
@@ -79,7 +81,6 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   onChangeFilter,
   onGoToPage,
   onChangePageSize,
-  onRefresh,
   onSearchServer,
   onClearSearch,
   isSearchActive,
@@ -92,8 +93,11 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   onSeedDemoParticipants,
   onExportCsv,
   onExportXlsx,
+  onDownloadAllPdf,
   onStatusMessage,
   isExporting = false,
+  isDownloadingPdf = false,
+  pdfProgress = null,
 }) => {
   const [queryText, setQueryText] = useState('');
   const [searchPage, setSearchPage] = useState(1);
@@ -251,11 +255,31 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
               </button>
             </>
           )}
+          {onDownloadAllPdf && (
+            <button
+              type="button"
+              onClick={() => void onDownloadAllPdf()}
+              disabled={isDownloadingPdf || isExporting || total === 0}
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3.5 text-xs font-semibold text-white hover:bg-[#162C49] active:bg-[#0E1F36] disabled:opacity-55 whitespace-nowrap shrink-0"
+              title="Unduh seluruh sertifikat dalam satu file PDF ukuran A4 landscape"
+            >
+              {isDownloadingPdf ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <FileDown className="h-4 w-4" aria-hidden="true" />
+              )}
+              {isDownloadingPdf && pdfProgress
+                ? `PDF ${pdfProgress.done}/${pdfProgress.total}`
+                : isDownloadingPdf
+                  ? 'Menyiapkan PDF…'
+                  : 'Unduh Semua PDF (A4)'}
+            </button>
+          )}
           {onExportXlsx && (
             <button
               type="button"
               onClick={() => void onExportXlsx()}
-              disabled={isExporting || total === 0}
+              disabled={isExporting || isDownloadingPdf || total === 0}
               className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-emerald-700/30 bg-emerald-50 px-3.5 text-xs font-semibold text-emerald-900 hover:border-emerald-700 hover:bg-emerald-600 hover:text-white active:bg-emerald-700 active:text-white disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               {isExporting ? (
@@ -270,7 +294,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
             <button
               type="button"
               onClick={() => void onExportCsv()}
-              disabled={isExporting || total === 0}
+              disabled={isExporting || isDownloadingPdf || total === 0}
               className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white active:border-[#1E3A5F] disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               {isExporting ? (
@@ -281,15 +305,6 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
               Ekspor CSV
             </button>
           )}
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={isLoading}
-            className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1E3A5F] px-4 text-xs font-semibold text-white hover:bg-[#162C49] active:bg-[#0E1F36] disabled:opacity-60 whitespace-nowrap shrink-0"
-          >
-            <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
-            Muat Ulang
-          </button>
         </div>
       </div>
 

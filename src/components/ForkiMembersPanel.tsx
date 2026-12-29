@@ -476,31 +476,9 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
 
       {/* Header Summary & Actions */}
       <div className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5">
-        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <div>
-            <div className="flex items-center gap-2">
-              <IdCard className="h-5 w-5 text-[#7D0606]" aria-hidden="true" />
-              <h2 className="text-lg font-bold text-slate-900">Database Anggota FORKI JEPARA</h2>
-            </div>
-            <p className="mt-1 text-xs text-slate-600">
-              Total terdaftar:{' '}
-              <strong className="font-mono text-slate-900 tabular-nums">
-                {totalCount.toLocaleString('id-ID')}
-              </strong>{' '}
-              atlet. Tambah atlet atau impor CSV/Excel kini tersedia di menu{' '}
-              <strong>Input &amp; Kartu</strong>.
-            </p>
-          </div>
-          {onOpenInputCard && (
-            <button
-              type="button"
-              onClick={onOpenInputCard}
-              className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#7D0606] px-3.5 text-xs font-semibold text-white hover:bg-[#5C0404] active:bg-[#420202] whitespace-nowrap"
-            >
-              <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
-              Input &amp; Impor Data
-            </button>
-          )}
+        <div className="flex items-center gap-2">
+          <IdCard className="h-5 w-5 text-[#7D0606]" aria-hidden="true" />
+          <h2 className="text-lg font-bold text-slate-900">Database Anggota FORKI JEPARA</h2>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
