@@ -5,6 +5,7 @@ import {
   CloudUpload,
   Download,
   FileBadge2,
+  FolderOpen,
   IdCard,
   ImagePlus,
   Loader2,
@@ -28,6 +29,7 @@ import {
 import { DEFAULT_FORKI_VALID_UNTIL } from '../lib/forkiMemberUtils';
 import { compressImageToDataUrl } from '../lib/imageCompress';
 import { FORKI_CARD_TEMPLATE_URL } from './ForkiMemberCard';
+import { GoogleDriveTemplatePickerModal } from './GoogleDriveTemplatePickerModal';
 
 interface TemplateEditorProps {
   config: CertificateConfig;
@@ -89,6 +91,10 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   const backCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadingKey, setUploadingKey] = useState<TemplateAssetId | null>(null);
+  const [drivePickerTarget, setDrivePickerTarget] = useState<{
+    assetId: TemplateAssetId;
+    label: string;
+  } | null>(null);
   const sample = previewParticipant || PLACEHOLDER_PREVIEW;
 
   useEffect(() => {
@@ -104,12 +110,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
     }
   }, [config, sample, templateTab, certPreviewSide]);
 
-  const handleUpload = async (
-    e: React.ChangeEvent<HTMLInputElement>,
-    assetId: TemplateAssetId
-  ) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const applyTemplateFile = async (file: File, assetId: TemplateAssetId) => {
     setUploadError(null);
     setUploadingKey(assetId);
 
@@ -156,8 +157,17 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
       setUploadError(err instanceof Error ? err.message : 'Gagal mengunggah gambar.');
     } finally {
       setUploadingKey(null);
-      e.target.value = '';
     }
+  };
+
+  const handleUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    assetId: TemplateAssetId
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await applyTemplateFile(file, assetId);
+    e.target.value = '';
   };
 
   const handleRemoveAsset = async (assetId: TemplateAssetId) => {
@@ -329,23 +339,39 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 {isAdmin && (
-                  <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-[#7D0606] px-3.5 text-xs font-semibold text-white hover:bg-[#5C0404] whitespace-nowrap">
-                    {uploadingKey === 'memberCardFront' ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                    {memberCardTemplates.frontDataUrl
-                      ? 'Ganti Tampak Depan'
-                      : 'Upload Tampak Depan'}
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      onChange={(e) => void handleUpload(e, 'memberCardFront')}
+                  <>
+                    <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-[#7D0606] px-3.5 text-xs font-semibold text-white hover:bg-[#5C0404] whitespace-nowrap">
+                      {uploadingKey === 'memberCardFront' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      {memberCardTemplates.frontDataUrl
+                        ? 'Ganti Tampak Depan'
+                        : 'Upload Tampak Depan'}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={(e) => void handleUpload(e, 'memberCardFront')}
+                        disabled={uploadingKey !== null}
+                        className="sr-only"
+                      />
+                    </label>
+                    <button
+                      type="button"
                       disabled={uploadingKey !== null}
-                      className="sr-only"
-                    />
-                  </label>
+                      onClick={() =>
+                        setDrivePickerTarget({
+                          assetId: 'memberCardFront',
+                          label: 'Template Kartu Anggota — Depan',
+                        })
+                      }
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#1E3A5F]/30 bg-[#1E3A5F]/5 px-3 text-xs font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F]/10 whitespace-nowrap"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                      Google Drive
+                    </button>
+                  </>
                 )}
                 <a
                   href={memberCardTemplates.frontDataUrl || FORKI_CARD_TEMPLATE_URL}
@@ -417,23 +443,39 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 {isAdmin && (
-                  <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-[#1E3A5F] px-3.5 text-xs font-semibold text-white hover:bg-[#162C49] whitespace-nowrap">
-                    {uploadingKey === 'memberCardBack' ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                    {memberCardTemplates.backDataUrl
-                      ? 'Ganti Tampak Belakang'
-                      : 'Upload Tampak Belakang'}
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      onChange={(e) => void handleUpload(e, 'memberCardBack')}
+                  <>
+                    <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-[#1E3A5F] px-3.5 text-xs font-semibold text-white hover:bg-[#162C49] whitespace-nowrap">
+                      {uploadingKey === 'memberCardBack' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      {memberCardTemplates.backDataUrl
+                        ? 'Ganti Tampak Belakang'
+                        : 'Upload Tampak Belakang'}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={(e) => void handleUpload(e, 'memberCardBack')}
+                        disabled={uploadingKey !== null}
+                        className="sr-only"
+                      />
+                    </label>
+                    <button
+                      type="button"
                       disabled={uploadingKey !== null}
-                      className="sr-only"
-                    />
-                  </label>
+                      onClick={() =>
+                        setDrivePickerTarget({
+                          assetId: 'memberCardBack',
+                          label: 'Template Kartu Anggota — Belakang',
+                        })
+                      }
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#1E3A5F]/30 bg-[#1E3A5F]/5 px-3 text-xs font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F]/10 whitespace-nowrap"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                      Google Drive
+                    </button>
+                  </>
                 )}
                 {memberCardTemplates.backDataUrl && (
                   <a
@@ -563,6 +605,20 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                       className="sr-only"
                     />
                   </label>
+                  <button
+                    type="button"
+                    disabled={uploadingKey !== null}
+                    onClick={() =>
+                      setDrivePickerTarget({
+                        assetId: 'templateBg',
+                        label: 'Template Sertifikat — Depan',
+                      })
+                    }
+                    className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#1E3A5F]/30 bg-[#1E3A5F]/5 px-3.5 text-xs font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F]/10 whitespace-nowrap"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                    Ambil dari Google Drive
+                  </button>
                   {config.customBgDataUrl && isAdmin && (
                     <button
                       type="button"
@@ -629,6 +685,20 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                     className="sr-only"
                   />
                 </label>
+                <button
+                  type="button"
+                  disabled={uploadingKey !== null}
+                  onClick={() =>
+                    setDrivePickerTarget({
+                      assetId: 'templateBgBack',
+                      label: 'Template Sertifikat — Belakang',
+                    })
+                  }
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#1E3A5F]/30 bg-[#1E3A5F]/5 px-3 text-xs font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F]/10 whitespace-nowrap"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                  Google Drive
+                </button>
                 {config.customBgBackDataUrl && isAdmin && (
                   <button
                     type="button"
@@ -996,6 +1066,17 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
         </section>
       </div>
         </>
+      )}
+
+      {drivePickerTarget && (
+        <GoogleDriveTemplatePickerModal
+          targetLabel={drivePickerTarget.label}
+          initialFolderQuery="forki jepara"
+          onClose={() => setDrivePickerTarget(null)}
+          onSelectFile={async (file) => {
+            await applyTemplateFile(file, drivePickerTarget.assetId);
+          }}
+        />
       )}
     </div>
   );
