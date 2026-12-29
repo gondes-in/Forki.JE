@@ -14,6 +14,17 @@ import {
 } from 'lucide-react';
 import { isSupabaseMode } from '../lib/firebase';
 import { usePhoneViewportMetrics } from '../lib/phoneLayout';
+import {
+  buildPortalQrUrl,
+  getPortalQrFilename,
+  normalizePortalQrCode,
+  PORTAL_QR_DARK_COLOR,
+  PORTAL_QR_LIGHT_COLOR,
+  PORTAL_QR_MARGIN,
+  PORTAL_QR_WIDTH,
+  resolvePortalEventId,
+  resolvePortalQrLabel,
+} from '../lib/portalQr';
 
 interface AuthLandingProps {
   defaultEventId: string;
@@ -93,35 +104,30 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
     };
   }, [qrFullscreen, revealFsClose]);
 
-  const cleanEventId = defaultEventId.trim().toLowerCase();
-  const cleanQrCode = (portalQrCode || '').trim();
-  const rawDisplayLabel =
-    (portalQrLabel || '').trim() || (defaultEventTitle || '').trim() || 'Scan QR Anggota';
-  const displayLabel =
-    rawDisplayLabel === 'Acara Sertifikat Utama'
-      ? 'Scan Barcode Anggota'
-      : /^forki\.?je(?:\s*[-–—]\s*kabupaten jepara)?$/i.test(rawDisplayLabel)
-        ? 'Kabupaten Jepara'
-        : rawDisplayLabel.replace(/^forki\.?je\s*[-–—]\s*/i, '').trim();
+  const supabaseMode = isSupabaseMode();
+  const cleanEventId = resolvePortalEventId(defaultEventId, supabaseMode);
+  const cleanQrCode = normalizePortalQrCode(portalQrCode, supabaseMode);
+  const displayLabel = resolvePortalQrLabel(portalQrLabel, defaultEventTitle, 'Scan Barcode Anggota');
 
-  const qrFileSlug = (cleanQrCode || cleanEventId || 'utama').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const qrDownloadFilename = getPortalQrFilename(cleanQrCode, cleanEventId, supabaseMode);
 
   const portalUrl = useMemo(() => {
-    const base = `${window.location.origin}${window.location.pathname}`;
-    const params = new URLSearchParams();
-    if (cleanEventId) params.set('event', cleanEventId);
-    if (cleanQrCode) params.set('qr', cleanQrCode);
-    params.set('portal', '1');
-    return `${base}?${params.toString()}`;
-  }, [cleanEventId, cleanQrCode]);
+    return buildPortalQrUrl({
+      origin: window.location.origin,
+      pathname: window.location.pathname,
+      eventId: cleanEventId,
+      qrCode: cleanQrCode,
+      supabaseMode,
+    });
+  }, [cleanEventId, cleanQrCode, supabaseMode]);
 
   useEffect(() => {
     let active = true;
     void generateQrWithLogoDataUrl(portalUrl, {
-      width: 640,
-      margin: 2,
-      darkColor: '#0F1114',
-      lightColor: '#FFFFFF',
+      width: PORTAL_QR_WIDTH,
+      margin: PORTAL_QR_MARGIN,
+      darkColor: PORTAL_QR_DARK_COLOR,
+      lightColor: PORTAL_QR_LIGHT_COLOR,
     })
       .then((url) => {
         if (active) setQrDataUrl(url);
@@ -383,9 +389,17 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
                   )}
                 </div>
 
-                <p className="mt-4 text-center text-xs text-neutral-500">
-                  Pindai dengan kamera ponsel untuk membuka portal
-                </p>
+                <div className="mt-4 text-center">
+                  <p className="text-sm font-semibold text-neutral-900">{displayLabel}</p>
+                  {cleanQrCode && (
+                    <p className="mt-0.5 font-mono text-[11px] font-medium text-neutral-500">
+                      {cleanQrCode}
+                    </p>
+                  )}
+                  <p className="mt-1.5 text-xs text-neutral-500">
+                    Pindai dengan kamera ponsel untuk membuka portal
+                  </p>
+                </div>
 
                 <div
                   className={`mt-4 grid gap-2.5 ${
@@ -404,7 +418,7 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
                   {showDownloadBarcode && qrDataUrl && (
                     <a
                       href={qrDataUrl}
-                      download={`Barcode_ForkiJE_${qrFileSlug}.png`}
+                      download={qrDownloadFilename}
                       className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md border border-neutral-200 bg-white px-3 text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-400 hover:text-neutral-950 whitespace-nowrap"
                     >
                       <Download className="h-3.5 w-3.5" aria-hidden="true" />
@@ -481,10 +495,15 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
             <p className="mt-5 font-[family-name:var(--font-display)] text-lg font-semibold text-neutral-900">
               {displayLabel}
             </p>
+            {cleanQrCode && (
+              <p className="mt-1 font-mono text-xs font-medium text-neutral-500">
+                {cleanQrCode}
+              </p>
+            )}
             {showDownloadBarcode && (
               <a
                 href={qrDataUrl}
-                download={`Barcode_ForkiJE_${qrFileSlug}.png`}
+                download={qrDownloadFilename}
                 className="mt-5 inline-flex h-10 items-center justify-center gap-2 rounded-md bg-neutral-950 px-5 text-xs font-medium text-white transition-colors hover:bg-neutral-800"
               >
                 <Download className="h-4 w-4" aria-hidden="true" />

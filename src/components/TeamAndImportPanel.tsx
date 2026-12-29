@@ -1,5 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Papa from 'papaparse';
+import { isSupabaseMode } from '../lib/firebase';
+import {
+  buildPortalQrUrl,
+  getPortalQrFilename,
+  normalizePortalQrCode,
+  PORTAL_QR_DARK_COLOR,
+  PORTAL_QR_LIGHT_COLOR,
+  PORTAL_QR_MARGIN,
+  PORTAL_QR_WIDTH,
+  resolvePortalEventId,
+  resolvePortalQrLabel,
+} from '../lib/portalQr';
 import { generateQrWithLogoDataUrl } from '../lib/qrWithLogo';
 import {
   AlertCircle,
@@ -13,6 +25,7 @@ import {
   KeyRound,
   Link2,
   Loader2,
+  Maximize2,
   Plus,
   QrCode,
   RefreshCw,
@@ -170,22 +183,37 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
     setShowDownloadBtnDraft(showDownloadBarcode);
   }, [showDownloadBarcode]);
 
+  const supabaseMode = isSupabaseMode();
+  const normalizedQrDraft = normalizePortalQrCode(qrCodeDraft, supabaseMode);
+  const previewEventId = resolvePortalEventId(event.eventId, supabaseMode);
+  const previewDisplayLabel = resolvePortalQrLabel(
+    qrLabelDraft,
+    event.title,
+    'Scan Barcode Anggota'
+  );
+  const previewDownloadFilename = getPortalQrFilename(
+    normalizedQrDraft,
+    previewEventId,
+    supabaseMode
+  );
+
   const previewTargetUrl = useMemo(() => {
-    const base = `${window.location.origin}${window.location.pathname}`;
-    const params = new URLSearchParams();
-    params.set('event', event.eventId);
-    if (qrCodeDraft.trim()) params.set('qr', qrCodeDraft.trim());
-    params.set('portal', '1');
-    return `${base}?${params.toString()}`;
-  }, [event.eventId, qrCodeDraft]);
+    return buildPortalQrUrl({
+      origin: window.location.origin,
+      pathname: window.location.pathname,
+      eventId: previewEventId,
+      qrCode: normalizedQrDraft,
+      supabaseMode,
+    });
+  }, [previewEventId, normalizedQrDraft, supabaseMode]);
 
   useEffect(() => {
     let active = true;
     void generateQrWithLogoDataUrl(previewTargetUrl, {
-      width: 640,
-      margin: 2,
-      darkColor: '#1E3A5F',
-      lightColor: '#FFFFFF',
+      width: PORTAL_QR_WIDTH,
+      margin: PORTAL_QR_MARGIN,
+      darkColor: PORTAL_QR_DARK_COLOR,
+      lightColor: PORTAL_QR_LIGHT_COLOR,
     })
       .then((url) => {
         if (active) setQrPreviewUrl(url);
@@ -591,7 +619,7 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
                 </div>
                 <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 sm:col-span-2">
                   <p className="text-xs font-semibold text-slate-800">
-                    Tampilan Tombol di Halaman Utama
+                    Tampilan Tombol di Halaman Awal
                   </p>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
@@ -601,7 +629,7 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
                         onChange={(e) => setShowPortalBtnDraft(e.target.checked)}
                         className="h-4 w-4 accent-[#1E3A5F]"
                       />
-                      Tampilkan tombol &ldquo;Cek Kartu / Sertifikat&rdquo;
+                      Tampilkan tombol &ldquo;Buka Portal Peserta&rdquo;
                     </label>
                     <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
                       <input
@@ -610,7 +638,7 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
                         onChange={(e) => setShowDownloadBtnDraft(e.target.checked)}
                         className="h-4 w-4 accent-[#1E3A5F]"
                       />
-                      Tampilkan tombol &ldquo;Unduh Barcode&rdquo;
+                      Tampilkan tombol &ldquo;Unduh PNG&rdquo; (Unduh Barcode)
                     </label>
                   </div>
                 </div>
@@ -627,34 +655,73 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
               </form>
             </div>
 
-            <div className="flex flex-col items-center rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-center sm:w-44 shrink-0">
-              <div className="flex h-32 w-32 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white p-1.5">
-                {qrPreviewUrl ? (
-                  <img
-                    src={qrPreviewUrl}
-                    alt="Pratinjau Barcode Peserta"
-                    className="h-full w-full object-contain"
-                  />
-                ) : (
-                  <Loader2 className="h-5 w-5 animate-spin text-[#1E3A5F]" aria-hidden="true" />
-                )}
-              </div>
-              <p className="mt-2 line-clamp-2 text-[11px] font-semibold text-[#1E3A5F]">
-                {qrLabelDraft.trim() || event.title || 'Scan QR Peserta'}
-              </p>
-              {qrCodeDraft.trim() && (
-                <p className="mt-0.5 font-mono text-[10px] text-slate-500 truncate max-w-full">
-                  {qrCodeDraft.trim()}
+            <div className="flex flex-col items-center sm:w-56 shrink-0">
+              <div className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 text-center">
+                <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                  Pratinjau Halaman Awal
                 </p>
-              )}
-              {qrPreviewUrl && (
+                <div className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg bg-white p-2 shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
+                  {qrPreviewUrl ? (
+                    <img
+                      src={qrPreviewUrl}
+                      alt={`Pratinjau Kode QR ${previewDisplayLabel}`}
+                      className="h-full w-full object-contain"
+                    />
+                  ) : (
+                    <Loader2 className="h-5 w-5 animate-spin text-neutral-400" aria-hidden="true" />
+                  )}
+                </div>
+                <div className="mt-2.5 text-center">
+                  <p className="line-clamp-2 text-xs font-semibold text-neutral-900">
+                    {previewDisplayLabel}
+                  </p>
+                  {normalizedQrDraft && (
+                    <p className="mt-0.5 font-mono text-[10px] font-medium text-neutral-500 truncate max-w-full">
+                      {normalizedQrDraft}
+                    </p>
+                  )}
+                  <p className="mt-1 text-[10px] text-neutral-500">
+                    Pindai dengan kamera ponsel untuk membuka portal
+                  </p>
+                </div>
+
+                <div
+                  className={`mt-2.5 grid gap-1.5 ${
+                    showDownloadBtnDraft && qrPreviewUrl ? 'grid-cols-2' : 'grid-cols-1'
+                  }`}
+                >
+                  <span className="inline-flex h-7 items-center justify-center gap-1 rounded-md border border-neutral-200 bg-white px-2 text-[10px] font-medium text-neutral-700 whitespace-nowrap">
+                    <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                    Layar Penuh
+                  </span>
+                  {showDownloadBtnDraft && qrPreviewUrl && (
+                    <a
+                      href={qrPreviewUrl}
+                      download={previewDownloadFilename}
+                      className="inline-flex h-7 items-center justify-center gap-1 rounded-md border border-neutral-200 bg-white px-2 text-[10px] font-medium text-neutral-700 hover:border-neutral-400 hover:text-neutral-950 whitespace-nowrap"
+                    >
+                      <Download className="h-3 w-3" aria-hidden="true" />
+                      Unduh PNG
+                    </a>
+                  )}
+                </div>
+
+                <p className="mt-2 text-[10px] text-neutral-400">
+                  Tombol portal:{' '}
+                  <span className="font-medium text-neutral-600">
+                    {showPortalBtnDraft ? 'Ditampilkan' : 'Disembunyikan'}
+                  </span>
+                </p>
+              </div>
+
+              {!showDownloadBtnDraft && qrPreviewUrl && (
                 <a
                   href={qrPreviewUrl}
-                  download={`Barcode_ForkiJE_${(qrCodeDraft.trim() || event.eventId || 'utama').replace(/[^a-zA-Z0-9_-]/g, '_')}.png`}
-                  className="mt-2.5 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3 text-[11px] font-semibold text-white hover:bg-[#162C49]"
+                  download={previewDownloadFilename}
+                  className="mt-2 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  Unduh PNG
+                  Unduh PNG (Untuk Admin)
                 </a>
               )}
             </div>

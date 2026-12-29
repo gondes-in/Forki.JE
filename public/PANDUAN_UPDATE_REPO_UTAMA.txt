@@ -2,39 +2,56 @@
 PANDUAN MENERAPKAN PERUBAHAN KE REPO UTAMA FORKI JEPARA
 =============================================================================
 
-File ini berisi panduan lengkap untuk mengirim pembaruan dari fork Anda ke
-repo milik pemilik utama, termasuk contoh pesan yang siap dikirim (WhatsApp
-atau deskripsi Pull Request di GitHub).
+File ini berisi catatan pembaruan terbaru sekaligus panduan lengkap untuk
+mengirim perubahan ke repo utama atau mempublish versi terbaru aplikasi
+FORKI JEPARA (termasuk contoh pesan siap kirim).
 
 -----------------------------------------------------------------------------
-A. RINGKASAN PERUBAHAN
+A. RINGKASAN PERUBAHAN TERBARU
 -----------------------------------------------------------------------------
-1. Logo resmi FORKI ditampilkan di halaman awal, sidebar, dan menu mobile,
-   serta nama aplikasi diubah menjadi "FORKI JEPARA" dengan font serif yang
-   menyerupai logo.
-2. Struktur menu admin dirapikan menjadi 4 kelompok utama:
-   - FORKI JEPARA (Data Anggota, Input & Kartu)
-   - Sertifikat Lomba (Antrian Cetak, Scan & Cetak, Data Sertifikat)
-   - Template (Kartu Anggota, Sertifikat — menu tersendiri)
-   - Pengaturan Sistem (QR & Acara, Akun Admin & Password, Database & Backup)
-3. Foto profil admin default (ikon avatar kosongan statis) ditambahkan tanpa
-   mengubah struktur tabel akun admin.
-4. Perbaikan tombol Keluar ganda dan perbaikan error mode Supabase ketika
-   Firebase tidak aktif.
-5. Animasi halus dengan Motion & Lenis (smooth scroll).
-6. Template Sertifikat diperjelas: ditambahkan input contoh Nama Peserta &
-   Nomor Sertifikat untuk pratinjau langsung, serta slider Posisi Nomor (Y)
-   dan Ukuran Nomor (termasuk dukungan template gambar kustom).
-7. Portal Peserta -> tab Sertifikat Lomba sekarang bisa dicari lewat:
-   - Nama Lengkap (bawaan) + filter opsional Asal Instansi / Perguruan
-   - Kode / No. Sertifikat (dengan tombol Scan kamera)
-   Jika ditemukan lebih dari 1 sertifikat, peserta dapat memilih miliknya
-   dari daftar hasil.
-8. File tambahan database:
-   - public/schema_certificates.sql (skrip SQL murni)
-   - public/PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt (skrip SQL + panduan langkah-langkah)
-   Catatan: Skrip ini HANYA MENAMBAH tabel & fungsi baru untuk sertifikat,
-   TIDAK mengubah/menghapus data anggota, foto, admin, maupun pengaturan lama.
+1. Halaman Awal & Portal Peserta Bersih (Putih Minimalis):
+   - Tampilan halaman awal dan portal peserta menggunakan desain putih bersih
+     dengan tipografi institusional (Archivo, IBM Plex Sans/Mono, serta serif
+     FORKI JEPARA yang menyatu dengan logo).
+   - Mode "Login Admin" terpisah bersih hanya menampilkan form Masuk Admin
+     (tanpa daftar menu atau kartu peserta di bawahnya, baik di HP maupun PC).
+2. Konsistensi Tampilan HP (Mode Biasa & Mode Situs Desktop):
+   - Halaman awal, menu **Kartu Anggota** (termasuk kartu KTA dan daftar
+     sertifikat/ijazah terkait), serta menu **Sertifikat Lomba** otomatis
+     mengunci tata letak dan proporsi tampilan HP saat dibuka di handphone—
+     meskipun browser mengaktifkan mode **Situs desktop**.
+   - Saat dibuka dari tablet, laptop, atau komputer asli, tata letak tetap
+     mengikuti mode desktop secara presisi.
+3. KTA Otomatis Membaca Sertifikat & Ijazah Terkait:
+   - Pada Portal Peserta -> tab **Kartu Anggota**, setiap kali KTA ditemukan
+     melalui **No. Registrasi**, sistem otomatis mencari dan menampilkan bagian
+     **Sertifikat & Ijazah** di bawah kartu berdasarkan nama lengkap anggota
+     (dengan tombol "Lihat ->" untuk langsung membuka, mengunduh PDF, atau
+     mengajukan antrian cetak).
+4. Dashboard Admin Ramah Laptop, Tablet & PC:
+   - Panel menu samping admin dibuat **auto-hide** secara bawaan agar ruang
+     kerja tabel lebih lega (buka otomatis saat kursor diarahkan ke tepi kiri
+     layar atau klik tombol **Menu** di kiri atas, menutup otomatis setelah
+     memilih menu, dan tetap bisa disematkan lewat ikon **Pin**).
+   - Seluruh tabel utama (**Data Anggota**, **Data Sertifikat**,
+     **Antrian Cetak**, **Akun Admin**, dan **Panitia**) sudah dipadatkan
+     dengan lebar kolom proporsional sehingga tidak perlu digeser ke samping.
+   - Tombol refresh ganda di dalam filter **Data Anggota** sudah dihapus
+     karena tombol **Refresh Data** di pojok kanan atas sudah menyegarkan
+     seluruh data dan template sekaligus.
+5. Portal Peserta -> Sertifikat Lomba & Pemetaan Impor UKT/Ijazah:
+   - Pencarian sertifikat mendukung **Nama Lengkap** (+ filter opsional Asal
+     Instansi / Perguruan) dan **Kode / No. Sertifikat** (termasuk Scan
+     kamera QR/Barcode).
+   - Penyelarasan istilah UI ("No. Registrasi") serta dukungan template desain
+     & pemetaan impor Excel/CSV untuk sertifikat/ijazah UKT.
+6. Database Supabase (Tidak Perlu Perubahan SQL Baru jika Sudah Terpasang):
+   - File panduan SQL:
+     * `public/schema.sql` & `public/PANDUAN_SCHEMA_SUPABASE.txt` (skrip utama)
+     * `public/schema_certificates.sql` &
+       `public/PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt` (skrip sertifikat)
+   - Catatan: Pembaruan tampilan, auto-hide sidebar, penguncian layout HP, dan
+     auto-cek sertifikat di bawah KTA TIDAK menambah tabel atau fungsi SQL baru.
 
 -----------------------------------------------------------------------------
 B. LANGKAH UNTUK ANDA (PENGIRIM PERUBAHAN)
@@ -50,8 +67,9 @@ B. LANGKAH UNTUK ANDA (PENGIRIM PERUBAHAN)
 
 Alternatif tanpa Pull Request:
 - Bagikan link aplikasi/remix dari Google AI Studio kepada pemilik utama,
-  lalu minta beliau tetap menjalankan public/PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt di
-  Supabase miliknya.
+  lalu pastikan `public/config.json` sudah mengarah ke project Supabase aktif
+  dan kedua file SQL (`schema.sql` + `PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt`)
+  sudah pernah dijalankan di Supabase.
 
 -----------------------------------------------------------------------------
 C. LANGKAH UNTUK PEMILIK REPO UTAMA
@@ -60,47 +78,54 @@ C. LANGKAH UNTUK PEMILIK REPO UTAMA
    "Merge pull request" -> "Confirm merge".
 2. Di Google AI Studio, sinkronkan / pull / impor ulang repo terbaru agar
    seluruh pembaruan tampilan & fitur masuk ke project utama.
-3. PENTING (Update Database Supabase — cukup 1 kali):
-   a. Buka https://supabase.com/dashboard -> pilih project FORKI JEPARA.
-   b. Buka menu "SQL Editor" -> klik "New query".
-   c. Buka file public/PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt, salin SELURUH isinya
-      (Ctrl+A lalu Ctrl+C), tempel (Ctrl+V) ke editor Supabase.
-   d. Klik "Run" (pastikan muncul status hijau "Success. No rows returned").
-   Catatan: Tidak perlu mengubah config.json maupun tabel lama.
-4. Uji coba:
-   - Buka Portal Peserta -> tab Sertifikat Lomba -> coba cari berdasarkan
-     Nama Lengkap dan opsi Kode / No. Sertifikat.
-   - Buka Dashboard Admin -> Template -> Sertifikat -> coba ubah posisi
-     nomor sertifikat & simpan.
-5. Publish/deploy ulang aplikasi agar versi terbaru aktif untuk peserta.
+3. Cek Database Supabase (cukup 1 kali per project baru):
+   a. Jika sebelumnya sudah menjalankan `schema.sql` dan
+      `PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt`, Anda TIDAK perlu menjalankan SQL
+      ulang.
+   b. Jika memakai project Supabase baru:
+      - Buka https://supabase.com/dashboard -> pilih project FORKI JEPARA.
+      - Buka menu "SQL Editor" -> "New query", jalankan `public/schema.sql`
+        lalu jalankan `public/PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt`.
+      - Pastikan `public/config.json` berisi `supabaseUrl` & `supabaseAnonKey`
+        dari Project Settings -> API Keys.
+4. Uji coba singkat:
+   - Buka halaman awal dari HP (mode biasa & mode Situs desktop) serta dari PC:
+     pastikan halaman awal, **Kartu Anggota**, dan **Sertifikat Lomba** tetap
+     memakai tata letak HP saat dibuka di ponsel.
+   - Masukkan No. Registrasi anggota (misal `A.2026120001`): pastikan kartu KTA
+     tampil dan bagian **Sertifikat & Ijazah** di bawahnya otomatis memeriksa
+     data atas nama anggota tersebut.
+   - Klik **Login Admin**, masuk ke dashboard di laptop/PC/tablet: pastikan
+     panel samping auto-hide aktif, tombol **Menu** & tepi kiri layar bekerja,
+     dan semua tabel tampil penuh tanpa scroll menyamping.
+5. Publish / build ulang (`npm run build`) agar versi terbaru aktif untuk umum.
 
 -----------------------------------------------------------------------------
 D. CONTOH PESAN SIAP KIRIM (WHATSAPP / DESKRIPSI PR GITHUB)
 -----------------------------------------------------------------------------
 Judul PR:
-Pembaruan UI FORKI JEPARA, Template Sertifikat, dan Cek Sertifikat via Nama Lengkap
+Pembaruan UI FORKI JEPARA, Layout HP Konsisten, Auto-Hide Panel Admin, dan Auto-Cek Sertifikat KTA
 
 Isi Pesan:
-Halo, saya sudah menyiapkan pembaruan untuk aplikasi FORKI JEPARA lewat
-Pull Request di GitHub (silakan cek tab Pull Requests pada repo utama).
+Halo, pembaruan terbaru aplikasi FORKI JEPARA sudah siap:
 
 Ringkasan pembaruan:
-- Penambahan logo resmi FORKI & penyeragaman nama/font "FORKI JEPARA".
-- Perapian menu admin (menu Template dipisah tersendiri & tiap pengaturan
-  punya halaman masing-masing) serta avatar profil admin default.
-- Perbaikan error mode Supabase & penambahan animasi halus (Motion + Lenis).
-- Perbaikan Template Sertifikat (pratinjau contoh Nama Peserta & Nomor
-  Sertifikat + slider posisi & ukuran nomor sertifikat).
-- Fitur cek Sertifikat Lomba lewat Nama Lengkap (+ filter opsional Asal
-  Instansi) dan tetap mendukung Kode/No. Sertifikat + Scan QR.
+- Halaman awal & Portal Peserta dirapikan dengan desain putih minimalis serta
+  layar Login Admin yang bersih terpisah (tanpa menu peserta di bawahnya).
+- Halaman awal, Kartu Anggota, dan Sertifikat Lomba kini tampil konsisten memakai
+  tata letak HP saat dibuka di ponsel—baik mode normal maupun mode Situs desktop.
+- Cek KTA berdasarkan No. Registrasi otomatis mencari dan menampilkan daftar
+  Sertifikat & Ijazah terkait berdasarkan nama lengkap anggota di bawah kartu.
+- Dashboard Admin lebih nyaman di laptop, tablet, dan PC dengan panel menu
+  samping auto-hide (hover tepi kiri / tombol Menu / opsi Pin), seluruh tabel
+  padat tanpa scroll ke samping, dan tombol refresh ganda di Data Anggota
+  sudah dirapikan.
 
-Langkah setelah Merge PR:
-1. Sinkronkan/impor ulang repo terbaru di Google AI Studio.
-2. Buka file `public/PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt`, salin semua isinya ke
-   Supabase -> SQL Editor -> New query, lalu klik Run (aman, hanya menambah
-   tabel/fungsi sertifikat baru tanpa mengubah data anggota atau admin lama).
-3. Publish/deploy ulang aplikasinya.
+Catatan database:
+- Jika database Supabase sudah menjalankan `public/schema.sql` dan
+  `public/PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt`, tidak ada perubahan SQL
+  tambahan yang perlu dijalankan—cukup build/publish ulang aplikasi.
 
-Panduan lengkap juga sudah tersedia di `public/PANDUAN_UPDATE_REPO_UTAMA.txt`
-dan `public/PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt`. Terima kasih!
+Panduan instalasi lengkap juga tersedia di `public/PANDUAN_INSTALASI.pdf` dan
+`public/PANDUAN_UPDATE_REPO_UTAMA.txt`. Terima kasih!
 =============================================================================

@@ -105,6 +105,11 @@ import { FirebaseDatabasePanel } from './components/FirebaseDatabasePanel';
 import { AdminAccountsPanel } from './components/AdminAccountsPanel';
 import { SmoothScrollProvider } from './components/SmoothScrollProvider';
 import { isActiveRegisteredAdmin } from './lib/adminAccountService';
+import {
+  DEFAULT_SUPABASE_EVENT_ID,
+  normalizePortalQrCode,
+  resolvePortalQrLabel,
+} from './lib/portalQr';
 
 const STORAGE_LAST_EVENT = 'sertifikat_lomba_last_event';
 const STORAGE_SIDEBAR_PINNED = 'forki_admin_sidebar_pinned';
@@ -235,10 +240,18 @@ function MainApp() {
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
   // Public global active event pointer & live customizable Peserta QR
-  const [defaultEventId, setDefaultEventId] = useState<string>(() => getInitialEventFromUrl());
+  const [defaultEventId, setDefaultEventId] = useState<string>(() => {
+    const initial = getInitialEventFromUrl();
+    if (initial) return initial;
+    return isSupabaseMode() ? DEFAULT_SUPABASE_EVENT_ID : '';
+  });
   const [defaultEventTitle, setDefaultEventTitle] = useState<string>('');
-  const [portalQrCode, setPortalQrCode] = useState<string>('');
-  const [portalQrLabel, setPortalQrLabel] = useState<string>('');
+  const [portalQrCode, setPortalQrCode] = useState<string>(() =>
+    isSupabaseMode() ? 'FORKI-JEPARA' : ''
+  );
+  const [portalQrLabel, setPortalQrLabel] = useState<string>(() =>
+    isSupabaseMode() ? 'FORKI JEPARA' : ''
+  );
   const [showPortalButton, setShowPortalButton] = useState<boolean>(() => {
     try {
       const saved = window.localStorage.getItem('forki_show_portal_button');
@@ -513,6 +526,52 @@ function MainApp() {
     [loadEventTemplateAssets]
   );
 
+  const syncSupabasePortalConfig = useCallback(async () => {
+    if (!isSupabaseMode()) return;
+    try {
+      const cfg = await callSupabaseRpc<{
+        portalQrCode?: string;
+        portalQrLabel?: string;
+        showPortalButton?: boolean;
+        showDownloadBarcode?: boolean;
+      }>('forki_get_portal_config');
+      if (!cfg) return;
+      const nextCode =
+        typeof cfg.portalQrCode === 'string'
+          ? normalizePortalQrCode(cfg.portalQrCode, true)
+          : 'FORKI-JEPARA';
+      const nextLabel = resolvePortalQrLabel(
+        typeof cfg.portalQrLabel === 'string' ? cfg.portalQrLabel : 'FORKI JEPARA',
+        'FORKI JEPARA',
+        'FORKI JEPARA'
+      );
+      setPortalQrCode(nextCode);
+      setPortalQrLabel(nextLabel);
+      setDefaultEventTitle(nextLabel);
+      if (typeof cfg.showPortalButton === 'boolean') {
+        setShowPortalButton(cfg.showPortalButton);
+        try {
+          window.localStorage.setItem('forki_show_portal_button', String(cfg.showPortalButton));
+        } catch {
+          // ignore
+        }
+      }
+      if (typeof cfg.showDownloadBarcode === 'boolean') {
+        setShowDownloadBarcode(cfg.showDownloadBarcode);
+        try {
+          window.localStorage.setItem(
+            'forki_show_download_barcode',
+            String(cfg.showDownloadBarcode)
+          );
+        } catch {
+          // ignore
+        }
+      }
+    } catch {
+      // non-fatal fallback to initial defaults
+    }
+  }, []);
+
   // Live real-time listener on global app config (/config/app or Supabase forki_settings)
   useEffect(() => {
     const fromUrl = new URLSearchParams(window.location.search).get('event');
@@ -520,27 +579,12 @@ function MainApp() {
     if (urlSlug) {
       setDefaultEventId(urlSlug);
       setPendingEventId(urlSlug);
+    } else if (isSupabaseMode()) {
+      setDefaultEventId(DEFAULT_SUPABASE_EVENT_ID);
+      setPendingEventId(DEFAULT_SUPABASE_EVENT_ID);
     }
     if (isSupabaseMode()) {
-      void callSupabaseRpc<{
-        portalQrCode?: string;
-        portalQrLabel?: string;
-        showPortalButton?: boolean;
-        showDownloadBarcode?: boolean;
-      }>('forki_get_portal_config')
-        .then((cfg) => {
-          if (!cfg) return;
-          setPortalQrCode(cfg.portalQrCode || 'FORKI-JEPARA');
-          setPortalQrLabel(cfg.portalQrLabel || 'FORKI JEPARA');
-          setDefaultEventTitle(cfg.portalQrLabel || 'FORKI JEPARA');
-          if (typeof cfg.showPortalButton === 'boolean') {
-            setShowPortalButton(cfg.showPortalButton);
-          }
-          if (typeof cfg.showDownloadBarcode === 'boolean') {
-            setShowDownloadBarcode(cfg.showDownloadBarcode);
-          }
-        })
-        .catch(() => undefined);
+      void syncSupabasePortalConfig();
       return;
     }
     const unsub = subscribeAppConfig((cfg) => {
@@ -566,7 +610,7 @@ function MainApp() {
       }
     });
     return unsub;
-  }, []);
+  }, [syncSupabasePortalConfig]);
 
   // Auth listener: Supabase session in memory (self-hosted mode) or Firebase Auth
   useEffect(() => {
@@ -943,6 +987,9 @@ function MainApp() {
     setTableItems([]);
     setActiveParticipant(null);
     setRecentHistory([]);
+    if (isSupabaseMode()) {
+      void syncSupabasePortalConfig();
+    }
   };
 
   // Event gate actions
@@ -1544,6 +1591,7 @@ function MainApp() {
                       await Promise.all([
                         loadEventTemplateAssets(activeEvent.eventId),
                         refreshDownloadedStats(activeEvent.eventId),
+                        syncSupabasePortalConfig(),
                       ]);
                       setRefreshNonce((n) => n + 1);
                       if (activeTab === 'participants') {
@@ -2015,6 +2063,10 @@ function MainApp() {
                   nextQrLabel: string,
                   displayOptions: { showPortalButton: boolean; showDownloadBarcode: boolean }
                 ) => {
+                  const supabaseMode = isSupabaseMode();
+                  const cleanCode = normalizePortalQrCode(nextQrCode, supabaseMode);
+                  const cleanLabel = nextQrLabel.trim();
+
                   setShowPortalButton(displayOptions.showPortalButton);
                   setShowDownloadBarcode(displayOptions.showDownloadBarcode);
                   try {
@@ -2030,20 +2082,21 @@ function MainApp() {
                     // ignore storage errors
                   }
 
-                  if (isSupabaseMode()) {
+                  if (supabaseMode) {
                     const token = requireSupabaseAdminToken();
                     await callSupabaseRpc('forki_save_portal_config', {
                       p_token: token,
-                      p_qr_code: nextQrCode.trim(),
-                      p_qr_label: nextQrLabel.trim(),
+                      p_qr_code: cleanCode,
+                      p_qr_label: cleanLabel,
                     });
                     await callSupabaseRpc('forki_save_portal_display_options', {
                       p_token: token,
                       p_show_portal_button: displayOptions.showPortalButton,
                       p_show_download_barcode: displayOptions.showDownloadBarcode,
                     }).catch(() => undefined);
-                    setPortalQrCode(nextQrCode.trim());
-                    setPortalQrLabel(nextQrLabel.trim());
+                    setPortalQrCode(cleanCode);
+                    setPortalQrLabel(cleanLabel);
+                    setDefaultEventTitle(cleanLabel || 'FORKI JEPARA');
                     setStatusBanner(
                       'Pengaturan barcode & tampilan tombol halaman utama berhasil disimpan.'
                     );
@@ -2052,13 +2105,13 @@ function MainApp() {
                   const targetEventId = defaultEventId || activeEvent.eventId;
                   const targetTitle = defaultEventTitle || activeEvent.title;
                   await saveAppConfig(targetEventId, targetTitle, {
-                    portalQrCode: nextQrCode,
-                    portalQrLabel: nextQrLabel,
+                    portalQrCode: cleanCode,
+                    portalQrLabel: cleanLabel,
                     showPortalButton: displayOptions.showPortalButton,
                     showDownloadBarcode: displayOptions.showDownloadBarcode,
                   });
-                  setPortalQrCode(nextQrCode.trim());
-                  setPortalQrLabel(nextQrLabel.trim());
+                  setPortalQrCode(cleanCode);
+                  setPortalQrLabel(cleanLabel);
                   setStatusBanner(
                     'Barcode / QR & tampilan tombol halaman utama berhasil diperbarui di semua perangkat.'
                   );

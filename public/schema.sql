@@ -1,5 +1,5 @@
 -- =============================================================================
--- Forki.JE — Skrip Database Lengkap untuk Supabase (PostgreSQL + RLS + RPC)
+-- FORKI JEPARA — Skrip Database Lengkap untuk Supabase (PostgreSQL + RLS + RPC)
 -- =============================================================================
 -- Cara Pakai:
 -- 1. Buka Supabase Dashboard -> SQL Editor -> New query
@@ -10,7 +10,7 @@
 --   Username : admin
 --   Password : admin123
 -- PENTING: Segera ganti password default setelah login pertama kali
---          lewat menu Pengaturan & QR -> Akun Admin & Password.
+--          lewat Menu -> Pengaturan Sistem -> Akun Admin & Password.
 -- =============================================================================
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;

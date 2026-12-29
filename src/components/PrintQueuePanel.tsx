@@ -11,6 +11,17 @@ import {
   X,
 } from 'lucide-react';
 import type { CertificateConfig, EventDoc, Participant, PrintQueueItem } from '../types';
+import { isSupabaseMode } from '../lib/firebase';
+import {
+  buildPortalQrUrl,
+  getPortalQrFilename,
+  normalizePortalQrCode,
+  PORTAL_QR_DARK_COLOR,
+  PORTAL_QR_LIGHT_COLOR,
+  PORTAL_QR_MARGIN,
+  PORTAL_QR_WIDTH,
+  resolvePortalQrLabel,
+} from '../lib/portalQr';
 import { generateCertificateDataUrl } from '../lib/certificateRenderer';
 import { resolveCertificateBarcodeValue } from '../lib/certificateUtils';
 
@@ -44,20 +55,27 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
   const [showQrModal, setShowQrModal] = useState(false);
   const [portalQrUrl, setPortalQrUrl] = useState<string | null>(null);
 
-  const portalParams = new URLSearchParams();
-  portalParams.set('event', event.eventId);
-  if (portalQrCode.trim()) portalParams.set('qr', portalQrCode.trim());
-  portalParams.set('portal', '1');
-  const portalUrl = `${window.location.origin}${window.location.pathname}?${portalParams.toString()}`;
+  const supabaseMode = isSupabaseMode();
+  const cleanQrCode = normalizePortalQrCode(portalQrCode, supabaseMode);
+  const displayQrLabel = resolvePortalQrLabel(portalQrLabel, event.title, 'Scan Barcode Anggota');
+  const qrDownloadFilename = getPortalQrFilename(cleanQrCode, event.eventId, supabaseMode);
+
+  const portalUrl = buildPortalQrUrl({
+    origin: window.location.origin,
+    pathname: window.location.pathname,
+    eventId: event.eventId,
+    qrCode: cleanQrCode,
+    supabaseMode,
+  });
 
   useEffect(() => {
     if (!showQrModal) return;
     let active = true;
     void generateQrWithLogoDataUrl(portalUrl, {
-      width: 520,
-      margin: 2,
-      darkColor: '#0F172A',
-      lightColor: '#FFFFFF',
+      width: PORTAL_QR_WIDTH,
+      margin: PORTAL_QR_MARGIN,
+      darkColor: PORTAL_QR_DARK_COLOR,
+      lightColor: PORTAL_QR_LIGHT_COLOR,
     }).then((url) => {
       if (active) setPortalQrUrl(url);
     });
@@ -415,14 +433,14 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
                   <Loader2 className="h-6 w-6 animate-spin text-[#1E3A5F]" />
                 </div>
               )}
-              {(portalQrLabel.trim() || portalQrCode.trim()) && (
+              {(displayQrLabel || cleanQrCode) && (
                 <div className="mt-3 text-center">
-                  {portalQrLabel.trim() && (
-                    <p className="text-xs font-bold text-[#1E3A5F]">{portalQrLabel.trim()}</p>
+                  {displayQrLabel && (
+                    <p className="text-xs font-semibold text-neutral-900">{displayQrLabel}</p>
                   )}
-                  {portalQrCode.trim() && (
-                    <p className="mt-0.5 font-mono text-[11px] font-semibold text-slate-500">
-                      {portalQrCode.trim()}
+                  {cleanQrCode && (
+                    <p className="mt-0.5 font-mono text-[11px] font-medium text-neutral-500">
+                      {cleanQrCode}
                     </p>
                   )}
                 </div>
@@ -443,11 +461,11 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
               {portalQrUrl && (
                 <a
                   href={portalQrUrl}
-                  download={`QR_Portal_${event.eventId}.png`}
-                  className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3 text-xs font-semibold text-white hover:bg-[#162C49]"
+                  download={qrDownloadFilename}
+                  className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-neutral-950 px-3 text-xs font-semibold text-white hover:bg-neutral-800"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  Unduh QR
+                  Unduh PNG
                 </a>
               )}
             </div>
