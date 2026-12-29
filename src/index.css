@@ -28,7 +28,7 @@
 @layer base {
   body {
     font-family: var(--font-sans);
-    background-color: #eceef0;
+    background-color: #ffffff;
     color: #0f1114;
   }
 
@@ -47,7 +47,7 @@
   }
 
   :focus-visible {
-    outline: 2px solid #b57c00;
+    outline: 2px solid #171717;
     outline-offset: 2px;
   }
 }
