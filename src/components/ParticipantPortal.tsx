@@ -18,6 +18,7 @@ import type { CertificateConfig, EventDoc, ForkiMember, Participant, PrintQueueI
 import { lookupForkiMemberById } from '../lib/forkiMemberService';
 import { isSupabaseMode } from '../lib/firebase';
 import { resolveCertificateBarcodeValue } from '../lib/certificateUtils';
+import { usePhoneViewportMetrics } from '../lib/phoneLayout';
 import { ForkiMemberCard } from './ForkiMemberCard';
 import {
   getEventDoc,
@@ -61,6 +62,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
   portalQrLabel = '',
   onGoToCommitteeLogin,
 }) => {
+  const { forceMobile, zoom, minHeightPx } = usePhoneViewportMetrics();
   const [portalService, setPortalService] = useState<'member' | 'certificate'>('member');
   const [memberIdInput, setMemberIdInput] = useState(initialCode);
   const [foundMember, setFoundMember] = useState<ForkiMember | null>(null);
@@ -485,85 +487,107 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
   const isAlreadyPrinted = ticket?.status === 'printed' || Boolean(participant?.isPrinted);
 
   return (
-    <div className="flex min-h-screen flex-col bg-white text-neutral-950">
-      {/* Calm White Top Bar matching AuthLanding */}
-      <header className="sticky top-0 z-20 border-b border-neutral-200/80 bg-white">
-        <div className="mx-auto flex h-[68px] max-w-5xl items-center justify-between gap-4 px-5 sm:px-8">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <img
-              src="/assets/aistudio/1000000352_bf104512.png"
-              alt="Logo FORKI JEPARA"
-              className="h-9 w-auto shrink-0 object-contain"
-            />
-            <span className="forki-wordmark font-[family-name:var(--font-brand)] text-[17px] font-extrabold tracking-[0.05em] whitespace-nowrap shrink-0">
-              FORKI JEPARA
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={onGoToCommitteeLogin}
-            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-neutral-200 bg-white px-3.5 text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-400 hover:text-neutral-950 whitespace-nowrap shrink-0"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            Kembali
-          </button>
-        </div>
-      </header>
-
-      {/* Clean Underline Service Navigation */}
-      <div className="border-b border-neutral-200 bg-white">
-        <div
-          className="mx-auto flex max-w-5xl items-center gap-7 px-5 sm:px-8"
-          role="tablist"
-          aria-label="Pilih layanan FORKI JEPARA"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={portalService === 'member'}
-            onClick={() => {
-              setPortalService('member');
-              setErrorMsg(null);
-            }}
-            className={`inline-flex h-12 items-center border-b-2 text-sm font-medium transition-colors whitespace-nowrap ${
-              portalService === 'member'
-                ? 'border-neutral-950 text-neutral-950'
-                : 'border-transparent text-neutral-500 hover:text-neutral-950'
+    <div className="min-h-dvh w-full overflow-x-hidden bg-white text-neutral-950">
+      <div
+        className={`flex flex-col bg-white ${minHeightPx ? '' : 'min-h-dvh'}`}
+        style={
+          zoom > 1
+            ? { zoom, minHeight: minHeightPx ? `${minHeightPx}px` : undefined }
+            : undefined
+        }
+      >
+        {/* Calm White Top Bar matching AuthLanding */}
+        <header className="sticky top-0 z-20 border-b border-neutral-200/80 bg-white">
+          <div
+            className={`mx-auto flex h-[68px] items-center justify-between gap-4 ${
+              forceMobile ? 'px-5' : 'max-w-5xl px-5 sm:px-8'
             }`}
           >
-            Kartu Anggota
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={portalService === 'certificate'}
-            onClick={() => {
-              setPortalService('certificate');
-              setMemberError(null);
-            }}
-            className={`inline-flex h-12 items-center border-b-2 text-sm font-medium transition-colors whitespace-nowrap ${
-              portalService === 'certificate'
-                ? 'border-neutral-950 text-neutral-950'
-                : 'border-transparent text-neutral-500 hover:text-neutral-950'
-            }`}
-          >
-            Sertifikat Lomba
-          </button>
-        </div>
-      </div>
-
-      <main className="mx-auto w-full max-w-5xl flex-1 px-5 py-10 sm:px-8 sm:py-14">
-        {portalService === 'member' ? (
-          !foundMember ? (
-            <motion.section
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ duration: 0.16 }}
-              className="mx-auto max-w-md"
+            <div className="flex min-w-0 items-center gap-2.5">
+              <img
+                src="/assets/aistudio/1000000352_bf104512.png"
+                alt="Logo FORKI JEPARA"
+                className="h-9 w-auto shrink-0 object-contain"
+              />
+              <span className="forki-wordmark font-[family-name:var(--font-brand)] text-[17px] font-extrabold tracking-[0.05em] whitespace-nowrap shrink-0">
+                FORKI JEPARA
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onGoToCommitteeLogin}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-neutral-200 bg-white px-3.5 text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-400 hover:text-neutral-950 whitespace-nowrap shrink-0"
             >
-              <h1 className="font-[family-name:var(--font-display)] text-2xl font-bold tracking-[-0.02em] text-neutral-950 sm:text-3xl">
-                Cek Kartu Anggota
-              </h1>
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              Kembali
+            </button>
+          </div>
+        </header>
+
+        {/* Clean Underline Service Navigation */}
+        <div className="border-b border-neutral-200 bg-white">
+          <div
+            className={`mx-auto flex items-center gap-7 ${
+              forceMobile ? 'px-5' : 'max-w-5xl px-5 sm:px-8'
+            }`}
+            role="tablist"
+            aria-label="Pilih layanan FORKI JEPARA"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={portalService === 'member'}
+              onClick={() => {
+                setPortalService('member');
+                setErrorMsg(null);
+              }}
+              className={`inline-flex h-12 items-center border-b-2 text-sm font-medium transition-colors whitespace-nowrap ${
+                portalService === 'member'
+                  ? 'border-neutral-950 text-neutral-950'
+                  : 'border-transparent text-neutral-500 hover:text-neutral-950'
+              }`}
+            >
+              Kartu Anggota
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={portalService === 'certificate'}
+              onClick={() => {
+                setPortalService('certificate');
+                setMemberError(null);
+              }}
+              className={`inline-flex h-12 items-center border-b-2 text-sm font-medium transition-colors whitespace-nowrap ${
+                portalService === 'certificate'
+                  ? 'border-neutral-950 text-neutral-950'
+                  : 'border-transparent text-neutral-500 hover:text-neutral-950'
+              }`}
+            >
+              Sertifikat Lomba
+            </button>
+          </div>
+        </div>
+
+        <main
+          className={`mx-auto w-full flex-1 ${
+            forceMobile ? 'px-5 py-10' : 'max-w-5xl px-5 py-10 sm:px-8 sm:py-14'
+          }`}
+        >
+          {portalService === 'member' ? (
+            !foundMember ? (
+              <motion.section
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.16 }}
+                className="mx-auto max-w-md"
+              >
+                <h1
+                  className={`font-[family-name:var(--font-display)] text-2xl font-bold tracking-[-0.02em] text-neutral-950 ${
+                    forceMobile ? '' : 'sm:text-3xl'
+                  }`}
+                >
+                  Cek Kartu Anggota
+                </h1>
               <p className="mt-2 text-sm leading-relaxed text-neutral-600">
                 Masukkan No. Registrasi pada kartu atlet untuk melihat status dan mengunduh KTA
                 digital.
@@ -659,6 +683,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                 frontTemplateUrl={memberCardTemplates.frontDataUrl}
                 backTemplateUrl={memberCardTemplates.backDataUrl}
                 fitViewport
+                forceMobile={forceMobile}
               />
 
               {/* Linked Certificates & Ijazah auto-checked by member full name */}
@@ -718,7 +743,11 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                             </p>
                           </div>
                           <div className="flex shrink-0 items-center gap-3">
-                            <span className="hidden font-mono text-[11px] text-neutral-500 tabular-nums sm:inline">
+                            <span
+                              className={`font-mono text-[11px] text-neutral-500 tabular-nums ${
+                                forceMobile ? 'hidden' : 'hidden sm:inline'
+                              }`}
+                            >
                               {item.certificateNumber || item.barcode}
                             </span>
                             <span className="text-xs font-medium text-neutral-950 whitespace-nowrap">
@@ -735,7 +764,11 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
           )
         ) : !participant ? (
           <section className="mx-auto max-w-md">
-            <h1 className="font-[family-name:var(--font-display)] text-2xl font-bold tracking-[-0.02em] text-neutral-950 sm:text-3xl">
+            <h1
+              className={`font-[family-name:var(--font-display)] text-2xl font-bold tracking-[-0.02em] text-neutral-950 ${
+                forceMobile ? '' : 'sm:text-3xl'
+              }`}
+            >
               Cek Sertifikat
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-neutral-600">
@@ -1062,9 +1095,9 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
               </div>
             ) : null}
 
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            <div className={`grid grid-cols-1 gap-6 ${forceMobile ? '' : 'lg:grid-cols-12'}`}>
               {/* Preview */}
-              <div className="lg:col-span-7">
+              <div className={forceMobile ? '' : 'lg:col-span-7'}>
                 <div className="overflow-hidden border border-neutral-300 bg-white p-3">
                   <div className="relative aspect-[1.414/1] w-full overflow-hidden bg-neutral-100">
                     {isRendering || !previewDataUrl ? (
@@ -1084,7 +1117,11 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
               </div>
 
               {/* Actions & identity */}
-              <div className="flex flex-col justify-between gap-5 border border-neutral-300 bg-white p-6 lg:col-span-5">
+              <div
+                className={`flex flex-col justify-between gap-5 border border-neutral-300 bg-white p-6 ${
+                  forceMobile ? '' : 'lg:col-span-5'
+                }`}
+              >
                 <div className="space-y-3">
                   <div>
                     <p className="font-mono text-xs font-semibold text-[#8F6000]">
@@ -1189,7 +1226,8 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
             </div>
           </div>
         )}
-      </main>
+        </main>
+      </div>
     </div>
   );
 };

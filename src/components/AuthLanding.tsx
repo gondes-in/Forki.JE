@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { isSupabaseMode } from '../lib/firebase';
+import { usePhoneViewportMetrics } from '../lib/phoneLayout';
 
 interface AuthLandingProps {
   defaultEventId: string;
@@ -26,35 +27,6 @@ interface AuthLandingProps {
   onOpenPortal: (options?: { eventId?: string; code?: string; autoCamera?: boolean }) => void;
   isSigningIn: boolean;
   notice: string | null;
-}
-
-function getPhoneLandingMetrics(): { forceMobile: boolean; zoom: number; minHeightPx: number | null } {
-  if (typeof window === 'undefined') {
-    return { forceMobile: false, zoom: 1, minHeightPx: null };
-  }
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const shortestScreen = Math.min(window.screen.width || vw, window.screen.height || vh);
-  const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
-  const anyCoarse = window.matchMedia?.('(any-pointer: coarse)').matches ?? false;
-  const hasTouch = (navigator.maxTouchPoints ?? 0) > 0;
-
-  // Real phone hardware (even when browser "Desktop site" spoofs viewport to ~980px)
-  const isPhoneScreen = shortestScreen > 0 && shortestScreen <= 540 && (coarsePointer || anyCoarse || hasTouch);
-  // Fallback for Android browsers that spoof screen.width to ~980px in portrait "Desktop site" mode
-  // (tablets/iPads are <= 1.44 aspect ratio; phones are ~1.73–2.22)
-  const isSpoofedPhoneDesktop =
-    (coarsePointer || (anyCoarse && hasTouch)) &&
-    vw >= 860 &&
-    vw <= 1040 &&
-    vh >= vw * 1.48;
-
-  const forceMobile = vw <= 540 || isPhoneScreen || isSpoofedPhoneDesktop;
-  const isDesktopModeOnPhone = forceMobile && vw > 540 && vh >= vw;
-  const zoom = isDesktopModeOnPhone ? Math.min(vw / 420, 2.5) : 1;
-  const minHeightPx = isDesktopModeOnPhone ? Math.ceil(vh / zoom) : null;
-
-  return { forceMobile, zoom, minHeightPx };
 }
 
 export const AuthLanding: React.FC<AuthLandingProps> = ({
@@ -82,20 +54,7 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
   const [qrFullscreen, setQrFullscreen] = useState(false);
   const [fsCloseVisible, setFsCloseVisible] = useState(true);
   const fsHideTimerRef = React.useRef<number | null>(null);
-  const [phoneMetrics, setPhoneMetrics] = useState(() => getPhoneLandingMetrics());
-
-  useEffect(() => {
-    const sync = () => setPhoneMetrics(getPhoneLandingMetrics());
-    sync();
-    window.addEventListener('resize', sync);
-    window.addEventListener('orientationchange', sync);
-    return () => {
-      window.removeEventListener('resize', sync);
-      window.removeEventListener('orientationchange', sync);
-    };
-  }, []);
-
-  const { forceMobile, zoom, minHeightPx } = phoneMetrics;
+  const { forceMobile, zoom, minHeightPx } = usePhoneViewportMetrics();
 
   const revealFsClose = React.useCallback(() => {
     setFsCloseVisible(true);

@@ -16,6 +16,8 @@ interface ForkiMemberCardProps {
   showStatusCaption?: boolean;
   /** Constrain card width so the entire KTA + actions fit inside the viewport height too. */
   fitViewport?: boolean;
+  /** Lock card action bar to mobile layout (e.g., when phone browser uses Desktop site mode). */
+  forceMobile?: boolean;
 }
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -321,6 +323,7 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
   showDownloadButton = true,
   showStatusCaption = true,
   fitViewport = false,
+  forceMobile = false,
 }) => {
   const [downloading, setDownloading] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
@@ -394,9 +397,9 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
       };
 
   return (
-    <div className="w-full min-w-0 max-w-full space-y-2.5 sm:space-y-3">
+    <div className={`w-full min-w-0 max-w-full ${forceMobile ? 'space-y-2.5' : 'space-y-2.5 sm:space-y-3'}`}>
       {backTemplateUrl && (
-        <div className="flex items-center justify-center sm:justify-end">
+        <div className={`flex items-center justify-center ${forceMobile ? '' : 'sm:justify-end'}`}>
           <div
             className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5"
             role="tablist"
@@ -434,7 +437,9 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
 
       {cardSide === 'back' && backTemplateUrl ? (
         <div
-          className="relative mx-auto w-full min-w-0 max-w-full overflow-hidden rounded-lg border border-slate-300 bg-white shadow-md select-none sm:rounded-xl"
+          className={`relative mx-auto w-full min-w-0 max-w-full overflow-hidden rounded-lg border border-slate-300 bg-white shadow-md select-none ${
+            forceMobile ? '' : 'sm:rounded-xl'
+          }`}
           style={cardFrameStyle}
           aria-label={`Tampak Belakang Kartu Anggota ${member.name}`}
         >
@@ -448,7 +453,9 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
       ) : (
       /* Container-scaled official card matching 1600x1011 ratio */
       <div
-        className="relative mx-auto w-full min-w-0 max-w-full overflow-hidden rounded-lg border border-slate-300 bg-white shadow-md select-none [container-type:inline-size] sm:rounded-xl"
+        className={`relative mx-auto w-full min-w-0 max-w-full overflow-hidden rounded-lg border border-slate-300 bg-white shadow-md select-none [container-type:inline-size] ${
+          forceMobile ? '' : 'sm:rounded-xl'
+        }`}
         style={cardFrameStyle}
         aria-label={`Kartu Anggota ${member.name}`}
       >
@@ -580,9 +587,13 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
       )}
 
       {(showStatusCaption || showDownloadButton) && (
-        <div className="flex flex-col items-stretch justify-between gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
+        <div
+          className={`flex flex-col items-stretch justify-between gap-2.5 ${
+            forceMobile ? '' : 'sm:flex-row sm:flex-wrap sm:items-center sm:gap-3'
+          }`}
+        >
           {showStatusCaption ? (
-            <p className="text-center text-xs text-slate-600 sm:text-left">
+            <p className={`text-center text-xs text-slate-600 ${forceMobile ? '' : 'sm:text-left'}`}>
               Status Keanggotaan:{' '}
               <span
                 className={`font-semibold ${
@@ -597,16 +608,22 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
               </span>
             </p>
           ) : (
-            <span className="hidden sm:inline" />
+            <span className={forceMobile ? 'hidden' : 'hidden sm:inline'} />
           )}
 
           {showDownloadButton && (
-            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <div
+              className={`flex flex-col gap-2 ${
+                forceMobile ? '' : 'sm:flex-row sm:flex-wrap sm:items-center'
+              }`}
+            >
               <button
                 type="button"
                 onClick={() => void handleDownload()}
                 disabled={downloading}
-                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#7D0606] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#5C0404] active:bg-[#420202] disabled:opacity-60 sm:w-auto"
+                className={`inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#7D0606] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#5C0404] active:bg-[#420202] disabled:opacity-60 ${
+                  forceMobile ? '' : 'sm:w-auto'
+                }`}
               >
                 {downloading ? (
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -620,7 +637,9 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
                   type="button"
                   onClick={() => void handleDownloadBack()}
                   disabled={downloading}
-                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 transition-colors hover:border-[#7D0606] hover:bg-[#7D0606]/10 hover:text-[#7D0606] active:bg-[#7D0606] active:text-white active:border-[#7D0606] disabled:opacity-60 sm:w-auto"
+                  className={`inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 transition-colors hover:border-[#7D0606] hover:bg-[#7D0606]/10 hover:text-[#7D0606] active:bg-[#7D0606] active:text-white active:border-[#7D0606] disabled:opacity-60 ${
+                    forceMobile ? '' : 'sm:w-auto'
+                  }`}
                 >
                   <Download className="h-4 w-4" aria-hidden="true" />
                   Unduh Belakang (PNG)
