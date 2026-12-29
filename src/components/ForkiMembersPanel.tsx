@@ -11,7 +11,6 @@ import {
   MapPin,
   Pencil,
   Printer,
-  RefreshCw,
   Search,
   SlidersHorizontal,
   Trash2,
@@ -836,16 +835,6 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
               Reset
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={() => void reloadMembers()}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
-            aria-label="Muat ulang daftar anggota"
-            title="Muat ulang"
-          >
-            <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
-          </button>
         </div>
       </div>
 
