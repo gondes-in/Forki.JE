@@ -66,6 +66,9 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
   const [foundMember, setFoundMember] = useState<ForkiMember | null>(null);
   const [isLookingUpMember, setIsLookingUpMember] = useState(false);
   const [memberError, setMemberError] = useState<string | null>(null);
+  const [memberCertificates, setMemberCertificates] = useState<Participant[]>([]);
+  const [isLoadingMemberCerts, setIsLoadingMemberCerts] = useState(false);
+  const [memberCertError, setMemberCertError] = useState(false);
 
   const [eventInput, setEventInput] = useState(initialEventId);
   const [activeEventId, setActiveEventId] = useState(initialEventId);
@@ -167,7 +170,49 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
     } finally {
       setIsLoadingEvent(false);
     }
-  }, [eventDoc]);
+  }, [eventDoc, portalQrLabel]);
+
+  // Automatically check certificates/ijazah linked by full name whenever a KTA is found
+  useEffect(() => {
+    if (!foundMember) {
+      setMemberCertificates([]);
+      setIsLoadingMemberCerts(false);
+      setMemberCertError(false);
+      return;
+    }
+    const cleanName = foundMember.name.trim().replace(/\s+/g, ' ');
+    if (cleanName.length < 3) {
+      setMemberCertificates([]);
+      setIsLoadingMemberCerts(false);
+      setMemberCertError(false);
+      return;
+    }
+    const slug = sanitizeEventSlug(eventInput || activeEventId || 'acara-utama');
+    let active = true;
+    setIsLoadingMemberCerts(true);
+    setMemberCertError(false);
+    setMemberCertificates([]);
+
+    void (async () => {
+      try {
+        if (!isSupabaseMode() && !slug) return;
+        const results = await lookupCertificatesByName(slug, cleanName, '');
+        if (!active) return;
+        setMemberCertificates(results);
+        if (results.length > 0) {
+          void loadPublicEventAndTemplate(slug);
+        }
+      } catch {
+        if (active) setMemberCertError(true);
+      } finally {
+        if (active) setIsLoadingMemberCerts(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [foundMember, eventInput, activeEventId, loadPublicEventAndTemplate]);
 
   useEffect(() => {
     if (initialEventId) {
@@ -615,6 +660,77 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                 backTemplateUrl={memberCardTemplates.backDataUrl}
                 fitViewport
               />
+
+              {/* Linked Certificates & Ijazah auto-checked by member full name */}
+              <section className="mt-8 border-t border-neutral-200 pt-6">
+                <div className="flex items-baseline justify-between gap-3">
+                  <h2 className="font-[family-name:var(--font-display)] text-base font-semibold text-neutral-950">
+                    Sertifikat &amp; Ijazah
+                  </h2>
+                  {!isLoadingMemberCerts && !memberCertError && memberCertificates.length > 0 && (
+                    <span className="text-xs font-medium text-neutral-500 tabular-nums">
+                      {memberCertificates.length} ditemukan
+                    </span>
+                  )}
+                </div>
+
+                {isLoadingMemberCerts ? (
+                  <div className="mt-3 flex items-center gap-2 text-xs text-neutral-500">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    Memeriksa sertifikat atas nama {foundMember.name}…
+                  </div>
+                ) : memberCertError ? (
+                  <p className="mt-2 text-xs text-neutral-500">
+                    Gagal memeriksa data sertifikat saat ini. Silakan coba lewat tab Sertifikat
+                    Lomba.
+                  </p>
+                ) : memberCertificates.length === 0 ? (
+                  <p className="mt-2 text-xs text-neutral-500">
+                    Belum ada sertifikat atau ijazah tercatat atas nama ini.
+                  </p>
+                ) : (
+                  <ul className="mt-3 divide-y divide-neutral-200 border-y border-neutral-200">
+                    {memberCertificates.map((item) => (
+                      <li key={item.barcodeKey}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const slug = sanitizeEventSlug(
+                              eventInput || activeEventId || 'acara-utama'
+                            );
+                            if (slug) void loadPublicEventAndTemplate(slug);
+                            setErrorMsg(null);
+                            setNoticeMsg(null);
+                            setMatchedParticipants(memberCertificates);
+                            setParticipant(item);
+                            setPortalService('certificate');
+                          }}
+                          className="flex w-full items-center justify-between gap-4 py-3.5 text-left transition-colors hover:bg-neutral-50"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium text-neutral-950">
+                              {item.eventName || item.award || item.category || 'Sertifikat'}
+                            </p>
+                            <p className="mt-0.5 truncate text-xs text-neutral-500">
+                              {[item.institution, item.category, item.award]
+                                .filter(Boolean)
+                                .join(' · ') || item.name}
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-3">
+                            <span className="hidden font-mono text-[11px] text-neutral-500 tabular-nums sm:inline">
+                              {item.certificateNumber || item.barcode}
+                            </span>
+                            <span className="text-xs font-medium text-neutral-950 whitespace-nowrap">
+                              Lihat →
+                            </span>
+                          </div>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
             </div>
           )
         ) : !participant ? (
