@@ -44,7 +44,6 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
 }) => {
   const [roleTab, setRoleTab] = useState<'peserta' | 'admin'>('peserta');
 
-  // Admin ID & Password state (zero Gmail required!)
   const [adminUser, setAdminUser] = useState('');
   const [adminPass, setAdminPass] = useState('');
   const [showAdminPass, setShowAdminPass] = useState(false);
@@ -104,6 +103,8 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
         ? 'Kabupaten Jepara'
         : rawDisplayLabel.replace(/^forki\.?je\s*[-–—]\s*/i, '').trim();
 
+  const qrFileSlug = (cleanQrCode || cleanEventId || 'utama').replace(/[^a-zA-Z0-9_-]/g, '_');
+
   const portalUrl = useMemo(() => {
     const base = `${window.location.origin}${window.location.pathname}`;
     const params = new URLSearchParams();
@@ -150,17 +151,17 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#0F1114] text-[#0F1114] lg:grid lg:grid-cols-12">
-      {/* Left Institutional Brand Panel (Obsidian & Gold matching official crest) */}
-      <section className="flex flex-col justify-between bg-[#0F1114] px-6 py-8 text-white sm:px-10 sm:py-10 lg:col-span-7 lg:px-14 lg:py-12">
-        <div className="flex items-center justify-between gap-4 border-b border-white/15 pb-6">
-          <div className="flex items-center gap-3">
+    <div className="flex min-h-screen flex-col bg-[#F4F5F6] text-[#0F1114]">
+      {/* Unified Full-Width Obsidian Top Bar (aligned with Portal Peserta shell) */}
+      <header className="w-full border-b border-white/10 bg-[#0F1114] text-white">
+        <div className="mx-auto flex h-[72px] w-full max-w-6xl items-center justify-between gap-6 px-5 sm:px-8 lg:px-10">
+          <div className="flex min-w-0 items-center gap-3">
             <img
               src="/assets/aistudio/1000000352_bf104512.png"
               alt="Logo FORKI JEPARA"
-              className="h-11 w-auto shrink-0 object-contain"
+              className="h-10 w-auto shrink-0 object-contain"
             />
-            <span className="forki-wordmark-on-dark font-[family-name:var(--font-brand)] text-lg font-extrabold tracking-[0.06em] whitespace-nowrap">
+            <span className="forki-wordmark-on-dark font-[family-name:var(--font-brand)] text-lg font-extrabold tracking-[0.06em] whitespace-nowrap shrink-0">
               FORKI JEPARA
             </span>
           </div>
@@ -171,7 +172,7 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
               setRoleTab((prev) => (prev === 'peserta' ? 'admin' : 'peserta'));
               setLocalError(null);
             }}
-            className="inline-flex h-9 items-center gap-1.5 rounded border border-white/25 px-3.5 text-xs font-medium text-white transition-colors hover:border-[#EAB308] hover:text-[#FFEA85] whitespace-nowrap shrink-0"
+            className="inline-flex h-10 items-center gap-2 rounded border border-white/25 bg-transparent px-4 text-xs font-semibold text-white transition-colors hover:border-[#EAB308] hover:text-[#FFEA85] whitespace-nowrap shrink-0"
           >
             {roleTab === 'peserta' ? (
               <>
@@ -186,224 +187,269 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
             )}
           </button>
         </div>
+      </header>
 
-        <div className="py-10 lg:py-14">
-          <p className="text-xs font-medium tracking-[0.14em] text-[#EAB308]">
-            FEDERASI OLAHRAGA KARATE-DO INDONESIA
-          </p>
-          <h1 className="mt-4 max-w-xl font-[family-name:var(--font-display)] text-3xl font-extrabold leading-[1.08] tracking-tight text-white sm:text-5xl">
-            Kartu Anggota &amp; Sertifikat Resmi Kabupaten Jepara.
-          </h1>
-          <p className="mt-5 max-w-lg text-sm leading-relaxed text-neutral-300 sm:text-base">
-            Pindai kode QR resmi untuk mengecek kartu anggota digital, mengunduh sertifikat lomba
-            atau ijazah UKT, dan masuk antrian cetak panitia.
-          </p>
+      {/* Main Balanced Institutional Stage — shared max-w-6xl grid with header & footer */}
+      <main className="flex flex-1 items-center">
+        <div className="mx-auto grid w-full max-w-6xl grid-cols-1 gap-8 px-5 py-8 sm:px-8 lg:grid-cols-12 lg:grid-rows-[auto_auto] lg:items-center lg:gap-x-14 lg:gap-y-0 lg:px-10 lg:py-12">
+          {/* Left Top: Clear Institutional Hierarchy & Primary CTA */}
+          <section className="order-1 flex flex-col justify-end lg:order-none lg:col-span-7 lg:col-start-1 lg:row-start-1 lg:self-end lg:pb-10">
+            <p className="text-xs font-semibold text-[#8F6000]">
+              Federasi Olahraga Karate-Do Indonesia · Kabupaten Jepara
+            </p>
 
-          {showPortalButton && (
-            <div className="mt-8 flex flex-wrap items-center gap-2.5 sm:gap-3">
-              <button
-                type="button"
-                onClick={() => onOpenPortal({ eventId: cleanEventId })}
-                className="inline-flex h-11 items-center justify-center gap-2 rounded bg-[#EAB308] px-4 text-sm font-bold text-[#0F1114] transition-colors hover:bg-[#F5C518] sm:px-6 whitespace-nowrap"
-              >
-                <Search className="h-4 w-4" aria-hidden="true" />
-                Cek Kartu / Sertifikat
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setRoleTab('admin');
-                  setLocalError(null);
-                }}
-                className="inline-flex h-11 items-center justify-center gap-2 rounded border border-white/25 px-4 text-sm font-medium text-white transition-colors hover:bg-white/10 sm:px-5 whitespace-nowrap"
-              >
-                Akses Panitia
-              </button>
-            </div>
-          )}
-        </div>
+            <h1 className="mt-3 max-w-2xl font-[family-name:var(--font-display)] text-[clamp(2.1rem,3.6vw,3.35rem)] font-bold leading-[1.1] tracking-[-0.02em] text-[#0F1114] [text-wrap:balance]">
+              Kartu Anggota &amp; Sertifikat Resmi
+            </h1>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/15 pt-5 text-xs text-neutral-400">
-          <span>Pengkab FORKI Kabupaten Jepara · Jawa Tengah</span>
-          <span className="font-mono text-neutral-500">{cleanQrCode || 'FORKI-JEPARA'}</span>
-        </div>
-      </section>
+            <p className="mt-5 max-w-xl text-[15px] leading-relaxed text-neutral-600 sm:text-base">
+              Layanan mandiri bagi atlet, dojo, dan panitia untuk memverifikasi Kartu Tanda
+              Anggota, mengunduh sertifikat kejuaraan atau ijazah UKT, dan mengajukan cetak fisik.
+            </p>
 
-      {/* Right Operational Surface: Crisp QR Scan Station or Admin Sign-In */}
-      <section className="flex flex-col justify-center bg-[#FFFFFF] px-6 py-10 sm:px-10 lg:col-span-5 lg:border-l lg:border-neutral-800 lg:px-12 lg:py-12">
-        <div className="mx-auto w-full max-w-sm">
-          <AnimatePresence mode="wait" initial={false}>
-            {roleTab === 'peserta' ? (
-              <motion.div
-                key="peserta"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.14 }}
-                className="flex flex-col items-start"
-              >
-                <p className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
-                  Pindai Kode QR
-                </p>
-                <h2 className="mt-1 font-[family-name:var(--font-display)] text-2xl font-bold tracking-tight text-[#0F1114]">
-                  {displayLabel}
+            {showPortalButton && (
+              <div className="mt-7 lg:mt-8">
+                <button
+                  type="button"
+                  onClick={() => onOpenPortal({ eventId: cleanEventId })}
+                  className="inline-flex h-12 items-center justify-center gap-2.5 rounded bg-[#0F1114] px-7 text-sm font-semibold text-white transition-colors hover:bg-[#23272D] whitespace-nowrap"
+                >
+                  <Search className="h-4 w-4 text-[#EAB308]" aria-hidden="true" />
+                  Cek Kartu / Sertifikat
+                </button>
+              </div>
+            )}
+          </section>
+
+          {/* Left Bottom (Desktop) / Below QR (Mobile): Clean Typographic Service Index */}
+          <section className="order-3 lg:order-none lg:col-span-7 lg:col-start-1 lg:row-start-2 lg:self-start">
+            <div className="grid grid-cols-1 gap-6 border-t border-neutral-300 pt-6 sm:grid-cols-3 sm:gap-7">
+              <div>
+                <p className="font-mono text-xs font-semibold tabular-nums text-[#8F6000]">01</p>
+                <h2 className="mt-1.5 font-[family-name:var(--font-display)] text-sm font-bold text-[#0F1114]">
+                  Kartu Anggota
                 </h2>
-                {cleanQrCode && (
-                  <p className="mt-0.5 font-mono text-xs font-medium text-neutral-500">
-                    {cleanQrCode}
-                  </p>
-                )}
+                <p className="mt-1 text-xs leading-relaxed text-neutral-600">
+                  Cek status aktif dan unduh KTA digital melalui nomor registrasi.
+                </p>
+              </div>
+              <div>
+                <p className="font-mono text-xs font-semibold tabular-nums text-[#8F6000]">02</p>
+                <h2 className="mt-1.5 font-[family-name:var(--font-display)] text-sm font-bold text-[#0F1114]">
+                  Sertifikat &amp; Ijazah
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-neutral-600">
+                  Cari berdasarkan nama lengkap atau kode untuk unduh PDF resmi.
+                </p>
+              </div>
+              <div>
+                <p className="font-mono text-xs font-semibold tabular-nums text-[#8F6000]">03</p>
+                <h2 className="mt-1.5 font-[family-name:var(--font-display)] text-sm font-bold text-[#0F1114]">
+                  Antrian Cetak
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-neutral-600">
+                  Ajukan cetak langsung ke printer meja panitia saat kegiatan.
+                </p>
+              </div>
+            </div>
+          </section>
 
-                <div className="mt-6 flex aspect-square w-full max-w-[300px] items-center justify-center border border-neutral-300 bg-white p-3">
-                  {qrDataUrl ? (
-                    <img
-                      src={qrDataUrl}
-                      alt={displayLabel}
-                      className="h-full w-full object-contain"
-                    />
-                  ) : (
-                    <Loader2 className="h-7 w-7 animate-spin text-[#0F1114]" aria-hidden="true" />
-                  )}
-                </div>
-
-                <div className="mt-5 flex w-full max-w-[300px] items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setQrFullscreen(true)}
-                    disabled={!qrDataUrl}
-                    className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded border border-neutral-300 bg-white px-3 text-xs font-semibold text-[#0F1114] hover:border-[#0F1114] hover:bg-neutral-50 disabled:opacity-50 whitespace-nowrap"
+          {/* Right Column: Symmetrical Edge-Locked QR Station / Admin Sign-In Card */}
+          <section
+            className={`w-full lg:col-span-5 lg:col-start-8 lg:row-span-2 lg:row-start-1 lg:self-center ${
+              roleTab === 'admin' ? 'order-first lg:order-none' : 'order-2 lg:order-none'
+            }`}
+          >
+            <div className="mx-auto w-full max-w-[400px] border border-neutral-300 bg-white p-6 sm:p-7 lg:ml-auto lg:mr-0">
+              <AnimatePresence mode="wait" initial={false}>
+                {roleTab === 'peserta' ? (
+                  <motion.div
+                    key="peserta"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.14 }}
                   >
-                    <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    Layar Penuh
-                  </button>
-                  {showDownloadBarcode && qrDataUrl && (
-                    <a
-                      href={qrDataUrl}
-                      download={`Barcode_ForkiJE_${(cleanQrCode || cleanEventId || 'utama').replace(/[^a-zA-Z0-9_-]/g, '_')}.png`}
-                      className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded bg-[#0F1114] px-3 text-xs font-semibold text-white hover:bg-[#23272D] whitespace-nowrap"
-                    >
-                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      Unduh PNG
-                    </a>
-                  )}
-                </div>
-              </motion.div>
-            ) : (
-              <motion.div
-                key="admin"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.14 }}
-                className="space-y-5"
-              >
-                <form onSubmit={(e) => void handleAdminPasswordSubmit(e)} className="space-y-4">
-                  <div className="border-b border-neutral-200 pb-4">
-                    <p className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
-                      Portal Pengurus
+                    <div className="flex items-baseline justify-between gap-3 border-b border-neutral-200 pb-4">
+                      <h2 className="truncate font-[family-name:var(--font-display)] text-base font-bold text-[#0F1114]">
+                        {displayLabel}
+                      </h2>
+                      <span className="font-mono text-[11px] font-medium text-neutral-500 whitespace-nowrap shrink-0">
+                        {cleanQrCode || 'FORKI-JEPARA'}
+                      </span>
+                    </div>
+
+                    <div className="mt-5 flex aspect-square w-full items-center justify-center border border-neutral-200 bg-white p-2">
+                      {qrDataUrl ? (
+                        <img
+                          src={qrDataUrl}
+                          alt={`Kode QR ${displayLabel}`}
+                          className="h-full w-full object-contain"
+                        />
+                      ) : (
+                        <Loader2
+                          className="h-7 w-7 animate-spin text-[#0F1114]"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
+
+                    <p className="mt-4 text-center text-xs text-neutral-500">
+                      Pindai dengan kamera ponsel untuk membuka portal peserta
                     </p>
-                    <h2 className="mt-1 font-[family-name:var(--font-display)] text-2xl font-bold tracking-tight text-[#0F1114]">
-                      Masuk Admin
-                    </h2>
-                  </div>
 
-                  <div>
-                    <label
-                      htmlFor="admin-id-input"
-                      className="block text-xs font-semibold text-neutral-800"
+                    <div
+                      className={`mt-5 grid w-full gap-3 ${
+                        showDownloadBarcode && qrDataUrl ? 'grid-cols-2' : 'grid-cols-1'
+                      }`}
                     >
-                      ID Admin
-                    </label>
-                    <input
-                      id="admin-id-input"
-                      type="text"
-                      value={adminUser}
-                      onChange={(e) => setAdminUser(e.target.value)}
-                      placeholder="Contoh: admin"
-                      autoComplete="username"
-                      required
-                      className="mt-1.5 h-11 w-full rounded border border-neutral-300 bg-white px-3.5 font-mono text-sm text-[#0F1114] focus:border-[#0F1114] focus:outline-none focus:ring-1 focus:ring-[#0F1114]"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="admin-password-input"
-                      className="block text-xs font-semibold text-neutral-800"
-                    >
-                      Password
-                    </label>
-                    <div className="relative mt-1.5">
-                      <input
-                        id="admin-password-input"
-                        type={showAdminPass ? 'text' : 'password'}
-                        value={adminPass}
-                        onChange={(e) => setAdminPass(e.target.value)}
-                        placeholder="Masukkan password"
-                        autoComplete="current-password"
-                        required
-                        className="h-11 w-full rounded border border-neutral-300 bg-white pl-3.5 pr-11 font-mono text-sm text-[#0F1114] focus:border-[#0F1114] focus:outline-none focus:ring-1 focus:ring-[#0F1114]"
-                      />
                       <button
                         type="button"
-                        onClick={() => setShowAdminPass((v) => !v)}
-                        aria-label={showAdminPass ? 'Sembunyikan password' : 'Lihat password'}
-                        title={showAdminPass ? 'Sembunyikan password' : 'Lihat password'}
-                        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-neutral-500 transition-colors hover:text-[#0F1114]"
+                        onClick={() => setQrFullscreen(true)}
+                        disabled={!qrDataUrl}
+                        className="inline-flex h-10 items-center justify-center gap-2 rounded border border-neutral-300 bg-white px-3 text-xs font-semibold text-[#0F1114] transition-colors hover:border-[#0F1114] hover:bg-neutral-50 disabled:opacity-50 whitespace-nowrap"
                       >
-                        {showAdminPass ? (
-                          <EyeOff className="h-4 w-4" aria-hidden="true" />
-                        ) : (
-                          <Eye className="h-4 w-4" aria-hidden="true" />
-                        )}
+                        <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Layar Penuh
                       </button>
+                      {showDownloadBarcode && qrDataUrl && (
+                        <a
+                          href={qrDataUrl}
+                          download={`Barcode_ForkiJE_${qrFileSlug}.png`}
+                          className="inline-flex h-10 items-center justify-center gap-2 rounded bg-[#0F1114] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#23272D] whitespace-nowrap"
+                        >
+                          <Download className="h-3.5 w-3.5 text-[#EAB308]" aria-hidden="true" />
+                          Unduh PNG
+                        </a>
+                      )}
                     </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={adminBusy}
-                    className="inline-flex h-11 w-full items-center justify-center gap-2 rounded bg-[#0F1114] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#23272D] disabled:opacity-60"
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key="admin"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.14 }}
+                    className="space-y-5"
                   >
-                    {adminBusy ? (
-                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <ShieldCheck className="h-4 w-4 text-[#EAB308]" aria-hidden="true" />
+                    <div className="flex items-baseline justify-between gap-3 border-b border-neutral-200 pb-4">
+                      <h2 className="font-[family-name:var(--font-display)] text-lg font-bold text-[#0F1114]">
+                        Masuk Admin
+                      </h2>
+                      <span className="text-xs font-medium text-neutral-500 whitespace-nowrap shrink-0">
+                        Pengurus
+                      </span>
+                    </div>
+
+                    <form onSubmit={(e) => void handleAdminPasswordSubmit(e)} className="space-y-4">
+                      <div>
+                        <label
+                          htmlFor="admin-id-input"
+                          className="block text-xs font-semibold text-neutral-800"
+                        >
+                          ID Admin
+                        </label>
+                        <input
+                          id="admin-id-input"
+                          type="text"
+                          value={adminUser}
+                          onChange={(e) => setAdminUser(e.target.value)}
+                          placeholder="Contoh: admin"
+                          autoComplete="username"
+                          required
+                          className="mt-1.5 h-11 w-full rounded border border-neutral-300 bg-white px-3.5 font-mono text-sm text-[#0F1114] focus:border-[#0F1114] focus:outline-none focus:ring-1 focus:ring-[#0F1114]"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="admin-password-input"
+                          className="block text-xs font-semibold text-neutral-800"
+                        >
+                          Password
+                        </label>
+                        <div className="relative mt-1.5">
+                          <input
+                            id="admin-password-input"
+                            type={showAdminPass ? 'text' : 'password'}
+                            value={adminPass}
+                            onChange={(e) => setAdminPass(e.target.value)}
+                            placeholder="Masukkan password"
+                            autoComplete="current-password"
+                            required
+                            className="h-11 w-full rounded border border-neutral-300 bg-white pl-3.5 pr-11 font-mono text-sm text-[#0F1114] focus:border-[#0F1114] focus:outline-none focus:ring-1 focus:ring-[#0F1114]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowAdminPass((v) => !v)}
+                            aria-label={showAdminPass ? 'Sembunyikan password' : 'Lihat password'}
+                            title={showAdminPass ? 'Sembunyikan password' : 'Lihat password'}
+                            className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-neutral-500 transition-colors hover:text-[#0F1114]"
+                          >
+                            {showAdminPass ? (
+                              <EyeOff className="h-4 w-4" aria-hidden="true" />
+                            ) : (
+                              <Eye className="h-4 w-4" aria-hidden="true" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={adminBusy}
+                        className="inline-flex h-11 w-full items-center justify-center gap-2 rounded bg-[#0F1114] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#23272D] disabled:opacity-60"
+                      >
+                        {adminBusy ? (
+                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <ShieldCheck className="h-4 w-4 text-[#EAB308]" aria-hidden="true" />
+                        )}
+                        Masuk Dashboard
+                      </button>
+                    </form>
+
+                    {!isSupabaseMode() && (
+                      <div className="border-t border-neutral-200 pt-3">
+                        <button
+                          type="button"
+                          onClick={() => void onSignInAdmin()}
+                          disabled={isSigningIn}
+                          className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-600 hover:text-[#0F1114] hover:underline disabled:opacity-50"
+                        >
+                          {isSigningIn && <Loader2 className="h-3 w-3 animate-spin" />}
+                          Atau masuk dengan Google (cadangan)
+                        </button>
+                      </div>
                     )}
-                    Masuk Dashboard
-                  </button>
-                </form>
-
-                {!isSupabaseMode() && (
-                  <div className="border-t border-neutral-200 pt-3">
-                    <button
-                      type="button"
-                      onClick={() => void onSignInAdmin()}
-                      disabled={isSigningIn}
-                      className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-600 hover:text-[#0F1114] hover:underline disabled:opacity-50"
-                    >
-                      {isSigningIn && <Loader2 className="h-3 w-3 animate-spin" />}
-                      Atau masuk dengan Google (cadangan)
-                    </button>
-                  </div>
+                  </motion.div>
                 )}
-              </motion.div>
-            )}
-          </AnimatePresence>
+              </AnimatePresence>
 
-          {(localError || notice) && (
-            <div
-              role="alert"
-              className="mt-5 flex items-start gap-2.5 rounded border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-900"
-            >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
-              <span>{localError || notice}</span>
+              {(localError || notice) && (
+                <div
+                  role="alert"
+                  className="mt-5 flex items-start gap-2.5 rounded border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-900"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+                  <span>{localError || notice}</span>
+                </div>
+              )}
             </div>
-          )}
+          </section>
         </div>
-      </section>
+      </main>
 
-      {/* Fullscreen QR Kiosk Overlay for Laptop / Tablet */}
+      {/* Unified Quiet Footer — exact same left/right grid edges as header & main */}
+      <footer className="w-full border-t border-neutral-300 bg-[#F4F5F6]">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-5 py-4 text-xs text-neutral-500 sm:px-8 lg:px-10">
+          <span>Pengkab FORKI Kabupaten Jepara · Jawa Tengah</span>
+          <span>Portal Layanan Resmi</span>
+        </div>
+      </footer>
+
+      {/* Fullscreen QR Kiosk Overlay */}
       <AnimatePresence>
         {qrFullscreen && qrDataUrl && (
           <motion.div
@@ -425,7 +471,7 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
                 e.stopPropagation();
                 setQrFullscreen(false);
               }}
-              className={`absolute right-4 top-4 inline-flex h-9 items-center gap-1.5 rounded border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-700 transition-opacity duration-200 hover:border-[#0F1114] hover:text-[#0F1114] sm:right-6 sm:top-5 ${
+              className={`absolute right-4 top-4 inline-flex h-10 items-center gap-1.5 rounded border border-neutral-300 bg-white px-3.5 text-xs font-semibold text-neutral-700 transition-opacity duration-200 hover:border-[#0F1114] hover:text-[#0F1114] sm:right-6 sm:top-6 ${
                 fsCloseVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
               }`}
             >
@@ -436,35 +482,35 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
             <img
               src="/assets/aistudio/1000000352_bf104512.png"
               alt="Logo FORKI JEPARA"
-              className="mb-3 h-16 w-auto object-contain"
+              className="mb-3 h-14 w-auto object-contain"
             />
-            <h2 className="forki-wordmark font-[family-name:var(--font-brand)] text-3xl font-extrabold tracking-[0.06em] sm:text-4xl">
+            <h2 className="forki-wordmark font-[family-name:var(--font-brand)] text-2xl font-extrabold tracking-[0.06em] sm:text-3xl">
               FORKI JEPARA
             </h2>
 
-            <div className="mt-6 flex items-center justify-center border border-neutral-300 bg-white p-4">
+            <div className="mt-6 flex items-center justify-center border border-neutral-300 bg-white p-5">
               <img
                 src={qrDataUrl}
                 alt={displayLabel}
-                className="h-[min(64vw,440px)] w-[min(64vw,440px)] object-contain"
+                className="h-[min(64vw,420px)] w-[min(64vw,420px)] object-contain"
               />
             </div>
 
-            <p className="mt-6 font-[family-name:var(--font-display)] text-xl font-bold text-[#0F1114] sm:text-2xl">
+            <p className="mt-5 font-[family-name:var(--font-display)] text-lg font-bold text-[#0F1114] sm:text-xl">
               {displayLabel}
             </p>
             {cleanQrCode && (
-              <p className="mt-1 font-mono text-sm font-medium tracking-wider text-neutral-500">
+              <p className="mt-1 font-mono text-xs font-medium tracking-wider text-neutral-500">
                 {cleanQrCode}
               </p>
             )}
             {showDownloadBarcode && (
               <a
                 href={qrDataUrl}
-                download={`Barcode_ForkiJE_${(cleanQrCode || cleanEventId || 'utama').replace(/[^a-zA-Z0-9_-]/g, '_')}.png`}
-                className="mt-5 inline-flex h-10 items-center justify-center gap-2 rounded bg-[#0F1114] px-5 text-xs font-semibold text-white hover:bg-[#23272D]"
+                download={`Barcode_ForkiJE_${qrFileSlug}.png`}
+                className="mt-5 inline-flex h-10 items-center justify-center gap-2 rounded bg-[#0F1114] px-5 text-xs font-semibold text-white transition-colors hover:bg-[#23272D]"
               >
-                <Download className="h-4 w-4" aria-hidden="true" />
+                <Download className="h-4 w-4 text-[#EAB308]" aria-hidden="true" />
                 Unduh Barcode (PNG)
               </a>
             )}
