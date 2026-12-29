@@ -1121,10 +1121,10 @@ function MainApp() {
               type="button"
               onClick={() => toggleGroup(group)}
               aria-expanded={isGroupExpanded}
-              className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wider transition-colors ${
+              className={`flex w-full items-center justify-between rounded px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-colors ${
                 hasActiveChild
-                  ? 'text-[#1E3A5F] hover:bg-[#1E3A5F]/10 active:bg-[#1E3A5F]/20'
-                  : 'text-slate-400 hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F]/20'
+                  ? 'text-[#EAB308] hover:bg-white/5'
+                  : 'text-neutral-500 hover:bg-white/5 hover:text-neutral-200'
               }`}
             >
               <span>{group}</span>
@@ -1142,7 +1142,7 @@ function MainApp() {
                 initial={{ opacity: 0, height: 0 }}
                 animate={{ opacity: 1, height: 'auto' }}
                 exit={{ opacity: 0, height: 0 }}
-                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
                 className="space-y-0.5 overflow-hidden pt-0.5"
               >
                 {isTemplateGroup
@@ -1158,13 +1158,16 @@ function MainApp() {
                             setTemplateSubTab(sub.id);
                             if (closeOnSelect) setMobileMenuOpen(false);
                           }}
-                          className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150 whitespace-nowrap ${
+                          className={`flex w-full items-center gap-2.5 rounded px-3 py-2 text-sm font-medium transition-colors duration-150 whitespace-nowrap ${
                             active
-                              ? 'bg-[#1E3A5F] text-white shadow-sm'
-                              : 'text-slate-700 hover:translate-x-0.5 hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white'
+                              ? 'bg-[#23272D] text-white'
+                              : 'text-neutral-300 hover:bg-white/8 hover:text-white'
                           }`}
                         >
-                          <SubIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <SubIcon
+                            className={`h-4 w-4 shrink-0 ${active ? 'text-[#EAB308]' : 'text-neutral-400'}`}
+                            aria-hidden="true"
+                          />
                           <span>{sub.label}</span>
                         </button>
                       );
@@ -1182,13 +1185,16 @@ function MainApp() {
                               setSettingsSubTab(sub.id);
                               if (closeOnSelect) setMobileMenuOpen(false);
                             }}
-                            className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150 whitespace-nowrap ${
+                            className={`flex w-full items-center gap-2.5 rounded px-3 py-2 text-sm font-medium transition-colors duration-150 whitespace-nowrap ${
                               active
-                                ? 'bg-[#1E3A5F] text-white shadow-sm'
-                                : 'text-slate-700 hover:translate-x-0.5 hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white'
+                                ? 'bg-[#23272D] text-white'
+                                : 'text-neutral-300 hover:bg-white/8 hover:text-white'
                             }`}
                           >
-                            <SubIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            <SubIcon
+                              className={`h-4 w-4 shrink-0 ${active ? 'text-[#EAB308]' : 'text-neutral-400'}`}
+                              aria-hidden="true"
+                            />
                             <span>{sub.label}</span>
                           </button>
                         );
@@ -1196,7 +1202,6 @@ function MainApp() {
                     : items.map((item) => {
                         const Icon = item.icon;
                         const active = activeTab === item.id;
-                        const isForkiGroup = item.group === 'FORKI JEPARA';
                         return (
                           <button
                             key={item.id}
@@ -1205,24 +1210,25 @@ function MainApp() {
                               setActiveTab(item.id);
                               if (closeOnSelect) setMobileMenuOpen(false);
                             }}
-                            className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150 whitespace-nowrap ${
+                            className={`flex w-full items-center justify-between gap-2 rounded px-3 py-2 text-sm font-medium transition-colors duration-150 whitespace-nowrap ${
                               active
-                                ? isForkiGroup
-                                  ? 'bg-[#7D0606] text-white shadow-sm'
-                                  : 'bg-[#1E3A5F] text-white shadow-sm'
-                                : isForkiGroup
-                                  ? 'text-slate-700 hover:translate-x-0.5 hover:bg-[#7D0606]/10 hover:text-[#7D0606] active:bg-[#7D0606] active:text-white'
-                                  : 'text-slate-700 hover:translate-x-0.5 hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white'
+                                ? 'bg-[#23272D] text-white'
+                                : 'text-neutral-300 hover:bg-white/8 hover:text-white'
                             }`}
                           >
                             <span className="flex items-center gap-2.5">
-                              <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                              <Icon
+                                className={`h-4 w-4 shrink-0 ${
+                                  active ? 'text-[#EAB308]' : 'text-neutral-400'
+                                }`}
+                                aria-hidden="true"
+                              />
                               <span>{item.label}</span>
                             </span>
                             {item.id === 'queue' && queueItems.length > 0 && (
                               <span
                                 className={`font-mono text-xs font-semibold tabular-nums ${
-                                  active ? 'text-white/90' : 'text-[#1E3A5F]'
+                                  active ? 'text-[#EAB308]' : 'text-neutral-400'
                                 }`}
                               >
                                 {queueItems.length}
@@ -1242,26 +1248,26 @@ function MainApp() {
 
   return (
     <>
-      <div className="no-print flex min-h-screen bg-[#F8FAFC] text-slate-900">
+      <div className="no-print flex min-h-screen bg-[#ECEEF0] text-[#0F1114]">
         {/* Desktop Sidebar */}
-        <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
-          <div className="flex h-16 items-center gap-2.5 border-b border-slate-200 px-5">
+        <aside className="hidden w-64 shrink-0 flex-col bg-[#0F1114] text-white lg:flex">
+          <div className="flex h-16 items-center gap-2.5 border-b border-white/10 px-5">
             <img
               src="/assets/aistudio/1000000352_bf104512.png"
               alt="Logo FORKI JEPARA"
               className="h-8 w-auto shrink-0 object-contain"
             />
-            <span className="forki-wordmark font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] whitespace-nowrap">
+            <span className="forki-wordmark-on-dark font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] whitespace-nowrap">
               FORKI JEPARA
             </span>
           </div>
 
           {renderSidebarNav(false)}
 
-          <div className="space-y-3 border-t border-slate-200 p-4">
+          <div className="space-y-3 border-t border-white/10 p-4">
             <div className="text-xs">
-              <p className="truncate font-semibold text-slate-800">{activeEvent.title}</p>
-              <p className="mt-0.5 text-slate-500 tabular-nums">
+              <p className="truncate font-semibold text-neutral-100">{activeEvent.title}</p>
+              <p className="mt-0.5 font-mono text-[11px] text-neutral-400 tabular-nums">
                 {activeEvent.printedCount.toLocaleString('id-ID')} /{' '}
                 {activeEvent.totalParticipants.toLocaleString('id-ID')} dicetak
               </p>
@@ -1272,25 +1278,25 @@ function MainApp() {
                     setActiveEvent(null);
                     setCurrentMember(null);
                   }}
-                  className="mt-1.5 text-[11px] font-medium text-[#1E3A5F] hover:underline"
+                  className="mt-1.5 text-[11px] font-medium text-[#EAB308] hover:underline"
                 >
                   Ganti acara
                 </button>
               )}
             </div>
 
-            <div className="border-t border-slate-100 pt-3">
+            <div className="border-t border-white/10 pt-3">
               <div className="flex items-center gap-2.5">
                 <img
                   src="/assets/admin-avatar.svg"
                   alt="Foto profil admin"
-                  className="h-9 w-9 shrink-0 rounded-full border border-slate-200 bg-slate-100 object-cover"
+                  className="h-9 w-9 shrink-0 rounded-full border border-white/20 bg-neutral-800 object-cover"
                 />
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-slate-900">
+                  <p className="truncate text-xs font-semibold text-white">
                     {currentMember.displayName}
                   </p>
-                  <p className="truncate font-mono text-[11px] text-slate-500">
+                  <p className="truncate font-mono text-[11px] text-neutral-400">
                     {currentMember.officerId} · {isAdmin ? 'Admin' : 'Panitia'}
                   </p>
                 </div>
@@ -1303,44 +1309,44 @@ function MainApp() {
         {mobileMenuOpen && (
           <div className="fixed inset-0 z-40 flex lg:hidden">
             <div
-              className="fixed inset-0 bg-slate-900/40"
+              className="fixed inset-0 bg-black/55"
               onClick={() => setMobileMenuOpen(false)}
               aria-hidden="true"
             />
-            <aside className="relative z-50 flex w-72 flex-col bg-white shadow-xl">
-              <div className="flex h-16 items-center justify-between border-b border-slate-200 px-5">
+            <aside className="relative z-50 flex w-72 flex-col bg-[#0F1114] text-white">
+              <div className="flex h-16 items-center justify-between border-b border-white/10 px-5">
                 <div className="flex items-center gap-2.5">
                   <img
                     src="/assets/aistudio/1000000352_bf104512.png"
                     alt="Logo FORKI JEPARA"
                     className="h-8 w-auto shrink-0 object-contain"
                   />
-                  <span className="forki-wordmark font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] whitespace-nowrap">
+                  <span className="forki-wordmark-on-dark font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] whitespace-nowrap">
                     FORKI JEPARA
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="rounded-md p-1 text-slate-500 hover:bg-slate-100"
+                  className="rounded p-1 text-neutral-400 hover:bg-white/10 hover:text-white"
                   aria-label="Tutup menu"
                 >
                   <X className="h-5 w-5" />
                 </button>
               </div>
               {renderSidebarNav(true)}
-              <div className="border-t border-slate-200 p-4">
+              <div className="border-t border-white/10 p-4">
                 <div className="flex items-center gap-2.5">
                   <img
                     src="/assets/admin-avatar.svg"
                     alt="Foto profil admin"
-                    className="h-9 w-9 shrink-0 rounded-full border border-slate-200 bg-slate-100 object-cover"
+                    className="h-9 w-9 shrink-0 rounded-full border border-white/20 bg-neutral-800 object-cover"
                   />
                   <div className="min-w-0">
-                    <p className="truncate text-xs font-semibold text-slate-900">
+                    <p className="truncate text-xs font-semibold text-white">
                       {currentMember.displayName}
                     </p>
-                    <p className="truncate font-mono text-[11px] text-slate-500">
+                    <p className="truncate font-mono text-[11px] text-neutral-400">
                       {currentMember.officerId} · {isAdmin ? 'Admin' : 'Panitia'}
                     </p>
                   </div>
@@ -1352,7 +1358,7 @@ function MainApp() {
 
         {/* Main area */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:px-6">
+          <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-neutral-300 bg-white px-4 sm:px-6">
             <div className="flex min-w-0 items-center gap-3">
               <button
                 type="button"

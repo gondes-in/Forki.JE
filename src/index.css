@@ -1,36 +1,35 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-  --font-serif: "Playfair Display", Georgia, serif;
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --font-serif: "Archivo", system-ui, sans-serif;
+  --font-display: "Archivo", system-ui, sans-serif;
   --font-brand: "Noto Serif", "Times New Roman", Times, Georgia, serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
 /* Official FORKI JEPARA metallic gold wordmark matched to the black & gold shield logo */
 .forki-wordmark {
-  background-image: linear-gradient(180deg, #d89b00 0%, #b57c00 48%, #734800 100%);
+  background-image: linear-gradient(180deg, #b88200 0%, #8f6000 55%, #5e3d00 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
   -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 1px 0 rgba(17, 17, 17, 0.16));
 }
 
 .forki-wordmark-on-dark {
-  background-image: linear-gradient(180deg, #fff19c 0%, #f5bf1a 52%, #cf8f00 100%);
+  background-image: linear-gradient(180deg, #ffea85 0%, #eab308 55%, #c28800 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
   -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.45));
 }
 
 @layer base {
   body {
     font-family: var(--font-sans);
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: #eceef0;
+    color: #0f1114;
   }
 
   button:not(:disabled),
@@ -38,17 +37,17 @@
   a[href] {
     cursor: pointer;
     transition-property: color, background-color, border-color, box-shadow, transform;
-    transition-duration: 150ms;
+    transition-duration: 140ms;
     transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   button:not(:disabled):active,
   [role="tab"]:not(:disabled):active {
-    transform: scale(0.98);
+    transform: scale(0.99);
   }
 
   :focus-visible {
-    outline: 2px solid #1e3a5f;
+    outline: 2px solid #b57c00;
     outline-offset: 2px;
   }
 }

@@ -64,7 +64,7 @@ const PLACEHOLDER_PREVIEW: Pick<
 
 const FIELD_MAPPING_ROWS: Array<[string, string]> = [
   ['NAMA', 'NAMA ATLET (huruf kapital)'],
-  ['ID', 'No. Regestrasi (contoh: A.2026120001)'],
+  ['ID', 'No. Registrasi (contoh: A.2026120001)'],
   ['T.T.L', 'TEMPAT, TANGGAL LAHIR'],
   ['ALAMAT', 'ALAMAT lengkap atlet'],
   ['PERGURUAN', 'Nama perguruan (INKAI, INKANAS, dll.)'],
@@ -311,7 +311,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             {templateTab === 'member'
-              ? 'Foto resmi di bawah ini digunakan otomatis sebagai template data yang muncul setelah scan barcode dan memasukkan No. Regestrasi.'
+              ? 'Foto resmi di bawah ini digunakan otomatis sebagai template data yang muncul setelah scan barcode dan memasukkan No. Registrasi.'
               : 'Unggah gambar template sertifikat tampak depan & belakang, atur posisi nama & QR, lalu simpan ke cloud agar semua laptop panitia memakai desain yang sama persis.'}
           </p>
         </div>

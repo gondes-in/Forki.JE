@@ -440,10 +440,10 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
   const isAlreadyPrinted = ticket?.status === 'printed' || Boolean(participant?.isPrinted);
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900">
-      {/* Dedicated Participant Mobile-First Navy Header */}
-      <header className="sticky top-0 z-20 bg-[#1E3A5F] text-white shadow-sm">
-        <div className="mx-auto flex h-16 max-w-4xl items-center justify-between gap-4 px-4 sm:px-6">
+    <div className="min-h-screen bg-[#ECEEF0] text-[#0F1114]">
+      {/* Solid Obsidian Top Bar matching FORKI shield */}
+      <header className="sticky top-0 z-20 border-b border-white/10 bg-[#0F1114] text-white">
+        <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-4 px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             <img
               src="/assets/aistudio/1000000352_bf104512.png"
@@ -454,7 +454,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
               <p className="forki-wordmark-on-dark truncate font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em]">
                 FORKI JEPARA
               </p>
-              <p className="mt-0.5 truncate text-[11px] font-medium text-white/80">
+              <p className="mt-0.5 truncate text-[11px] font-medium text-neutral-400">
                 {(() => {
                   const rawSub = (eventDoc?.title || portalQrLabel || '').trim();
                   if (
@@ -473,7 +473,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
           <button
             type="button"
             onClick={onGoToCommitteeLogin}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3 text-xs font-medium text-white transition-colors hover:bg-white/20 whitespace-nowrap shrink-0"
+            className="inline-flex h-8 items-center gap-1.5 rounded border border-white/25 px-3 text-xs font-medium text-white transition-colors hover:border-[#EAB308] hover:text-[#FFEA85] whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             Kembali
@@ -481,10 +481,10 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
         </div>
       </header>
 
-      <main className="mx-auto max-w-4xl space-y-6 px-4 py-8 sm:px-6">
-        {/* Clean Mode Switcher: Kartu Anggota Forki.JE (default) vs Sertifikat Lomba */}
+      {/* Full-width Hairline Underline Service Navigation (no capsule pill switcher) */}
+      <div className="border-b border-neutral-300 bg-white">
         <div
-          className="mx-auto grid max-w-md grid-cols-2 rounded-xl border border-slate-200 bg-slate-100 p-1"
+          className="mx-auto flex max-w-5xl items-center gap-6 px-4 sm:px-6"
           role="tablist"
           aria-label="Pilih layanan FORKI JEPARA"
         >
@@ -496,13 +496,13 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
               setPortalService('member');
               setErrorMsg(null);
             }}
-            className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            className={`inline-flex h-12 items-center gap-2 border-b-2 text-sm font-semibold transition-colors whitespace-nowrap ${
               portalService === 'member'
-                ? 'bg-white text-[#7D0606] shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'border-[#0F1114] text-[#0F1114]'
+                : 'border-transparent text-neutral-500 hover:text-[#0F1114]'
             }`}
           >
-            <IdCard className="h-3.5 w-3.5" aria-hidden="true" />
+            <IdCard className="h-4 w-4" aria-hidden="true" />
             Kartu Anggota
           </button>
           <button
@@ -513,63 +513,55 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
               setPortalService('certificate');
               setMemberError(null);
             }}
-            className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            className={`inline-flex h-12 items-center gap-2 border-b-2 text-sm font-semibold transition-colors whitespace-nowrap ${
               portalService === 'certificate'
-                ? 'bg-white text-[#1E3A5F] shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'border-[#0F1114] text-[#0F1114]'
+                : 'border-transparent text-neutral-500 hover:text-[#0F1114]'
             }`}
           >
-            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+            <Printer className="h-4 w-4" aria-hidden="true" />
             Sertifikat Lomba
           </button>
         </div>
+      </div>
 
+      <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-12">
         {portalService === 'member' ? (
           !foundMember ? (
-            <div className="mx-auto max-w-lg space-y-5">
-              <div className="grid grid-cols-3 gap-2 text-center text-[11px] text-slate-600">
-                {[
-                  { n: '1.', label: 'Scan Barcode' },
-                  { n: '2.', label: 'Isi No. Regestrasi' },
-                  { n: '3.', label: 'Kartu Anggota' },
-                ].map((step, idx) => (
-                  <motion.div
-                    key={step.n}
-                    initial={{ opacity: 0, y: 12 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.35, delay: idx * 0.06, ease: [0.16, 1, 0.3, 1] }}
-                    whileHover={{ y: -2 }}
-                    className="rounded-lg border border-slate-200 bg-white px-2 py-2.5 shadow-2xs transition-shadow hover:shadow-sm"
-                  >
-                    <span className="font-mono font-bold text-[#7D0606]">{step.n}</span> {step.label}
-                  </motion.div>
-                ))}
+            <motion.section
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0.16 }}
+              className="grid gap-8 border border-neutral-300 bg-white lg:grid-cols-12 lg:gap-0"
+            >
+              <div className="flex flex-col justify-between p-6 sm:p-8 lg:col-span-5 lg:border-r lg:border-neutral-200 lg:p-10">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#8F6000]">
+                    Kartu Tanda Anggota
+                  </p>
+                  <h1 className="mt-2 font-[family-name:var(--font-display)] text-3xl font-extrabold leading-tight tracking-[-0.015em] text-[#0F1114]">
+                    Cek Kartu Anggota
+                  </h1>
+                  <p className="mt-3 text-sm leading-relaxed text-neutral-600">
+                    Masukkan <strong>No. Registrasi</strong> sesuai yang tertera pada kartu atlet
+                    Anda untuk melihat status keanggotaan dan mengunduh kartu digital.
+                  </p>
+                </div>
+
+                <div className="mt-8 border-t border-neutral-200 pt-4 text-xs leading-relaxed text-neutral-500">
+                  Format nomor contoh:{' '}
+                  <span className="font-mono font-semibold text-[#0F1114]">A.2026120001</span>.
+                  Hubungi pengurus perguruan bila nomor belum terdaftar.
+                </div>
               </div>
 
-              <motion.section
-                initial={{ opacity: 0, y: 16, scale: 0.985 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                transition={{ duration: 0.4, delay: 0.14, ease: [0.16, 1, 0.3, 1] }}
-                className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm transition-shadow duration-300 hover:shadow-md sm:p-8"
-              >
-                <p className="text-xs font-semibold tracking-wider text-[#7D0606]">
-                  FORKI Kabupaten Jepara
-                </p>
-                <h1 className="mt-1.5 font-serif text-2xl font-bold text-slate-900 sm:text-3xl">
-                  Cek Kartu Anggota
-                </h1>
-                <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                  Masukkan <strong>No. Regestrasi</strong> Anda (contoh:{' '}
-                  <span className="font-mono font-semibold text-slate-800">A.2026120001</span>) untuk
-                  menampilkan dan mengunduh <strong>Kartu Anggota</strong> digital.
-                </p>
-
+              <div className="flex flex-col justify-center bg-[#FAFAFB] p-6 sm:p-8 lg:col-span-7 lg:p-10">
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
                     const trimmed = memberIdInput.trim();
                     if (!trimmed) {
-                      setMemberError('Masukkan No. Regestrasi terlebih dahulu.');
+                      setMemberError('Masukkan No. Registrasi terlebih dahulu.');
                       return;
                     }
                     setMemberError(null);
@@ -579,7 +571,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                         if (!res) {
                           setFoundMember(null);
                           setMemberError(
-                            `No. Regestrasi "${trimmed}" tidak ditemukan di database FORKI JEPARA. Periksa huruf, titik, dan angka pada kartu Anda.`
+                            `No. Registrasi "${trimmed}" tidak ditemukan di database FORKI JEPARA. Periksa huruf, titik, dan angka pada kartu Anda.`
                           );
                           return;
                         }
@@ -590,14 +582,14 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                       })
                       .finally(() => setIsLookingUpMember(false));
                   }}
-                  className="mt-6 space-y-4"
+                  className="space-y-4"
                 >
                   <div>
                     <label
                       htmlFor="forki-member-id-lookup"
-                      className="block text-xs font-semibold text-slate-700"
+                      className="block text-xs font-semibold uppercase tracking-wide text-neutral-700"
                     >
-                      No. Regestrasi / Kode ID
+                      No. Registrasi / Kode ID
                     </label>
                     <input
                       id="forki-member-id-lookup"
@@ -607,14 +599,14 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                       placeholder="Contoh: A.2026120001"
                       autoComplete="off"
                       required
-                      className="mt-1.5 h-12 w-full rounded-lg border border-slate-300 bg-white px-4 font-mono text-base uppercase tracking-wider text-slate-900 placeholder:font-sans placeholder:text-sm placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 focus:border-[#7D0606] focus:outline-none focus:ring-2 focus:ring-[#7D0606]/15"
+                      className="mt-1.5 h-12 w-full rounded border border-neutral-300 bg-white px-4 font-mono text-base uppercase tracking-wider text-[#0F1114] placeholder:font-sans placeholder:text-sm placeholder:normal-case placeholder:tracking-normal placeholder:text-neutral-400 focus:border-[#0F1114] focus:outline-none focus:ring-1 focus:ring-[#0F1114]"
                     />
                   </div>
 
                   {memberError && (
                     <div
                       role="alert"
-                      className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+                      className="flex items-start gap-2 rounded border border-red-300 bg-red-50 px-3.5 py-2.5 text-sm text-red-900"
                     >
                       <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
                       <span>{memberError}</span>
@@ -623,19 +615,19 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
 
                   <button
                     type="submit"
-                    disabled={isLookingUpMember || !memberIdInput.trim()}
-                    className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#7D0606] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#5C0404] disabled:opacity-55"
+                    disabled={isLookingUpMember}
+                    className="inline-flex h-12 w-full items-center justify-center gap-2 rounded bg-[#0F1114] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#23272D] disabled:opacity-60"
                   >
                     {isLookingUpMember ? (
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                     ) : (
-                      <Search className="h-4 w-4" aria-hidden="true" />
+                      <Search className="h-4 w-4 text-[#EAB308]" aria-hidden="true" />
                     )}
                     Tampilkan Kartu Anggota
                   </button>
                 </form>
-              </motion.section>
-            </div>
+              </div>
+            </motion.section>
           ) : (
             <div className="mx-auto w-full min-w-0 max-w-2xl space-y-4">
               <button
@@ -644,10 +636,10 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                   setFoundMember(null);
                   setMemberError(null);
                 }}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#7D0606] hover:underline"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#14171A] hover:underline"
               >
                 <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                Cek No. Regestrasi Lain
+                Cek No. Registrasi Lain
               </button>
 
               <ForkiMemberCard
@@ -659,37 +651,32 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
             </div>
           )
         ) : !participant ? (
-          <div className="mx-auto max-w-lg space-y-5">
-            {/* Compact 3-step participant flow indicator */}
-            <div className="grid grid-cols-3 gap-2 text-center text-[11px] text-slate-600">
-              <div className="rounded-lg border border-slate-200 bg-white px-2 py-2.5">
-                <span className="font-mono font-bold text-[#1E3A5F]">1.</span>{' '}
-                {certSearchMode === 'name' ? 'Isi Nama Lengkap' : 'Scan / Isi Kode'}
+          <section className="grid gap-8 border border-neutral-300 bg-white lg:grid-cols-12 lg:gap-0">
+            <div className="flex flex-col justify-between p-6 sm:p-8 lg:col-span-5 lg:border-r lg:border-neutral-200 lg:p-10">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#8F6000]">
+                  Layanan Sertifikat &amp; Ijazah
+                </p>
+                <h1 className="mt-2 font-[family-name:var(--font-display)] text-3xl font-extrabold leading-tight tracking-[-0.015em] text-[#0F1114]">
+                  Cek &amp; Ambil Sertifikat
+                </h1>
+                <p className="mt-3 text-sm leading-relaxed text-neutral-600">
+                  {certSearchMode === 'name'
+                    ? 'Masukkan Nama Lengkap Anda (opsional: tambah asal instansi/perguruan jika ada nama yang sama) untuk mengunduh sertifikat PDF.'
+                    : 'Masukkan kode peserta atau nomor sertifikat/ijazah, atau scan barcode/QR pada kartu peserta Anda.'}
+                </p>
               </div>
-              <div className="rounded-lg border border-slate-200 bg-white px-2 py-2.5">
-                <span className="font-mono font-bold text-[#1E3A5F]">2.</span> Pilih Sertifikat
-              </div>
-              <div className="rounded-lg border border-slate-200 bg-white px-2 py-2.5">
-                <span className="font-mono font-bold text-[#1E3A5F]">3.</span> Unduh PDF
+
+              <div className="mt-8 border-t border-neutral-200 pt-4 text-xs leading-relaxed text-neutral-500">
+                Mendukung pencarian sertifikat kejuaraan maupun nomor ijazah ujian kenaikan tingkat
+                (UKT).
               </div>
             </div>
 
-            <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-              <p className="text-xs font-semibold tracking-wider text-[#9A742B]">
-                Layanan Peserta Lomba
-              </p>
-              <h1 className="mt-1.5 font-serif text-2xl font-bold text-slate-900 sm:text-3xl">
-                Cek &amp; Ambil Sertifikat
-              </h1>
-              <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                {certSearchMode === 'name'
-                  ? 'Masukkan Nama Lengkap Anda (opsional: tambah asal instansi/perguruan jika ada nama yang sama) untuk mengunduh sertifikat PDF.'
-                  : 'Masukkan kode peserta atau nomor sertifikat, atau scan barcode/QR pada kartu peserta Anda.'}
-              </p>
-
-              {/* Mode Switcher: Nama Lengkap (default) vs Kode / No. Sertifikat */}
+            <div className="bg-[#FAFAFB] p-6 sm:p-8 lg:col-span-7 lg:p-10">
+              {/* Hairline underline mode switcher: Nama Lengkap vs Kode / No. Sertifikat */}
               <div
-                className="mt-5 grid grid-cols-2 rounded-lg border border-slate-200 bg-slate-100 p-0.5"
+                className="flex items-center gap-5 border-b border-neutral-300"
                 role="tablist"
                 aria-label="Pilih metode pencarian sertifikat"
               >
@@ -703,10 +690,10 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                     setMatchedParticipants([]);
                     void stopCamera();
                   }}
-                  className={`h-8 rounded-md text-xs font-semibold transition-colors ${
+                  className={`border-b-2 pb-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                     certSearchMode === 'name'
-                      ? 'bg-white text-[#1E3A5F] shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'border-[#0F1114] text-[#0F1114]'
+                      : 'border-transparent text-neutral-500 hover:text-[#0F1114]'
                   }`}
                 >
                   Nama Lengkap
@@ -720,10 +707,10 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                     setErrorMsg(null);
                     setMatchedParticipants([]);
                   }}
-                  className={`h-8 rounded-md text-xs font-semibold transition-colors ${
+                  className={`border-b-2 pb-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                     certSearchMode === 'code'
-                      ? 'bg-white text-[#1E3A5F] shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'border-[#0F1114] text-[#0F1114]'
+                      : 'border-transparent text-neutral-500 hover:text-[#0F1114]'
                   }`}
                 >
                   Kode / No. Sertifikat
@@ -743,7 +730,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
               >
                 {!initialEventId && !isSupabaseMode() && (
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700">
+                    <label className="block text-xs font-semibold uppercase tracking-wide text-neutral-700">
                       Kode Acara Lomba
                     </label>
                     <input
@@ -752,7 +739,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                       onChange={(e) => setEventInput(e.target.value)}
                       placeholder="Contoh: lomba-sains-2026"
                       required
-                      className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#1E3A5F] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/15"
+                      className="mt-1.5 h-11 w-full rounded border border-neutral-300 bg-white px-3.5 font-mono text-sm text-[#0F1114] placeholder:font-sans placeholder:text-neutral-400 focus:border-[#0F1114] focus:outline-none focus:ring-1 focus:ring-[#0F1114]"
                     />
                   </div>
                 )}
@@ -762,7 +749,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                     <div>
                       <label
                         htmlFor="cert-name-lookup"
-                        className="block text-xs font-semibold text-slate-700"
+                        className="block text-xs font-semibold uppercase tracking-wide text-neutral-700"
                       >
                         Nama Lengkap Peserta
                       </label>
@@ -774,17 +761,19 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                         placeholder="Ketik nama lengkap Anda…"
                         autoComplete="name"
                         required
-                        className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E3A5F] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/15"
+                        className="mt-1.5 h-11 w-full rounded border border-neutral-300 bg-white px-3.5 text-sm text-[#0F1114] placeholder:text-neutral-400 focus:border-[#0F1114] focus:outline-none focus:ring-1 focus:ring-[#0F1114]"
                       />
                     </div>
 
                     <div>
                       <label
                         htmlFor="cert-inst-lookup"
-                        className="block text-xs font-semibold text-slate-700"
+                        className="block text-xs font-semibold uppercase tracking-wide text-neutral-700"
                       >
                         Asal Instansi / Perguruan{' '}
-                        <span className="font-normal text-slate-400">(Opsional)</span>
+                        <span className="font-normal normal-case tracking-normal text-neutral-400">
+                          (Opsional)
+                        </span>
                       </label>
                       <input
                         id="cert-inst-lookup"
@@ -793,9 +782,9 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                         onChange={(e) => setInstitutionFilter(e.target.value)}
                         placeholder="Contoh: INKAI / SDN 1 Jepara"
                         autoComplete="organization"
-                        className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E3A5F] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/15"
+                        className="mt-1.5 h-11 w-full rounded border border-neutral-300 bg-white px-3.5 text-sm text-[#0F1114] placeholder:text-neutral-400 focus:border-[#0F1114] focus:outline-none focus:ring-1 focus:ring-[#0F1114]"
                       />
-                      <p className="mt-1 text-[11px] text-slate-500">
+                      <p className="mt-1.5 text-[11px] text-neutral-500">
                         Membantu menyaring hasil jika terdapat nama peserta yang sama.
                       </p>
                     </div>
@@ -804,7 +793,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                   <div>
                     <label
                       htmlFor="cert-code-lookup"
-                      className="block text-xs font-semibold text-slate-700"
+                      className="block text-xs font-semibold uppercase tracking-wide text-neutral-700"
                     >
                       Kode Peserta / Nomor Sertifikat
                     </label>
@@ -817,12 +806,12 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                         placeholder="Contoh: 001/SERT/2026 atau PSR-0001"
                         autoComplete="off"
                         required
-                        className="h-11 flex-1 rounded-lg border border-slate-300 bg-white px-3.5 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#1E3A5F] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/15"
+                        className="h-11 flex-1 rounded border border-neutral-300 bg-white px-3.5 font-mono text-sm text-[#0F1114] placeholder:font-sans placeholder:text-neutral-400 focus:border-[#0F1114] focus:outline-none focus:ring-1 focus:ring-[#0F1114]"
                       />
                       <button
                         type="button"
                         onClick={() => (cameraOpen ? void stopCamera() : void startCamera())}
-                        className="inline-flex h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                        className="inline-flex h-11 items-center justify-center gap-1.5 rounded border border-neutral-300 bg-white px-3 text-xs font-semibold text-[#0F1114] hover:border-[#0F1114] hover:bg-neutral-50 whitespace-nowrap shrink-0"
                         title={cameraOpen ? 'Tutup kamera' : 'Scan dengan kamera HP'}
                       >
                         {cameraOpen ? (
@@ -832,7 +821,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                           </>
                         ) : (
                           <>
-                            <Camera className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
+                            <Camera className="h-4 w-4 text-[#0F1114]" aria-hidden="true" />
                             Scan
                           </>
                         )}
@@ -842,9 +831,9 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                 )}
 
                 {cameraOpen && certSearchMode === 'code' && (
-                  <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-900/5 p-2">
+                  <div className="overflow-hidden rounded border border-neutral-300 bg-neutral-100 p-2">
                     <div id="portal-qr-region" className="mx-auto w-full max-w-[320px]" />
-                    <p className="mt-2 text-center text-xs text-slate-600">
+                    <p className="mt-2 text-center text-xs text-neutral-600">
                       Arahkan kamera ke barcode atau QR Code kartu peserta Anda.
                     </p>
                   </div>
@@ -857,7 +846,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                 {errorMsg && (
                   <div
                     role="alert"
-                    className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+                    className="flex items-start gap-2 rounded border border-red-300 bg-red-50 px-3.5 py-2.5 text-sm text-red-900"
                   >
                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
                     <span>{errorMsg}</span>
@@ -866,28 +855,22 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
 
                 <button
                   type="submit"
-                  disabled={
-                    isLookingUp ||
-                    isLoadingEvent ||
-                    (certSearchMode === 'name'
-                      ? nameInput.trim().length < 3
-                      : !codeInput.trim())
-                  }
-                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#1E3A5F] px-5 text-sm font-semibold text-white hover:bg-[#162C49] disabled:opacity-55"
+                  disabled={isLookingUp || isLoadingEvent}
+                  className="inline-flex h-12 w-full items-center justify-center gap-2 rounded bg-[#0F1114] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#23272D] disabled:opacity-60"
                 >
                   {isLookingUp || isLoadingEvent ? (
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                   ) : (
-                    <Search className="h-4 w-4" aria-hidden="true" />
+                    <Search className="h-4 w-4 text-[#EAB308]" aria-hidden="true" />
                   )}
                   Cek Sertifikat Saya
                 </button>
               </form>
 
               {matchedParticipants.length > 1 && (
-                <div className="mt-6 space-y-2.5 border-t border-slate-100 pt-5">
+                <div className="mt-6 space-y-2.5 border-t border-neutral-200 pt-5">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-semibold text-slate-900">
+                    <p className="text-xs font-semibold text-[#0F1114]">
                       Ditemukan {matchedParticipants.length} sertifikat — pilih milik Anda:
                     </p>
                   </div>
@@ -897,24 +880,24 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                         key={item.barcodeKey}
                         type="button"
                         onClick={() => setParticipant(item)}
-                        className="flex w-full items-start justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-left transition-colors hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/5"
+                        className="flex w-full items-start justify-between gap-3 rounded border border-neutral-300 bg-white p-3.5 text-left transition-colors hover:border-[#0F1114] hover:bg-neutral-50"
                       >
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-slate-900">
+                          <p className="truncate text-sm font-semibold text-[#0F1114]">
                             {item.name}
                           </p>
-                          <p className="mt-0.5 text-xs text-slate-600">
+                          <p className="mt-0.5 text-xs text-neutral-600">
                             {[item.institution, item.category, item.award]
                               .filter(Boolean)
                               .join(' · ') || 'Peserta'}
                           </p>
                           {item.eventName && (
-                            <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                            <p className="mt-0.5 truncate text-[11px] text-neutral-500">
                               {item.eventName}
                             </p>
                           )}
                         </div>
-                        <span className="shrink-0 rounded-md bg-white px-2 py-1 font-mono text-[10px] font-semibold text-[#1E3A5F] ring-1 ring-slate-200">
+                        <span className="shrink-0 rounded border border-neutral-300 bg-[#FAFAFB] px-2 py-1 font-mono text-[10px] font-semibold text-[#0F1114]">
                           {item.certificateNumber || item.barcode}
                         </span>
                       </button>
@@ -922,8 +905,8 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                   </div>
                 </div>
               )}
-            </section>
-          </div>
+            </div>
+          </section>
         ) : (
           <div className="space-y-5">
             <div className="flex flex-wrap items-center gap-4">
@@ -936,7 +919,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                     setNoticeMsg(null);
                     setErrorMsg(null);
                   }}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1E3A5F] hover:underline"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F1114] hover:underline"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
                   Kembali ke Daftar ({matchedParticipants.length})
@@ -945,7 +928,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
               <button
                 type="button"
                 onClick={handleResetLookup}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#1E3A5F] hover:underline"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-600 hover:text-[#0F1114] hover:underline"
               >
                 <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
                 Cek Sertifikat Lain
@@ -955,7 +938,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
             {noticeMsg && (
               <div
                 role="status"
-                className="flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
+                className="flex items-start gap-2.5 rounded border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-950"
               >
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
                 <span>{noticeMsg}</span>
@@ -965,7 +948,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
             {errorMsg && (
               <div
                 role="alert"
-                className="flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+                className="flex items-start gap-2.5 rounded border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900"
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
                 <span>{errorMsg}</span>
@@ -974,19 +957,19 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
 
             {/* Live print queue status banner */}
             {isWaiting ? (
-              <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-5">
+              <div className="rounded border border-amber-300 bg-amber-50 p-5">
                 <div className="flex items-start gap-3">
-                  <Clock className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" aria-hidden="true" />
+                  <Clock className="mt-0.5 h-5 w-5 shrink-0 text-amber-800" aria-hidden="true" />
                   <div>
-                    <h2 className="text-sm font-bold text-amber-900">
+                    <h2 className="text-sm font-bold text-amber-950">
                       Dalam Antrian Cetak Panitia
                     </h2>
-                    <p className="mt-1 text-xs leading-relaxed text-amber-800">
+                    <p className="mt-1 text-xs leading-relaxed text-amber-900">
                       Permintaan cetak Anda sedang menunggu giliran di printer meja panitia. Halaman
                       ini akan otomatis berubah ketika sertifikat selesai dicetak.
                     </p>
                     {ticket?.requestedAt && (
-                      <p className="mt-1.5 font-mono text-[11px] text-amber-800 tabular-nums">
+                      <p className="mt-1.5 font-mono text-[11px] text-amber-900 tabular-nums">
                         Masuk antrian: {ticket.requestedAt}
                       </p>
                     )}
@@ -994,14 +977,14 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                 </div>
               </div>
             ) : isAlreadyPrinted ? (
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5">
+              <div className="rounded border border-emerald-300 bg-emerald-50 p-5">
                 <div className="flex items-start gap-3">
                   <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" aria-hidden="true" />
                   <div>
-                    <h2 className="text-sm font-bold text-emerald-900">
+                    <h2 className="text-sm font-bold text-emerald-950">
                       Sertifikat Sudah Dicetak — Silakan Ambil di Meja Panitia
                     </h2>
-                    <p className="mt-1 text-xs text-emerald-800">
+                    <p className="mt-1 text-xs text-emerald-900">
                       Tunjukkan kode{' '}
                       <span className="font-mono font-semibold">
                         {resolveCertificateBarcodeValue(participant)}
@@ -1016,11 +999,11 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
               {/* Preview */}
               <div className="lg:col-span-7">
-                <div className="overflow-hidden rounded-xl border border-slate-200 bg-white p-3">
-                  <div className="relative aspect-[1.414/1] w-full overflow-hidden rounded-lg bg-slate-100">
+                <div className="overflow-hidden border border-neutral-300 bg-white p-3">
+                  <div className="relative aspect-[1.414/1] w-full overflow-hidden bg-neutral-100">
                     {isRendering || !previewDataUrl ? (
-                      <div className="flex h-full items-center justify-center gap-2 text-xs text-slate-500">
-                        <Loader2 className="h-4 w-4 animate-spin text-[#1E3A5F]" />
+                      <div className="flex h-full items-center justify-center gap-2 text-xs text-neutral-500">
+                        <Loader2 className="h-4 w-4 animate-spin text-[#0F1114]" />
                         Menyiapkan pratinjau sertifikat…
                       </div>
                     ) : (
@@ -1035,59 +1018,61 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
               </div>
 
               {/* Actions & identity */}
-              <div className="flex flex-col justify-between gap-5 rounded-xl border border-slate-200 bg-white p-6 lg:col-span-5">
+              <div className="flex flex-col justify-between gap-5 border border-neutral-300 bg-white p-6 lg:col-span-5">
                 <div className="space-y-3">
                   <div>
-                    <p className="font-mono text-xs font-medium text-[#9A742B]">
+                    <p className="font-mono text-xs font-semibold text-[#8F6000]">
                       {resolveCertificateBarcodeValue(participant)}
                     </p>
-                    <h2 className="mt-1 text-xl font-bold text-slate-900">{participant.name}</h2>
+                    <h2 className="mt-1 font-[family-name:var(--font-display)] text-xl font-bold text-[#0F1114]">
+                      {participant.name}
+                    </h2>
                   </div>
 
-                  <dl className="space-y-2 border-t border-slate-100 pt-3 text-xs">
+                  <dl className="space-y-2 border-t border-neutral-200 pt-3 text-xs">
                     {participant.institution && (
                       <div className="flex justify-between gap-3">
-                        <dt className="text-slate-500">Instansi</dt>
-                        <dd className="text-right font-medium text-slate-800">
+                        <dt className="text-neutral-500">Instansi</dt>
+                        <dd className="text-right font-medium text-[#0F1114]">
                           {participant.institution}
                         </dd>
                       </div>
                     )}
                     {participant.category && (
                       <div className="flex justify-between gap-3">
-                        <dt className="text-slate-500">Kategori</dt>
-                        <dd className="text-right font-medium text-slate-800">
+                        <dt className="text-neutral-500">Kategori</dt>
+                        <dd className="text-right font-medium text-[#0F1114]">
                           {participant.category}
                         </dd>
                       </div>
                     )}
                     {participant.award && (
                       <div className="flex justify-between gap-3">
-                        <dt className="text-slate-500">Predikat</dt>
-                        <dd className="text-right font-semibold text-slate-900">
+                        <dt className="text-neutral-500">Predikat</dt>
+                        <dd className="text-right font-semibold text-[#0F1114]">
                           {participant.award}
                         </dd>
                       </div>
                     )}
                     {participant.eventName && (
                       <div className="flex justify-between gap-3">
-                        <dt className="text-slate-500">Event</dt>
-                        <dd className="text-right font-medium text-slate-800">
+                        <dt className="text-neutral-500">Event</dt>
+                        <dd className="text-right font-medium text-[#0F1114]">
                           {participant.eventName}
                         </dd>
                       </div>
                     )}
                     {participant.organizer && (
                       <div className="flex justify-between gap-3">
-                        <dt className="text-slate-500">Penyelenggara</dt>
-                        <dd className="text-right font-medium text-slate-800">
+                        <dt className="text-neutral-500">Penyelenggara</dt>
+                        <dd className="text-right font-medium text-[#0F1114]">
                           {participant.organizer}
                         </dd>
                       </div>
                     )}
                     <div className="flex justify-between gap-3">
-                      <dt className="text-slate-500">Unduh PDF</dt>
-                      <dd className="font-mono text-slate-700 tabular-nums">
+                      <dt className="text-neutral-500">Unduh PDF</dt>
+                      <dd className="font-mono text-neutral-700 tabular-nums">
                         {participant.isDownloaded
                           ? `Sudah (${participant.downloadCount}x)`
                           : 'Belum'}
@@ -1096,17 +1081,17 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                   </dl>
                 </div>
 
-                <div className="space-y-2.5 border-t border-slate-100 pt-4">
+                <div className="space-y-2.5 border-t border-neutral-200 pt-4">
                   <button
                     type="button"
                     onClick={() => void handleDownloadPdf()}
                     disabled={isDownloading || isRendering}
-                    className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#1E3A5F] px-4 text-sm font-semibold text-white hover:bg-[#162C49] disabled:opacity-55"
+                    className="inline-flex h-11 w-full items-center justify-center gap-2 rounded bg-[#0F1114] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#23272D] disabled:opacity-55"
                   >
                     {isDownloading ? (
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                     ) : (
-                      <Download className="h-4 w-4" aria-hidden="true" />
+                      <Download className="h-4 w-4 text-[#EAB308]" aria-hidden="true" />
                     )}
                     Unduh PDF ke Perangkat
                   </button>
@@ -1115,7 +1100,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                     type="button"
                     onClick={() => void handleEnqueuePrint()}
                     disabled={isQueueing || isWaiting}
-                    className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg border border-[#1E3A5F] bg-white px-4 text-sm font-semibold text-[#1E3A5F] hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="inline-flex h-11 w-full items-center justify-center gap-2 rounded border border-[#0F1114] bg-white px-4 text-sm font-semibold text-[#0F1114] transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {isQueueing ? (
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -1129,7 +1114,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                         : 'Masuk Antrian Cetak Panitia'}
                   </button>
 
-                  <p className="pt-1 text-center text-[11px] leading-relaxed text-slate-500">
+                  <p className="pt-1 text-center text-[11px] leading-relaxed text-neutral-500">
                     Ingin dicetak fisik? Pilih <strong>Masuk Antrian Cetak Panitia</strong> agar
                     langsung tampil di printer meja panitia.
                   </p>

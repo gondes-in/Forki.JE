@@ -57,6 +57,11 @@ export function setForkiMemberPhotoCache(memberKey: string, photoDataUrl?: strin
   }
 }
 
+export function clearForkiMemberPhotoCache(): void {
+  photoCache.clear();
+  inflightRequests.clear();
+}
+
 interface ForkiMemberAvatarProps {
   member: ForkiMember;
   size?: 'sm' | 'md';

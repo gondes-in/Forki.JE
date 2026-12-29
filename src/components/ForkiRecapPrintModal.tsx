@@ -298,7 +298,7 @@ export const ForkiRecapPrintModal: React.FC<ForkiRecapPrintModalProps> = ({
                   <thead>
                     <tr className="bg-[#1E3A5F] text-white">
                       <th className="border border-[#1E3A5F] px-1.5 py-1 text-center">No</th>
-                      <th className="border border-[#1E3A5F] px-1.5 py-1 text-left">No. Regestrasi</th>
+                      <th className="border border-[#1E3A5F] px-1.5 py-1 text-left">No. Registrasi</th>
                       <th className="border border-[#1E3A5F] px-1.5 py-1 text-left">Nama Atlet</th>
                       <th className="border border-[#1E3A5F] px-1.5 py-1 text-left">TTL</th>
                       <th className="border border-[#1E3A5F] px-1.5 py-1 text-left">Kecamatan</th>
