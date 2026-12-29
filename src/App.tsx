@@ -11,6 +11,9 @@ import {
   Loader2,
   LogOut,
   Menu,
+  PanelLeft,
+  Pin,
+  PinOff,
   QrCode,
   RefreshCw,
   ShieldCheck,
@@ -104,6 +107,7 @@ import { SmoothScrollProvider } from './components/SmoothScrollProvider';
 import { isActiveRegisteredAdmin } from './lib/adminAccountService';
 
 const STORAGE_LAST_EVENT = 'sertifikat_lomba_last_event';
+const STORAGE_SIDEBAR_PINNED = 'forki_admin_sidebar_pinned';
 
 const CLOSED_CONFIRM: ConfirmDialogState = {
   isOpen: false,
@@ -273,10 +277,70 @@ function MainApp() {
     'Pengaturan Sistem': true,
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarPinned, setSidebarPinned] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(STORAGE_SIDEBAR_PINNED) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [sidebarHoverOpen, setSidebarHoverOpen] = useState(false);
+  const sidebarHoverTimerRef = useRef<number | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [isRefreshingHeader, setIsRefreshingHeader] = useState(false);
   const supabaseLoggedInRef = useRef(false);
+
+  const toggleSidebarPin = useCallback(() => {
+    setSidebarPinned((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(STORAGE_SIDEBAR_PINNED, String(next));
+      } catch {
+        // ignore storage errors
+      }
+      if (next) {
+        setSidebarHoverOpen(false);
+        setMobileMenuOpen(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const clearSidebarHoverTimer = useCallback(() => {
+    if (sidebarHoverTimerRef.current !== null) {
+      window.clearTimeout(sidebarHoverTimerRef.current);
+      sidebarHoverTimerRef.current = null;
+    }
+  }, []);
+
+  const openSidebarHover = useCallback(() => {
+    clearSidebarHoverTimer();
+    setSidebarHoverOpen(true);
+  }, [clearSidebarHoverTimer]);
+
+  const scheduleSidebarHoverClose = useCallback(() => {
+    clearSidebarHoverTimer();
+    sidebarHoverTimerRef.current = window.setTimeout(() => {
+      setSidebarHoverOpen(false);
+    }, 240);
+  }, [clearSidebarHoverTimer]);
+
+  useEffect(() => {
+    return () => clearSidebarHoverTimer();
+  }, [clearSidebarHoverTimer]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen && !sidebarHoverOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMobileMenuOpen(false);
+        setSidebarHoverOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen, sidebarHoverOpen]);
 
   // Live print queue & downloaded count
   const [queueItems, setQueueItems] = useState<PrintQueueItem[]>([]);
@@ -1156,7 +1220,10 @@ function MainApp() {
                           onClick={() => {
                             setActiveTab('template');
                             setTemplateSubTab(sub.id);
-                            if (closeOnSelect) setMobileMenuOpen(false);
+                            if (closeOnSelect) {
+                              setMobileMenuOpen(false);
+                              setSidebarHoverOpen(false);
+                            }
                           }}
                           className={`flex w-full items-center gap-2.5 rounded px-3 py-2 text-sm font-medium transition-colors duration-150 whitespace-nowrap ${
                             active
@@ -1183,7 +1250,10 @@ function MainApp() {
                             onClick={() => {
                               setActiveTab('settings');
                               setSettingsSubTab(sub.id);
-                              if (closeOnSelect) setMobileMenuOpen(false);
+                              if (closeOnSelect) {
+                                setMobileMenuOpen(false);
+                                setSidebarHoverOpen(false);
+                              }
                             }}
                             className={`flex w-full items-center gap-2.5 rounded px-3 py-2 text-sm font-medium transition-colors duration-150 whitespace-nowrap ${
                               active
@@ -1208,7 +1278,10 @@ function MainApp() {
                             type="button"
                             onClick={() => {
                               setActiveTab(item.id);
-                              if (closeOnSelect) setMobileMenuOpen(false);
+                              if (closeOnSelect) {
+                                setMobileMenuOpen(false);
+                                setSidebarHoverOpen(false);
+                              }
                             }}
                             className={`flex w-full items-center justify-between gap-2 rounded px-3 py-2 text-sm font-medium transition-colors duration-150 whitespace-nowrap ${
                               active
@@ -1249,93 +1322,55 @@ function MainApp() {
   return (
     <>
       <div className="no-print flex min-h-screen bg-[#ECEEF0] text-[#0F1114]">
-        {/* Desktop Sidebar */}
-        <aside className="hidden w-64 shrink-0 flex-col bg-[#0F1114] text-white lg:flex">
-          <div className="flex h-16 items-center gap-2.5 border-b border-white/10 px-5">
-            <img
-              src="/assets/aistudio/1000000352_bf104512.png"
-              alt="Logo FORKI JEPARA"
-              className="h-8 w-auto shrink-0 object-contain"
-            />
-            <span className="forki-wordmark-on-dark font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] whitespace-nowrap">
-              FORKI JEPARA
-            </span>
-          </div>
-
-          {renderSidebarNav(false)}
-
-          <div className="space-y-3 border-t border-white/10 p-4">
-            <div className="text-xs">
-              <p className="truncate font-semibold text-neutral-100">{activeEvent.title}</p>
-              <p className="mt-0.5 font-mono text-[11px] text-neutral-400 tabular-nums">
-                {activeEvent.printedCount.toLocaleString('id-ID')} /{' '}
-                {activeEvent.totalParticipants.toLocaleString('id-ID')} dicetak
-              </p>
-              {user && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveEvent(null);
-                    setCurrentMember(null);
-                  }}
-                  className="mt-1.5 text-[11px] font-medium text-[#EAB308] hover:underline"
-                >
-                  Ganti acara
-                </button>
-              )}
-            </div>
-
-            <div className="border-t border-white/10 pt-3">
-              <div className="flex items-center gap-2.5">
+        {/* Pinned Desktop Sidebar (only when user explicitly pins it) */}
+        {sidebarPinned && (
+          <aside className="hidden w-64 shrink-0 flex-col bg-[#0F1114] text-white lg:flex">
+            <div className="flex h-16 items-center justify-between gap-2 border-b border-white/10 px-5">
+              <div className="flex min-w-0 items-center gap-2.5">
                 <img
-                  src="/assets/admin-avatar.svg"
-                  alt="Foto profil admin"
-                  className="h-9 w-9 shrink-0 rounded-full border border-white/20 bg-neutral-800 object-cover"
+                  src="/assets/aistudio/1000000352_bf104512.png"
+                  alt="Logo FORKI JEPARA"
+                  className="h-8 w-auto shrink-0 object-contain"
                 />
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-white">
-                    {currentMember.displayName}
-                  </p>
-                  <p className="truncate font-mono text-[11px] text-neutral-400">
-                    {currentMember.officerId} · {isAdmin ? 'Admin' : 'Panitia'}
-                  </p>
-                </div>
+                <span className="forki-wordmark-on-dark font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] whitespace-nowrap">
+                  FORKI JEPARA
+                </span>
               </div>
+              <button
+                type="button"
+                onClick={toggleSidebarPin}
+                title="Aktifkan auto-hide panel"
+                aria-label="Aktifkan auto-hide panel"
+                className="rounded-md p-1.5 text-neutral-400 transition-colors hover:bg-white/10 hover:text-[#EAB308]"
+              >
+                <PinOff className="h-4 w-4" aria-hidden="true" />
+              </button>
             </div>
-          </div>
-        </aside>
 
-        {/* Mobile Drawer */}
-        {mobileMenuOpen && (
-          <div className="fixed inset-0 z-40 flex lg:hidden">
-            <div
-              className="fixed inset-0 bg-black/55"
-              onClick={() => setMobileMenuOpen(false)}
-              aria-hidden="true"
-            />
-            <aside className="relative z-50 flex w-72 flex-col bg-[#0F1114] text-white">
-              <div className="flex h-16 items-center justify-between border-b border-white/10 px-5">
-                <div className="flex items-center gap-2.5">
-                  <img
-                    src="/assets/aistudio/1000000352_bf104512.png"
-                    alt="Logo FORKI JEPARA"
-                    className="h-8 w-auto shrink-0 object-contain"
-                  />
-                  <span className="forki-wordmark-on-dark font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] whitespace-nowrap">
-                    FORKI JEPARA
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="rounded p-1 text-neutral-400 hover:bg-white/10 hover:text-white"
-                  aria-label="Tutup menu"
-                >
-                  <X className="h-5 w-5" />
-                </button>
+            {renderSidebarNav(false)}
+
+            <div className="space-y-3 border-t border-white/10 p-4">
+              <div className="text-xs">
+                <p className="truncate font-semibold text-neutral-100">{activeEvent.title}</p>
+                <p className="mt-0.5 font-mono text-[11px] text-neutral-400 tabular-nums">
+                  {activeEvent.printedCount.toLocaleString('id-ID')} /{' '}
+                  {activeEvent.totalParticipants.toLocaleString('id-ID')} dicetak
+                </p>
+                {user && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveEvent(null);
+                      setCurrentMember(null);
+                    }}
+                    className="mt-1.5 text-[11px] font-medium text-[#EAB308] hover:underline"
+                  >
+                    Ganti acara
+                  </button>
+                )}
               </div>
-              {renderSidebarNav(true)}
-              <div className="border-t border-white/10 p-4">
+
+              <div className="border-t border-white/10 pt-3">
                 <div className="flex items-center gap-2.5">
                   <img
                     src="/assets/admin-avatar.svg"
@@ -1352,21 +1387,139 @@ function MainApp() {
                   </div>
                 </div>
               </div>
-            </aside>
-          </div>
+            </div>
+          </aside>
         )}
+
+        {/* Invisible left-edge hover zone to reveal auto-hidden sidebar on laptop/desktop */}
+        {!sidebarPinned && !mobileMenuOpen && (
+          <div
+            onMouseEnter={openSidebarHover}
+            aria-hidden="true"
+            className="fixed inset-y-0 left-0 z-30 hidden w-3 lg:block"
+          />
+        )}
+
+        {/* Auto-hide Slide-Over Drawer (Desktop hover & click / Tablet / Mobile) */}
+        <AnimatePresence>
+          {((!sidebarPinned && sidebarHoverOpen) || mobileMenuOpen) && (
+            <div className={`fixed inset-0 z-40 flex ${sidebarPinned ? 'lg:hidden' : ''}`}>
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.16 }}
+                className="fixed inset-0 bg-black/45"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setSidebarHoverOpen(false);
+                }}
+                aria-hidden="true"
+              />
+              <motion.aside
+                initial={{ x: '-100%' }}
+                animate={{ x: 0 }}
+                exit={{ x: '-100%' }}
+                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                onMouseEnter={clearSidebarHoverTimer}
+                onMouseLeave={() => {
+                  if (!mobileMenuOpen && !sidebarPinned) scheduleSidebarHoverClose();
+                }}
+                className="relative z-50 flex w-72 max-w-[85vw] flex-col bg-[#0F1114] text-white shadow-2xl"
+              >
+                <div className="flex h-16 items-center justify-between gap-2 border-b border-white/10 px-5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <img
+                      src="/assets/aistudio/1000000352_bf104512.png"
+                      alt="Logo FORKI JEPARA"
+                      className="h-8 w-auto shrink-0 object-contain"
+                    />
+                    <span className="forki-wordmark-on-dark font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] whitespace-nowrap">
+                      FORKI JEPARA
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={toggleSidebarPin}
+                      title="Sematkan panel tetap terbuka"
+                      aria-label="Sematkan panel tetap terbuka"
+                      className="hidden rounded-md p-1.5 text-neutral-400 transition-colors hover:bg-white/10 hover:text-[#EAB308] lg:inline-flex"
+                    >
+                      <Pin className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        setSidebarHoverOpen(false);
+                      }}
+                      className="rounded-md p-1.5 text-neutral-400 transition-colors hover:bg-white/10 hover:text-white"
+                      aria-label="Tutup menu"
+                    >
+                      <X className="h-5 w-5" />
+                    </button>
+                  </div>
+                </div>
+                {renderSidebarNav(true)}
+                <div className="space-y-3 border-t border-white/10 p-4">
+                  <div className="text-xs">
+                    <p className="truncate font-semibold text-neutral-100">{activeEvent.title}</p>
+                    <p className="mt-0.5 font-mono text-[11px] text-neutral-400 tabular-nums">
+                      {activeEvent.printedCount.toLocaleString('id-ID')} /{' '}
+                      {activeEvent.totalParticipants.toLocaleString('id-ID')} dicetak
+                    </p>
+                  </div>
+                  <div className="border-t border-white/10 pt-3">
+                    <div className="flex items-center gap-2.5">
+                      <img
+                        src="/assets/admin-avatar.svg"
+                        alt="Foto profil admin"
+                        className="h-9 w-9 shrink-0 rounded-full border border-white/20 bg-neutral-800 object-cover"
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-white">
+                          {currentMember.displayName}
+                        </p>
+                        <p className="truncate font-mono text-[11px] text-neutral-400">
+                          {currentMember.officerId} · {isAdmin ? 'Admin' : 'Panitia'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </motion.aside>
+            </div>
+          )}
+        </AnimatePresence>
 
         {/* Main area */}
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-neutral-300 bg-white px-4 sm:px-6">
-            <div className="flex min-w-0 items-center gap-3">
+            <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
               <button
                 type="button"
-                onClick={() => setMobileMenuOpen(true)}
-                className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 lg:hidden"
+                onClick={() => {
+                  if (sidebarPinned) {
+                    toggleSidebarPin();
+                  } else {
+                    setMobileMenuOpen(true);
+                  }
+                }}
+                title={sidebarPinned ? 'Sembunyikan menu samping' : 'Buka menu navigasi'}
+                className={`inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:border-slate-400 hover:bg-slate-50 hover:text-slate-950 ${
+                  sidebarPinned ? 'lg:hidden' : ''
+                }`}
                 aria-label="Buka menu navigasi"
               >
-                <Menu className="h-5 w-5" />
+                {sidebarPinned ? (
+                  <PanelLeft className="h-4 w-4" />
+                ) : (
+                  <>
+                    <Menu className="h-4 w-4" />
+                    <span className="hidden sm:inline">Menu</span>
+                  </>
+                )}
               </button>
               <div className="flex min-w-0 items-center gap-2 text-sm">
                 <span className="truncate font-semibold text-slate-900">{activeNavLabel}</span>
@@ -1437,7 +1590,7 @@ function MainApp() {
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-[1320px] flex-1 p-4 sm:p-6">
+          <main className="mx-auto w-full max-w-[1600px] flex-1 p-4 sm:p-6">
             <AnimatePresence>
             {statusBanner && (
               <motion.div

@@ -28,6 +28,35 @@ interface AuthLandingProps {
   notice: string | null;
 }
 
+function getPhoneLandingMetrics(): { forceMobile: boolean; zoom: number; minHeightPx: number | null } {
+  if (typeof window === 'undefined') {
+    return { forceMobile: false, zoom: 1, minHeightPx: null };
+  }
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const shortestScreen = Math.min(window.screen.width || vw, window.screen.height || vh);
+  const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  const anyCoarse = window.matchMedia?.('(any-pointer: coarse)').matches ?? false;
+  const hasTouch = (navigator.maxTouchPoints ?? 0) > 0;
+
+  // Real phone hardware (even when browser "Desktop site" spoofs viewport to ~980px)
+  const isPhoneScreen = shortestScreen > 0 && shortestScreen <= 540 && (coarsePointer || anyCoarse || hasTouch);
+  // Fallback for Android browsers that spoof screen.width to ~980px in portrait "Desktop site" mode
+  // (tablets/iPads are <= 1.44 aspect ratio; phones are ~1.73–2.22)
+  const isSpoofedPhoneDesktop =
+    (coarsePointer || (anyCoarse && hasTouch)) &&
+    vw >= 860 &&
+    vw <= 1040 &&
+    vh >= vw * 1.48;
+
+  const forceMobile = vw <= 540 || isPhoneScreen || isSpoofedPhoneDesktop;
+  const isDesktopModeOnPhone = forceMobile && vw > 540 && vh >= vw;
+  const zoom = isDesktopModeOnPhone ? Math.min(vw / 420, 2.5) : 1;
+  const minHeightPx = isDesktopModeOnPhone ? Math.ceil(vh / zoom) : null;
+
+  return { forceMobile, zoom, minHeightPx };
+}
+
 export const AuthLanding: React.FC<AuthLandingProps> = ({
   defaultEventId,
   defaultEventTitle,
@@ -53,6 +82,20 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
   const [qrFullscreen, setQrFullscreen] = useState(false);
   const [fsCloseVisible, setFsCloseVisible] = useState(true);
   const fsHideTimerRef = React.useRef<number | null>(null);
+  const [phoneMetrics, setPhoneMetrics] = useState(() => getPhoneLandingMetrics());
+
+  useEffect(() => {
+    const sync = () => setPhoneMetrics(getPhoneLandingMetrics());
+    sync();
+    window.addEventListener('resize', sync);
+    window.addEventListener('orientationchange', sync);
+    return () => {
+      window.removeEventListener('resize', sync);
+      window.removeEventListener('orientationchange', sync);
+    };
+  }, []);
+
+  const { forceMobile, zoom, minHeightPx } = phoneMetrics;
 
   const revealFsClose = React.useCallback(() => {
     setFsCloseVisible(true);
@@ -150,45 +193,61 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-white text-neutral-950">
-      {/* Calm White Top Bar */}
-      <header className="w-full border-b border-neutral-200/80 bg-white">
-        <div className="mx-auto flex h-[68px] w-full max-w-5xl items-center justify-between gap-6 px-5 sm:px-8">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <img
-              src="/assets/aistudio/1000000352_bf104512.png"
-              alt="Logo FORKI JEPARA"
-              className="h-9 w-auto shrink-0 object-contain"
-            />
-            <span className="forki-wordmark font-[family-name:var(--font-brand)] text-[17px] font-extrabold tracking-[0.05em] whitespace-nowrap shrink-0">
-              FORKI JEPARA
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setRoleTab((prev) => (prev === 'peserta' ? 'admin' : 'peserta'));
-              setLocalError(null);
-            }}
-            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-neutral-200 bg-white px-3.5 text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-400 hover:text-neutral-950 whitespace-nowrap shrink-0"
+    <div className="min-h-dvh w-full overflow-x-hidden bg-white text-neutral-950">
+      <div
+        className={`flex flex-col bg-white ${minHeightPx ? '' : 'min-h-dvh'}`}
+        style={
+          zoom > 1
+            ? { zoom, minHeight: minHeightPx ? `${minHeightPx}px` : undefined }
+            : undefined
+        }
+      >
+        {/* Calm White Top Bar */}
+        <header className="w-full border-b border-neutral-200/80 bg-white">
+          <div
+            className={`mx-auto flex h-[68px] w-full items-center justify-between gap-6 ${
+              forceMobile ? 'px-5' : 'max-w-5xl px-5 sm:px-8'
+            }`}
           >
-            {roleTab === 'peserta' ? (
-              'Login Admin'
-            ) : (
-              <>
-                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                Kembali
-              </>
-            )}
-          </button>
-        </div>
-      </header>
+            <div className="flex min-w-0 items-center gap-2.5">
+              <img
+                src="/assets/aistudio/1000000352_bf104512.png"
+                alt="Logo FORKI JEPARA"
+                className="h-9 w-auto shrink-0 object-contain"
+              />
+              <span className="forki-wordmark font-[family-name:var(--font-brand)] text-[17px] font-extrabold tracking-[0.05em] whitespace-nowrap shrink-0">
+                FORKI JEPARA
+              </span>
+            </div>
 
-      {/* Main Content */}
-      <main className="flex flex-1 items-center">
-        {roleTab === 'admin' ? (
-          <div className="mx-auto flex w-full max-w-5xl justify-center px-5 py-12 sm:px-8">
+            <button
+              type="button"
+              onClick={() => {
+                setRoleTab((prev) => (prev === 'peserta' ? 'admin' : 'peserta'));
+                setLocalError(null);
+              }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-neutral-200 bg-white px-3.5 text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-400 hover:text-neutral-950 whitespace-nowrap shrink-0"
+            >
+              {roleTab === 'peserta' ? (
+                'Login Admin'
+              ) : (
+                <>
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  Kembali
+                </>
+              )}
+            </button>
+          </div>
+        </header>
+
+        {/* Main Content */}
+        <main className="flex flex-1 items-center">
+          {roleTab === 'admin' ? (
+            <div
+              className={`mx-auto flex w-full justify-center py-12 ${
+                forceMobile ? 'px-5' : 'max-w-5xl px-5 sm:px-8'
+              }`}
+            >
             <motion.section
               key="admin-only"
               initial={{ opacity: 0 }}
@@ -292,50 +351,64 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
               )}
             </motion.section>
           </div>
-        ) : (
-          <div className="mx-auto grid w-full max-w-5xl grid-cols-1 items-center gap-10 px-5 py-10 sm:px-8 lg:grid-cols-12 lg:gap-16 lg:py-16">
-            {/* Left: Quiet, confident typography — zero redundant lists or repeated labels */}
-            <section className="lg:col-span-6">
-              <p className="text-sm font-medium text-neutral-500">
-                Pengkab FORKI Kabupaten Jepara
-              </p>
+          ) : (
+            <div
+              className={`mx-auto grid w-full grid-cols-1 items-center ${
+                forceMobile
+                  ? 'gap-7 px-5 py-7'
+                  : 'max-w-5xl gap-10 px-5 py-10 sm:px-8 md:grid-cols-12 md:gap-10 md:py-14 lg:gap-16 lg:py-16'
+              }`}
+            >
+              {/* Left: Quiet, confident typography — zero redundant lists or repeated labels */}
+              <section className={forceMobile ? 'min-w-0' : 'min-w-0 md:col-span-6'}>
+                <p className="text-sm font-medium text-neutral-500">
+                  Pengkab FORKI Kabupaten Jepara
+                </p>
 
-              <h1 className="mt-3 font-[family-name:var(--font-display)] text-[clamp(2rem,3.4vw,3rem)] font-bold leading-[1.12] tracking-[-0.025em] text-neutral-950 [text-wrap:balance]">
-                Kartu Anggota &amp; Sertifikat Digital
-              </h1>
-
-              <p className="mt-4 max-w-md text-[15px] leading-relaxed text-neutral-600">
-                Verifikasi Kartu Tanda Anggota, unduh sertifikat lomba atau ijazah UKT, dan ajukan
-                cetak di meja panitia.
-              </p>
-
-              {showPortalButton && (
-                <div className="mt-8">
-                  <button
-                    type="button"
-                    onClick={() => onOpenPortal({ eventId: cleanEventId })}
-                    className="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-neutral-950 px-6 text-sm font-medium text-white transition-colors hover:bg-neutral-800 whitespace-nowrap"
-                  >
-                    Buka Portal Peserta
-                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                </div>
-              )}
-
-              {(localError || notice) && (
-                <div
-                  role="alert"
-                  className="mt-6 flex max-w-md items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900"
+                <h1
+                  className={`mt-3 font-[family-name:var(--font-display)] font-bold leading-[1.12] tracking-[-0.025em] text-neutral-950 [text-wrap:balance] ${
+                    forceMobile ? 'text-[1.95rem]' : 'text-[clamp(1.9rem,3.6vw,3rem)]'
+                  }`}
                 >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
-                  <span>{localError || notice}</span>
-                </div>
-              )}
-            </section>
+                  Kartu Anggota &amp; Sertifikat Digital
+                </h1>
 
-            {/* Right: Soft borderless QR surface — pure, balanced, scannable */}
-            <section className="lg:col-span-6">
-              <div className="mx-auto w-full max-w-[340px] rounded-xl bg-neutral-50 p-6 sm:p-7 lg:ml-auto lg:mr-0">
+                <p className="mt-4 max-w-md text-[15px] leading-relaxed text-neutral-600">
+                  Verifikasi Kartu Tanda Anggota, unduh sertifikat lomba atau ijazah UKT, dan ajukan
+                  cetak di meja panitia.
+                </p>
+
+                {showPortalButton && (
+                  <div className="mt-8">
+                    <button
+                      type="button"
+                      onClick={() => onOpenPortal({ eventId: cleanEventId })}
+                      className="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-neutral-950 px-6 text-sm font-medium text-white transition-colors hover:bg-neutral-800 whitespace-nowrap"
+                    >
+                      Buka Portal Peserta
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+
+                {(localError || notice) && (
+                  <div
+                    role="alert"
+                    className="mt-6 flex max-w-md items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900"
+                  >
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+                    <span>{localError || notice}</span>
+                  </div>
+                )}
+              </section>
+
+              {/* Right: Soft borderless QR surface — pure, balanced, scannable */}
+              <section className={forceMobile ? 'min-w-0' : 'min-w-0 md:col-span-6'}>
+                <div
+                  className={`mx-auto w-full rounded-xl bg-neutral-50 p-5 ${
+                    forceMobile ? '' : 'sm:max-w-[340px] sm:p-6 md:ml-auto md:mr-0 lg:p-7'
+                  }`}
+                >
                 <div className="flex aspect-square w-full items-center justify-center rounded-lg bg-white p-3 shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
                   {qrDataUrl ? (
                     <img
@@ -388,11 +461,16 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
 
       {/* Whisper-quiet Footer */}
       <footer className="w-full border-t border-neutral-100 bg-white">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-5 py-4 text-xs text-neutral-400 sm:px-8">
+        <div
+          className={`mx-auto flex items-center justify-between gap-4 py-4 text-xs text-neutral-400 ${
+            forceMobile ? 'px-5' : 'max-w-5xl px-5 sm:px-8'
+          }`}
+        >
           <span>FORKI Kabupaten Jepara · Jawa Tengah</span>
           <span>Layanan Resmi</span>
         </div>
       </footer>
+      </div>
 
       {/* Fullscreen QR Kiosk Overlay */}
       <AnimatePresence>

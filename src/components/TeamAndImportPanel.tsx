@@ -861,15 +861,15 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
             )}
           </div>
 
-          {/* Desktop (>= md): full-width table */}
-          <div className="mt-4 hidden overflow-x-auto rounded-lg border border-slate-200 md:block">
-            <table className="w-full border-collapse text-left text-xs">
+          {/* Desktop (>= md): full-width table, zero horizontal scroll */}
+          <div className="mt-4 hidden rounded-lg border border-slate-200 md:block">
+            <table className="w-full table-fixed border-collapse text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
                 <tr>
-                  <th className="px-4 py-2.5">ID Panitia</th>
-                  <th className="px-4 py-2.5">Nama Petugas</th>
-                  <th className="px-4 py-2.5">Status</th>
-                  <th className="px-4 py-2.5 text-right">Aksi</th>
+                  <th className="w-[22%] px-4 py-2.5">ID Panitia</th>
+                  <th className="w-[34%] px-4 py-2.5">Nama Petugas</th>
+                  <th className="w-[18%] px-4 py-2.5">Status</th>
+                  <th className="w-[26%] px-4 py-2.5 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

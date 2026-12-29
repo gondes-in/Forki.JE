@@ -1110,7 +1110,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                     <th className="w-[27%] px-3 py-3">Alamat &amp; Kecamatan</th>
                     <th className="w-[13%] px-3 py-3">Perguruan</th>
                     <th className="w-[16%] px-3 py-3">Status &amp; Berlaku</th>
-                    <th className="w-[112px] px-3 py-3 text-right">Aksi</th>
+                    <th className="w-[128px] px-3 py-3 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">

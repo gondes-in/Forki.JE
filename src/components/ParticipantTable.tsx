@@ -629,58 +629,51 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
               ))}
             </div>
 
-            {/* Desktop (>= lg): full-width table */}
-            <div className="hidden overflow-x-auto lg:block">
-              <table className="w-full border-collapse text-left text-sm">
-              <thead className="border-b-2 border-slate-300 bg-slate-100 text-xs font-bold text-slate-700">
+            {/* Tablet & Desktop (>= md): compact 5-column table-fixed, zero horizontal scroll */}
+            <div className="hidden lg:block">
+              <table className="w-full table-fixed border-collapse text-left text-xs">
+              <thead className="border-b-2 border-slate-300 bg-slate-100 text-[11px] font-bold uppercase tracking-wide text-slate-700">
                 <tr>
-                  <th className="px-4 py-3 whitespace-nowrap">Kode Barcode</th>
-                  <th className="px-4 py-3 whitespace-nowrap">Nama Peserta</th>
-                  <th className="px-4 py-3 whitespace-nowrap">Instansi &amp; Kategori</th>
-                  <th className="px-4 py-3 whitespace-nowrap">Event &amp; Penyelenggara</th>
-                  <th className="px-4 py-3 whitespace-nowrap">Status Cetak</th>
-                  <th className="px-4 py-3 whitespace-nowrap">Unduh PDF</th>
-                  <th className="px-4 py-3 text-right whitespace-nowrap">Aksi</th>
+                  <th className="w-[29%] px-3 py-3">Kode &amp; Peserta</th>
+                  <th className="w-[27%] px-3 py-3">Instansi &amp; Event</th>
+                  <th className="w-[16%] px-3 py-3">Status Cetak</th>
+                  <th className="w-[12%] px-3 py-3">Unduh PDF</th>
+                  <th className="w-[16%] px-3 py-3 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {displayedItems.map((p) => (
-                  <tr key={p.barcodeKey} className="odd:bg-white even:bg-slate-50/60 transition-colors hover:bg-slate-100/80">
-                    <td className="px-4 py-3 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
-                      {resolveCertificateBarcodeValue(p)}
-                    </td>
-                    <td className="px-4 py-3">
-                      <p className="font-medium text-slate-900">{p.name}</p>
-                      <p className="font-mono text-[11px] text-slate-500 tabular-nums">
-                        {[p.award, p.certificateNumber].filter(Boolean).join(' · ') || '—'}
+                  <tr key={p.barcodeKey} className="align-top odd:bg-white even:bg-slate-50/60 transition-colors hover:bg-slate-100/80">
+                    <td className="px-3 py-3 break-words">
+                      <p className="font-semibold text-slate-900 leading-snug">{p.name}</p>
+                      <p className="mt-0.5 font-mono text-[11px] font-medium text-[#1E3A5F] tabular-nums">
+                        {resolveCertificateBarcodeValue(p)}
                       </p>
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-600">
-                      {[p.institution, p.category].filter(Boolean).join(' · ') || '—'}
-                    </td>
-                    <td className="px-4 py-3">
-                      {p.eventName || p.organizer ? (
-                        <>
-                          <p className="text-xs font-medium text-slate-900">
-                            {p.eventName || '—'}
-                          </p>
-                          <p className="text-[11px] text-slate-500">
-                            {p.organizer || '—'}
-                          </p>
-                        </>
-                      ) : (
-                        <span className="text-xs text-slate-400">—</span>
+                      {(p.award || p.certificateNumber) && (
+                        <p className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
+                          {[p.award, p.certificateNumber].filter(Boolean).join(' · ')}
+                        </p>
                       )}
                     </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
+                    <td className="px-3 py-3 break-words">
+                      <p className="text-xs font-medium text-slate-800 leading-snug">
+                        {[p.institution, p.category].filter(Boolean).join(' · ') || '—'}
+                      </p>
+                      {(p.eventName || p.organizer) && (
+                        <p className="mt-0.5 text-[11px] text-slate-500 leading-snug">
+                          {[p.eventName, p.organizer].filter(Boolean).join(' · ')}
+                        </p>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 break-words">
                       {p.printQueueStatus === 'waiting' ? (
                         <div className="flex flex-col">
                           <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#1E3A5F]">
-                            <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                            <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             Antrian Cetak
                           </span>
                           {p.printQueuedAt && (
-                            <span className="text-[11px] text-slate-500 tabular-nums">
+                            <span className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
                               {p.printQueuedAt}
                             </span>
                           )}
@@ -688,11 +681,11 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                       ) : p.isPrinted ? (
                         <div className="flex flex-col">
                           <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             Dicetak ({p.printCount}x)
                           </span>
                           {(p.printedAt || p.printedBy) && (
-                            <span className="text-[11px] text-slate-500 tabular-nums">
+                            <span className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
                               {p.printedAt}
                               {p.printedAt && p.printedBy ? ' · ' : ''}
                               {p.printedBy}
@@ -701,20 +694,20 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                         </div>
                       ) : (
                         <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700">
-                          <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                          <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                           Belum Dicetak
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
+                    <td className="px-3 py-3 break-words">
                       {p.isDownloaded ? (
                         <div className="flex flex-col">
                           <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#9A742B]">
-                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                            <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             Sudah ({p.downloadCount}x)
                           </span>
                           {p.downloadedAt && (
-                            <span className="text-[11px] text-slate-500 tabular-nums">
+                            <span className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
                               {p.downloadedAt}
                             </span>
                           )}
@@ -723,8 +716,8 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                         <span className="text-xs text-slate-400">Belum</span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
+                    <td className="px-3 py-3 text-right">
+                      <div className="inline-flex flex-wrap items-center justify-end gap-1">
                         <button
                           type="button"
                           onClick={() => onSelectForPrint(p)}
@@ -737,7 +730,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenBarcodeCard([p])}
-                          className="inline-flex h-8 items-center justify-center rounded-md border border-slate-300 bg-white px-2 text-slate-700 hover:bg-slate-50"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
                           title="Lihat kartu barcode & QR"
                           aria-label={`Kartu barcode ${p.name}`}
                         >
@@ -756,7 +749,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                           <button
                             type="button"
                             onClick={() => onRequestDelete(p)}
-                            className="inline-flex h-8 items-center justify-center rounded-md border border-slate-300 bg-white px-2 text-red-700 hover:bg-red-50"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-300 bg-white text-red-700 hover:bg-red-50"
                             title="Hapus peserta"
                             aria-label={`Hapus ${p.name}`}
                           >

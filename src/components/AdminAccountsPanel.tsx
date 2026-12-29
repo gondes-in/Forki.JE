@@ -555,17 +555,17 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
             ))}
           </div>
 
-          {/* Desktop (>= md): full-width table */}
-          <div className="hidden overflow-x-auto rounded-lg border border-slate-200 md:block">
-            <table className="w-full text-left text-xs">
+          {/* Desktop (>= md): full-width table, zero horizontal scroll */}
+          <div className="hidden rounded-lg border border-slate-200 md:block">
+            <table className="w-full table-fixed text-left text-xs">
               <thead className="bg-slate-50 text-slate-500">
                 <tr className="border-b border-slate-200">
-                  <th className="px-3 py-2 font-semibold">Nama</th>
-                  <th className="px-3 py-2 font-semibold">
+                  <th className="w-[26%] px-3 py-2 font-semibold">Nama</th>
+                  <th className="w-[36%] px-3 py-2 font-semibold">
                     {isSupabaseMode() ? 'ID Admin / Username' : 'ID Login / Email'}
                   </th>
-                  <th className="px-3 py-2 font-semibold">Status</th>
-                  <th className="px-3 py-2 text-right font-semibold">Aksi</th>
+                  <th className="w-[18%] px-3 py-2 font-semibold">Status</th>
+                  <th className="w-[20%] px-3 py-2 text-right font-semibold">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -583,7 +583,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
                           <span>Admin Utama</span>
                         </div>
                       </td>
-                      <td className="px-3 py-2 font-mono text-slate-700">{email}</td>
+                      <td className="px-3 py-2 font-mono text-slate-700 break-all">{email}</td>
                       <td className="px-3 py-2">
                         <span className="font-semibold text-emerald-700">Aktif (Utama)</span>
                       </td>
@@ -601,10 +601,10 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
                           alt=""
                           className="h-7 w-7 shrink-0 rounded-full border border-slate-200 bg-slate-100 object-cover"
                         />
-                        <span>{acc.displayName}</span>
+                        <span className="break-words">{acc.displayName}</span>
                       </div>
                     </td>
-                    <td className="px-3 py-2 font-mono text-slate-700">{acc.email}</td>
+                    <td className="px-3 py-2 font-mono text-slate-700 break-all">{acc.email}</td>
                     <td className="px-3 py-2">
                       <span
                         className={`font-semibold ${
