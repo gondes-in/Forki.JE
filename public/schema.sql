@@ -434,7 +434,7 @@ SET search_path = public, extensions
 AS $$
   SELECT COALESCE(
     (SELECT value FROM public.forki_settings WHERE key = 'portal' LIMIT 1),
-    jsonb_build_object('portalQrCode', 'FORKI-JEPARA', 'portalQrLabel', 'Forki.JE - Kabupaten Jepara')
+    jsonb_build_object('portalQrCode', 'FORKI-JEPARA', 'portalQrLabel', 'Kabupaten Jepara')
   );
 $$;
 
@@ -455,7 +455,7 @@ BEGIN
     'portal',
     jsonb_build_object(
       'portalQrCode', upper(trim(coalesce(p_qr_code, 'FORKI-JEPARA'))),
-      'portalQrLabel', left(trim(coalesce(p_qr_label, 'Forki.JE')), 120)
+      'portalQrLabel', left(trim(coalesce(p_qr_label, 'Kabupaten Jepara')), 120)
     ),
     NOW()
   )
@@ -760,7 +760,7 @@ ON CONFLICT (username) DO NOTHING;
 INSERT INTO public.forki_settings (key, value)
 VALUES (
   'portal',
-  jsonb_build_object('portalQrCode', 'FORKI-JEPARA', 'portalQrLabel', 'Forki.JE - Kabupaten Jepara')
+  jsonb_build_object('portalQrCode', 'FORKI-JEPARA', 'portalQrLabel', 'Kabupaten Jepara')
 )
 ON CONFLICT (key) DO NOTHING;
 

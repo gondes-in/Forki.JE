@@ -98,7 +98,11 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
   const rawDisplayLabel =
     (portalQrLabel || '').trim() || (defaultEventTitle || '').trim() || 'Scan QR Anggota';
   const displayLabel =
-    rawDisplayLabel === 'Acara Sertifikat Utama' ? 'Scan Barcode Anggota' : rawDisplayLabel;
+    rawDisplayLabel === 'Acara Sertifikat Utama'
+      ? 'Scan Barcode Anggota'
+      : /^forki\.?je(?:\s*[-–—]\s*kabupaten jepara)?$/i.test(rawDisplayLabel)
+        ? 'Kabupaten Jepara'
+        : rawDisplayLabel.replace(/^forki\.?je\s*[-–—]\s*/i, '').trim();
 
   const portalUrl = useMemo(() => {
     const base = `${window.location.origin}${window.location.pathname}`;

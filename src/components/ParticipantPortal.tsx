@@ -444,27 +444,31 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
       {/* Dedicated Participant Mobile-First Navy Header */}
       <header className="sticky top-0 z-20 bg-[#1E3A5F] text-white shadow-sm">
         <div className="mx-auto flex h-16 max-w-4xl items-center justify-between gap-4 px-4 sm:px-6">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <img
-                src="/assets/aistudio/1000000352_bf104512.png"
-                alt="Logo FORKI JEPARA"
-                className="h-7 w-auto shrink-0 object-contain"
-              />
-              <span className="forki-wordmark-on-dark font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] whitespace-nowrap">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <img
+              src="/assets/aistudio/1000000352_bf104512.png"
+              alt="Logo FORKI JEPARA"
+              className="h-9 w-auto shrink-0 object-contain"
+            />
+            <div className="min-w-0 leading-tight">
+              <p className="forki-wordmark-on-dark truncate font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em]">
                 FORKI JEPARA
-              </span>
-              <span className="text-xs font-medium text-white/75 whitespace-nowrap">
-                · Peserta
-              </span>
-            </div>
-            {(eventDoc || portalQrLabel) && (
-              <p className="truncate text-[11px] text-white/80">
-                {(eventDoc?.title || portalQrLabel) === 'Acara Sertifikat Utama'
-                  ? 'Scan Barcode Anggota'
-                  : eventDoc?.title || portalQrLabel}
               </p>
-            )}
+              <p className="mt-0.5 truncate text-[11px] font-medium text-white/80">
+                {(() => {
+                  const rawSub = (eventDoc?.title || portalQrLabel || '').trim();
+                  if (
+                    !rawSub ||
+                    rawSub === 'Acara Sertifikat Utama' ||
+                    /^forki\.?je(?:\s*[-–—]\s*kabupaten jepara)?$/i.test(rawSub) ||
+                    /^forki\s+jepara$/i.test(rawSub)
+                  ) {
+                    return 'Portal Peserta · Kabupaten Jepara';
+                  }
+                  return `Portal Peserta · ${rawSub.replace(/^forki\.?je\s*[-–—]\s*/i, '').trim()}`;
+                })()}
+              </p>
+            </div>
           </div>
           <button
             type="button"
