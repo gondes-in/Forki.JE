@@ -599,17 +599,29 @@ export function buildForkiTemplateXlsx(): Uint8Array {
  * Fetch up to `maxDocs` Forki.JE athlete records sorted by No. Urut
  * for accurate Per Perguruan and Per Kecamatan breakdowns.
  */
-export async function fetchAllForkiMembers(maxDocs = 2000): Promise<ForkiMember[]> {
+export async function fetchAllForkiMembers(maxDocs = 10000): Promise<ForkiMember[]> {
   if (isSupabaseMode()) {
     const token = requireSupabaseAdminToken();
-    const rows = await callSupabaseRpc<Array<Record<string, unknown>>>('forki_members_list', {
-      p_token: token,
-      p_limit: Math.min(maxDocs, 2000),
-      p_offset: 0,
-      p_status: 'all',
-      p_search: '',
-    });
-    return sortByNoUrut((rows || []).map((r) => mapForkiMemberDoc(String(r.memberKey || ''), r)));
+    const PAGE_CHUNK = 2000;
+    const allRows: Array<Record<string, unknown>> = [];
+    let offset = 0;
+
+    while (allRows.length < maxDocs) {
+      const limitChunk = Math.min(PAGE_CHUNK, maxDocs - allRows.length);
+      const rows = await callSupabaseRpc<Array<Record<string, unknown>>>('forki_members_list', {
+        p_token: token,
+        p_limit: limitChunk,
+        p_offset: offset,
+        p_status: 'all',
+        p_search: '',
+      });
+      const batch = rows || [];
+      allRows.push(...batch);
+      if (batch.length < limitChunk) break;
+      offset += limitChunk;
+    }
+
+    return sortByNoUrut(allRows.map((r) => mapForkiMemberDoc(String(r.memberKey || ''), r)));
   }
 
   const path = FORKI_MEMBERS_COLLECTION;

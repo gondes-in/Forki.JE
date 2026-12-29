@@ -29,6 +29,7 @@ import {
 interface AdminAccountsPanelProps {
   currentUser: User;
   isRootAdmin: boolean;
+  refreshKey?: number;
   onStatusMessage: (msg: string) => void;
   onConfirmDelete: (account: RegisteredAdminAccount, onConfirmed: () => Promise<void>) => void;
 }
@@ -36,6 +37,7 @@ interface AdminAccountsPanelProps {
 export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
   currentUser,
   isRootAdmin,
+  refreshKey = 0,
   onStatusMessage,
   onConfirmDelete,
 }) => {
@@ -76,7 +78,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
 
   useEffect(() => {
     void loadAdmins();
-  }, [loadAdmins]);
+  }, [loadAdmins, refreshKey]);
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -182,21 +184,28 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
         </div>
         <p className="mt-1 text-sm text-slate-600">
           Ganti password akun Admin Anda sendiri atau tambahkan akun Admin baru untuk mengelola
-          Forki.JE tanpa membagikan password utama.
+          FORKI JEPARA tanpa membagikan password utama.
         </p>
       </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {/* Card 1: Change Own Password */}
         <div className="rounded-lg border border-slate-200 p-4 space-y-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <KeyRound className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
-              <h3 className="text-sm font-semibold text-slate-900">Ganti Password Akun Saya</h3>
+          <div className="flex items-center gap-3">
+            <img
+              src="/assets/admin-avatar.svg"
+              alt="Foto profil admin"
+              className="h-12 w-12 shrink-0 rounded-full border border-slate-200 bg-slate-100 object-cover"
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
+                <h3 className="text-sm font-semibold text-slate-900">Ganti Password Akun Saya</h3>
+              </div>
+              <p className="mt-1 truncate text-xs text-slate-500">
+                Akun aktif: <span className="font-mono font-semibold text-slate-800">{currentUser.email}</span>
+              </p>
             </div>
-            <p className="mt-1 text-xs text-slate-500">
-              Akun aktif: <span className="font-mono font-semibold text-slate-800">{currentUser.email}</span>
-            </p>
           </div>
 
           {!isPasswordAccount ? (
@@ -470,7 +479,84 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
             {loadingAdmins && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />}
           </div>
 
-          <div className="overflow-x-auto rounded-lg border border-slate-200">
+          {/* Mobile (< md): stacked cards, zero horizontal scroll */}
+          <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white md:hidden">
+            {!isSupabaseMode() &&
+              [BOOTSTRAPPED_ADMIN_EMAIL, ...PASSWORD_ADMIN_EMAILS].map((email) => (
+                <div key={email} className="flex items-center justify-between gap-3 p-3.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <img
+                      src="/assets/admin-avatar.svg"
+                      alt=""
+                      className="h-8 w-8 shrink-0 rounded-full border border-slate-200 bg-slate-100 object-cover"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-slate-900">Admin Utama</p>
+                      <p className="truncate font-mono text-[11px] text-slate-500">{email}</p>
+                      <p className="text-[11px] font-semibold text-emerald-700">Aktif (Utama)</p>
+                    </div>
+                  </div>
+                  <span className="shrink-0 text-[11px] text-slate-400">Default</span>
+                </div>
+              ))}
+
+            {admins.map((acc) => (
+              <div key={acc.uid} className="space-y-2.5 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <img
+                      src="/assets/admin-avatar.svg"
+                      alt=""
+                      className="h-8 w-8 shrink-0 rounded-full border border-slate-200 bg-slate-100 object-cover"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-slate-900">
+                        {acc.displayName}
+                      </p>
+                      <p className="truncate font-mono text-[11px] text-slate-500">{acc.email}</p>
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 text-[11px] font-semibold ${
+                      acc.active ? 'text-emerald-700' : 'text-amber-700'
+                    }`}
+                  >
+                    {acc.active ? (acc.isRoot ? 'Aktif (Utama)' : 'Aktif') : 'Nonaktif'}
+                  </span>
+                </div>
+                {acc.isRoot ? (
+                  <p className="text-[11px] text-slate-400">Akun default</p>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleActive(acc)}
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      {acc.active ? 'Nonaktifkan' : 'Aktifkan'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onConfirmDelete(acc, async () => {
+                          await deleteRegisteredAdminRecord(acc.uid);
+                          setAdmins((prev) => prev.filter((item) => item.uid !== acc.uid));
+                          onStatusMessage(`Akses Admin ${acc.email} dihapus.`);
+                        })
+                      }
+                      className="inline-flex items-center rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                      aria-label={`Hapus akses Admin ${acc.email}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop (>= md): full-width table */}
+          <div className="hidden overflow-x-auto rounded-lg border border-slate-200 md:block">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-500">
                 <tr className="border-b border-slate-200">
@@ -487,7 +573,16 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
                 {!isSupabaseMode() &&
                   [BOOTSTRAPPED_ADMIN_EMAIL, ...PASSWORD_ADMIN_EMAILS].map((email) => (
                     <tr key={email} className="bg-white">
-                      <td className="px-3 py-2 font-medium text-slate-800">Admin Utama</td>
+                      <td className="px-3 py-2 font-medium text-slate-800">
+                        <div className="flex items-center gap-2">
+                          <img
+                            src="/assets/admin-avatar.svg"
+                            alt=""
+                            className="h-7 w-7 shrink-0 rounded-full border border-slate-200 bg-slate-100 object-cover"
+                          />
+                          <span>Admin Utama</span>
+                        </div>
+                      </td>
                       <td className="px-3 py-2 font-mono text-slate-700">{email}</td>
                       <td className="px-3 py-2">
                         <span className="font-semibold text-emerald-700">Aktif (Utama)</span>
@@ -499,7 +594,16 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
                 {/* Registered Admins from Firestore /admins or Supabase forki_admins */}
                 {admins.map((acc) => (
                   <tr key={acc.uid} className="bg-white">
-                    <td className="px-3 py-2 font-medium text-slate-900">{acc.displayName}</td>
+                    <td className="px-3 py-2 font-medium text-slate-900">
+                      <div className="flex items-center gap-2">
+                        <img
+                          src="/assets/admin-avatar.svg"
+                          alt=""
+                          className="h-7 w-7 shrink-0 rounded-full border border-slate-200 bg-slate-100 object-cover"
+                        />
+                        <span>{acc.displayName}</span>
+                      </div>
+                    </td>
                     <td className="px-3 py-2 font-mono text-slate-700">{acc.email}</td>
                     <td className="px-3 py-2">
                       <span

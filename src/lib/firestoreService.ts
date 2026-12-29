@@ -22,15 +22,16 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
-import Papa from 'papaparse';
 import {
   auth,
   BOOTSTRAPPED_ADMIN_EMAIL,
   db,
   handleFirestoreError,
+  isSupabaseMode,
   OperationType,
   PASSWORD_ADMIN_EMAILS,
 } from './firebase';
+import { callSupabaseRpc, getSupabaseSessionToken, requireSupabaseAdminToken } from './supabaseClient';
 import type {
   AppConfigDoc,
   CertificateConfig,
@@ -45,6 +46,8 @@ import type {
   TemplateAssetId,
 } from '../types';
 import { DEFAULT_CERT_CONFIG } from './certificateRenderer';
+import { buildCertificatesCsvText } from './certificateUtils';
+import { matchesParticipantSearch } from './listPagination';
 
 export function formatIndonesianTimestamp(date: Date | null | undefined): string {
   if (!date) return '';
@@ -90,6 +93,10 @@ export function isBootstrappedAdminEmail(email?: string | null): boolean {
 function toDate(val: unknown): Date | null {
   if (val instanceof Timestamp) return val.toDate();
   if (val instanceof Date) return val;
+  if (typeof val === 'string' && val) {
+    const parsed = new Date(val);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
   return null;
 }
 
@@ -99,6 +106,9 @@ function mapAppConfigDoc(data: Record<string, unknown>): AppConfigDoc {
     defaultEventTitle: String(data.defaultEventTitle || ''),
     portalQrCode: String(data.portalQrCode || ''),
     portalQrLabel: String(data.portalQrLabel || ''),
+    showPortalButton: data.showPortalButton === undefined ? true : Boolean(data.showPortalButton),
+    showDownloadBarcode:
+      data.showDownloadBarcode === undefined ? true : Boolean(data.showDownloadBarcode),
     updatedBy: String(data.updatedBy || ''),
     updatedAt: toDate(data.updatedAt),
   };
@@ -230,6 +240,8 @@ function settingsPayloadFromConfig(config: CertificateConfig) {
     nameY: Math.max(0, Math.min(100, Number(config.nameY) || 46)),
     nameFontSize: Math.max(20, Math.min(200, Number(config.nameFontSize) || 102)),
     nameColor: String(config.nameColor || '#0F172A').slice(0, 16),
+    certificateNumberY: Math.max(0, Math.min(100, Number(config.certificateNumberY ?? 25))),
+    certificateNumberFontSize: Math.max(16, Math.min(80, Number(config.certificateNumberFontSize ?? 32))),
     institutionY: Math.max(0, Math.min(100, Number(config.institutionY) || 54)),
     detailY: Math.max(0, Math.min(100, Number(config.detailY) || 63)),
     qrSize: Math.max(60, Math.min(400, Number(config.qrSize) || 170)),
@@ -260,6 +272,7 @@ export async function listOwnedEvents(
 }
 
 export async function getEventDoc(eventId: string): Promise<EventDoc | null> {
+  if (isSupabaseMode() || !db) return null;
   const path = `events/${eventId}`;
   try {
     const snap = await getDoc(doc(db, 'events', eventId));
@@ -275,6 +288,7 @@ export function subscribeEvent(
   onUpdate: (event: EventDoc | null) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
+  if (isSupabaseMode() || !db) return () => {};
   const path = `events/${eventId}`;
   return onSnapshot(
     doc(db, 'events', eventId),
@@ -385,6 +399,7 @@ export async function updateEventTitle(eventId: string, title: string): Promise<
 // ---------- Global Auto-Connect App Config ----------
 
 export async function getAppConfig(): Promise<AppConfigDoc | null> {
+  if (isSupabaseMode() || !db) return null;
   try {
     const snap = await getDoc(doc(db, 'config', 'app'));
     if (!snap.exists()) return null;
@@ -397,6 +412,7 @@ export async function getAppConfig(): Promise<AppConfigDoc | null> {
 export function subscribeAppConfig(
   onUpdate: (cfg: AppConfigDoc | null) => void
 ): Unsubscribe {
+  if (isSupabaseMode() || !db) return () => {};
   return onSnapshot(
     doc(db, 'config', 'app'),
     (snap) => {
@@ -415,9 +431,14 @@ export function subscribeAppConfig(
 export async function saveAppConfig(
   defaultEventId: string,
   defaultEventTitle: string,
-  options?: { portalQrCode?: string; portalQrLabel?: string }
+  options?: {
+    portalQrCode?: string;
+    portalQrLabel?: string;
+    showPortalButton?: boolean;
+    showDownloadBarcode?: boolean;
+  }
 ): Promise<void> {
-  const uid = auth.currentUser?.uid;
+  const uid = auth?.currentUser?.uid;
   if (!uid) throw new Error('Hanya Admin utama yang bisa mengubah pengaturan aplikasi.');
   const slug = sanitizeEventSlug(defaultEventId);
   const path = 'config/app';
@@ -432,6 +453,12 @@ export async function saveAppConfig(
   }
   if (options?.portalQrLabel !== undefined) {
     payload.portalQrLabel = options.portalQrLabel.trim().slice(0, 120);
+  }
+  if (options?.showPortalButton !== undefined) {
+    payload.showPortalButton = Boolean(options.showPortalButton);
+  }
+  if (options?.showDownloadBarcode !== undefined) {
+    payload.showDownloadBarcode = Boolean(options.showDownloadBarcode);
   }
   try {
     await setDoc(doc(db, 'config', 'app'), payload, { merge: true });
@@ -459,6 +486,7 @@ export async function hashOfficerPin(
 }
 
 export async function listOfficers(eventId: string): Promise<OfficerDoc[]> {
+  if (isSupabaseMode() || !db) return [];
   const path = `events/${eventId}/officers`;
   try {
     const snap = await getDocs(query(collection(db, path), limit(200)));
@@ -720,8 +748,19 @@ export async function lookupParticipantByBarcode(
   eventId: string,
   rawBarcode: string
 ): Promise<Participant | null> {
-  const key = sanitizeId(rawBarcode, 80);
-  if (!key) return null;
+  const cleaned = rawBarcode.trim();
+  const key = sanitizeId(cleaned, 80);
+  if (!cleaned || !key) return null;
+
+  if (isSupabaseMode()) {
+    const row = await callSupabaseRpc<Record<string, unknown> | null>(
+      'forki_lookup_certificate_by_code',
+      { p_code: cleaned }
+    );
+    if (!row) return null;
+    return mapParticipantDoc(String(row.barcodeKey || key), row);
+  }
+
   const path = `events/${eventId}/participants/${key}`;
   try {
     const snap = await getDoc(doc(db, 'events', eventId, 'participants', key));
@@ -734,6 +773,50 @@ export async function lookupParticipantByBarcode(
   }
 }
 
+/**
+ * Public certificate lookup by full name with optional institution filter.
+ * Supports both Supabase mode (RPC) and Firebase mode (prefix query + client filter).
+ */
+export async function lookupCertificatesByName(
+  eventId: string,
+  rawName: string,
+  rawInstitution = '',
+  maxResults = 25
+): Promise<Participant[]> {
+  const normalizedName = rawName.trim().replace(/\s+/g, ' ').toLowerCase();
+  const normalizedInst = rawInstitution.trim().replace(/\s+/g, ' ').toLowerCase();
+  if (normalizedName.length < 3) {
+    throw new Error('Masukkan minimal 3 karakter Nama Lengkap.');
+  }
+
+  if (isSupabaseMode()) {
+    const rows = await callSupabaseRpc<Array<Record<string, unknown>>>(
+      'forki_lookup_certificates_by_name',
+      {
+        p_name: normalizedName,
+        p_institution: normalizedInst,
+      }
+    );
+    return (rows || []).map((r) => mapParticipantDoc(String(r.barcodeKey || ''), r));
+  }
+
+  const matches = await searchParticipantsByName(eventId, normalizedName, 50);
+  const filtered = matches
+    .filter((p) => {
+      const nameMatch = p.name.toLowerCase().includes(normalizedName);
+      const instMatch =
+        !normalizedInst || p.institution.toLowerCase().includes(normalizedInst);
+      return nameMatch && instMatch;
+    })
+    .sort((a, b) => {
+      const aExact = a.name.trim().toLowerCase() === normalizedName ? 0 : 1;
+      const bExact = b.name.trim().toLowerCase() === normalizedName ? 0 : 1;
+      if (aExact !== bExact) return aExact - bExact;
+      return a.name.localeCompare(b.name);
+    });
+  return filtered.slice(0, maxResults);
+}
+
 export async function searchParticipantsByName(
   eventId: string,
   searchText: string,
@@ -741,6 +824,14 @@ export async function searchParticipantsByName(
 ): Promise<Participant[]> {
   const lower = searchText.trim().toLowerCase();
   if (!lower) return [];
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const rows = await callSupabaseRpc<Array<Record<string, unknown>>>(
+      'forki_certificates_search',
+      { p_token: token, p_search: lower, p_limit: maxResults }
+    );
+    return (rows || []).map((r) => mapParticipantDoc(String(r.barcodeKey || ''), r));
+  }
   const path = `events/${eventId}/participants`;
   try {
     const q = query(
@@ -765,13 +856,39 @@ export async function fetchParticipantsPage(
     filter: 'all' | 'queue' | 'printed' | 'pending' | 'downloaded';
     pageSize?: number;
     cursor?: QueryDocumentSnapshot | null;
+    offset?: number;
   }
 ): Promise<{
   items: Participant[];
   lastCursor: QueryDocumentSnapshot | null;
   hasMore: boolean;
+  totalCount?: number;
 }> {
   const pageSize = options.pageSize ?? 50;
+  if (isSupabaseMode()) {
+    const token = getSupabaseSessionToken();
+    if (!token) return { items: [], lastCursor: null, hasMore: false, totalCount: 0 };
+    const res = await callSupabaseRpc<{
+      items?: Array<Record<string, unknown>>;
+      hasMore?: boolean;
+      total?: number;
+    }>('forki_certificates_list', {
+      p_token: token,
+      p_filter: options.filter || 'all',
+      p_limit: pageSize,
+      p_offset: options.offset ?? 0,
+    });
+    const items = (res?.items || []).map((r) => mapParticipantDoc(String(r.barcodeKey || ''), r));
+    return {
+      items,
+      lastCursor: null,
+      hasMore: Boolean(res?.hasMore),
+      totalCount: typeof res?.total === 'number' ? res.total : undefined,
+    };
+  }
+  if (!db) {
+    return { items: [], lastCursor: null, hasMore: false, totalCount: 0 };
+  }
   const path = `events/${eventId}/participants`;
   try {
     const constraints = [where('eventId', '==', eventId)];
@@ -814,6 +931,68 @@ export async function fetchParticipantsPage(
 }
 
 /**
+ * Multi-field certificate search for Admin:
+ * checks exact barcode/code lookup + server substring/prefix search,
+ * and falls back to multi-field scanning (category, award, eventName, multi-word queries) when needed.
+ */
+export async function searchParticipantsSmart(
+  eventId: string,
+  searchText: string,
+  maxFallbackScan = 3000
+): Promise<Participant[]> {
+  const cleaned = searchText.trim();
+  if (!cleaned) return [];
+
+  const [exact, serverMatches] = await Promise.all([
+    lookupParticipantByBarcode(eventId, cleaned).catch(() => null),
+    searchParticipantsByName(eventId, cleaned, 200).catch(() => []),
+  ]);
+
+  const merged = new Map<string, Participant>();
+  if (exact) merged.set(exact.barcodeKey, exact);
+  for (const m of serverMatches) {
+    if (!merged.has(m.barcodeKey)) {
+      merged.set(m.barcodeKey, m);
+    }
+  }
+
+  if (merged.size > 0) {
+    return Array.from(merged.values());
+  }
+
+  // Fallback multi-field scan (handles category, award, eventName, or multi-token queries)
+  const collected: Participant[] = [];
+  let cursor: QueryDocumentSnapshot | null = null;
+  let offset = 0;
+  const BATCH = 500;
+
+  while (collected.length < maxFallbackScan) {
+    const page = await fetchParticipantsPage(eventId, {
+      filter: 'all',
+      pageSize: BATCH,
+      cursor,
+      offset,
+    });
+    for (const item of page.items) {
+      if (matchesParticipantSearch(item, cleaned)) {
+        collected.push(item);
+      }
+    }
+    if (!page.hasMore || page.items.length === 0) break;
+    if (isSupabaseMode()) {
+      offset += BATCH;
+      if (offset >= maxFallbackScan) break;
+    } else if (page.lastCursor) {
+      cursor = page.lastCursor;
+    } else {
+      break;
+    }
+  }
+
+  return collected;
+}
+
+/**
  * Atomic print record: updates participant doc, clears waiting queue ticket if present,
  * and increments event printedCount ONLY on first print.
  */
@@ -822,7 +1001,21 @@ export async function markParticipantPrinted(
   participant: Participant,
   officer: { uid: string; officerId: string; displayName: string }
 ): Promise<Participant> {
-  const uid = auth.currentUser?.uid || officer.uid;
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const row = await callSupabaseRpc<Record<string, unknown>>(
+      'forki_certificates_mark_printed',
+      {
+        p_token: token,
+        p_barcode_key: participant.barcodeKey,
+        p_officer_id: officer.officerId.slice(0, 24),
+        p_officer_name: officer.displayName.slice(0, 80),
+      }
+    );
+    return mapParticipantDoc(String(row.barcodeKey || participant.barcodeKey), row);
+  }
+
+  const uid = auth?.currentUser?.uid || officer.uid;
   const batch = writeBatch(db);
   const pRef = doc(db, 'events', eventId, 'participants', participant.barcodeKey);
   const eRef = doc(db, 'events', eventId);
@@ -883,6 +1076,24 @@ export async function recordParticipantDownload(
   eventId: string,
   participant: Participant
 ): Promise<Participant> {
+  if (isSupabaseMode()) {
+    try {
+      const row = await callSupabaseRpc<Record<string, unknown> | null>(
+        'forki_record_certificate_download',
+        { p_barcode_key: participant.barcodeKey }
+      );
+      if (row) return mapParticipantDoc(String(row.barcodeKey || participant.barcodeKey), row);
+    } catch {
+      // keep download smooth even if counter update fails
+    }
+    return {
+      ...participant,
+      isDownloaded: true,
+      downloadCount: participant.downloadCount + 1,
+      downloadedAt: formatIndonesianTimestamp(new Date()),
+    };
+  }
+
   const path = `events/${eventId}/participants/${participant.barcodeKey}`;
   try {
     await updateDoc(doc(db, 'events', eventId, 'participants', participant.barcodeKey), {
@@ -909,6 +1120,24 @@ export async function requestParticipantPrintQueue(
   eventId: string,
   participant: Participant
 ): Promise<PrintQueueItem> {
+  if (isSupabaseMode()) {
+    try {
+      const row = await callSupabaseRpc<Record<string, unknown>>(
+        'forki_request_certificate_print',
+        { p_barcode_key: participant.barcodeKey }
+      );
+      return mapPrintQueueDoc(String(row.barcodeKey || participant.barcodeKey), row);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (/could not find the function|does not exist|pgrst202/i.test(msg)) {
+        throw new Error(
+          'Fungsi Antrian Cetak belum aktif di Supabase. Jalankan ulang SQL terbaru dari file PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt di Supabase SQL Editor.'
+        );
+      }
+      throw err;
+    }
+  }
+
   const qRef = doc(db, 'events', eventId, 'printQueue', participant.barcodeKey);
   const pRef = doc(db, 'events', eventId, 'participants', participant.barcodeKey);
 
@@ -979,6 +1208,30 @@ export function subscribeMyPrintTicket(
   barcodeKey: string,
   onUpdate: (ticket: PrintQueueItem | null) => void
 ): Unsubscribe {
+  if (isSupabaseMode()) {
+    let active = true;
+    const poll = async () => {
+      try {
+        const row = await callSupabaseRpc<Record<string, unknown> | null>(
+          'forki_get_certificate_print_ticket',
+          { p_barcode_key: barcodeKey }
+        );
+        if (!active) return;
+        onUpdate(row ? mapPrintQueueDoc(String(row.barcodeKey || barcodeKey), row) : null);
+      } catch {
+        // silent if function not migrated yet or transient network issue
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 4500);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }
+  if (!db) return () => {};
   return onSnapshot(
     doc(db, 'events', eventId, 'printQueue', barcodeKey),
     (snap) => {
@@ -996,6 +1249,35 @@ export function subscribePrintQueueWaiting(
   onUpdate: (items: PrintQueueItem[]) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
+  if (isSupabaseMode()) {
+    let active = true;
+    const poll = async () => {
+      const token = getSupabaseSessionToken();
+      if (!token) {
+        if (active) onUpdate([]);
+        return;
+      }
+      try {
+        const rows = await callSupabaseRpc<Array<Record<string, unknown>>>(
+          'forki_certificates_queue_list',
+          { p_token: token }
+        );
+        if (!active) return;
+        onUpdate((rows || []).map((r) => mapPrintQueueDoc(String(r.barcodeKey || ''), r)));
+      } catch (err) {
+        if (active) onError?.(err);
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 4500);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }
+  if (!db) return () => {};
   const path = `events/${eventId}/printQueue`;
   const q = query(
     collection(db, path),
@@ -1022,6 +1304,14 @@ export async function removePrintQueueTicket(
   eventId: string,
   barcodeKey: string
 ): Promise<void> {
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    await callSupabaseRpc('forki_certificates_queue_remove', {
+      p_token: token,
+      p_barcode_key: barcodeKey,
+    });
+    return;
+  }
   const batch = writeBatch(db);
   batch.delete(doc(db, 'events', eventId, 'printQueue', barcodeKey));
   batch.update(doc(db, 'events', eventId, 'participants', barcodeKey), {
@@ -1040,6 +1330,14 @@ export async function resetParticipantPrintStatus(
   eventId: string,
   participant: Participant
 ): Promise<void> {
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    await callSupabaseRpc('forki_certificates_reset_print', {
+      p_token: token,
+      p_barcode_key: participant.barcodeKey,
+    });
+    return;
+  }
   const batch = writeBatch(db);
   const pRef = doc(db, 'events', eventId, 'participants', participant.barcodeKey);
   const eRef = doc(db, 'events', eventId);
@@ -1073,6 +1371,14 @@ export async function deleteParticipantDoc(
   eventId: string,
   participant: Participant
 ): Promise<void> {
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    await callSupabaseRpc('forki_certificates_delete', {
+      p_token: token,
+      p_barcode_key: participant.barcodeKey,
+    });
+    return;
+  }
   const batch = writeBatch(db);
   batch.delete(doc(db, 'events', eventId, 'participants', participant.barcodeKey));
   const patch: Record<string, unknown> = {
@@ -1097,6 +1403,28 @@ export async function recountEventTotals(eventId: string): Promise<{
   downloadedCount: number;
   printQueueCount: number;
 }> {
+  if (isSupabaseMode()) {
+    const token = getSupabaseSessionToken();
+    if (!token) {
+      return { totalParticipants: 0, printedCount: 0, downloadedCount: 0, printQueueCount: 0 };
+    }
+    try {
+      const stats = await callSupabaseRpc<{
+        totalParticipants?: number;
+        printedCount?: number;
+        downloadedCount?: number;
+        printQueueCount?: number;
+      }>('forki_certificates_stats', { p_token: token });
+      return {
+        totalParticipants: Number(stats?.totalParticipants || 0),
+        printedCount: Number(stats?.printedCount || 0),
+        downloadedCount: Number(stats?.downloadedCount || 0),
+        printQueueCount: Number(stats?.printQueueCount || 0),
+      };
+    } catch {
+      return { totalParticipants: 0, printedCount: 0, downloadedCount: 0, printQueueCount: 0 };
+    }
+  }
   const colRef = collection(db, 'events', eventId, 'participants');
   const qColRef = collection(db, 'events', eventId, 'printQueue');
   try {
@@ -1124,6 +1452,11 @@ export async function recountEventTotals(eventId: string): Promise<{
 }
 
 export async function fetchDownloadedCount(eventId: string): Promise<number> {
+  if (isSupabaseMode()) {
+    const stats = await recountEventTotals(eventId);
+    return stats.downloadedCount;
+  }
+  if (!db) return 0;
   try {
     const colRef = collection(db, 'events', eventId, 'participants');
     const snap = await getCountFromServer(
@@ -1136,39 +1469,97 @@ export async function fetchDownloadedCount(eventId: string): Promise<number> {
 }
 
 /**
- * Bulk import up to 10,000+ rows in chunked writeBatches (400 docs each).
+ * Bulk import up to 10,000+ rows in chunked batches (both Firebase & Supabase).
  */
 export async function importParticipantsBatch(
   eventId: string,
   rows: CsvParticipantInput[],
   onProgress: (done: number, total: number) => void
 ): Promise<{ imported: number; skipped: number; totalParticipants: number; printedCount: number }> {
-  const CHUNK_SIZE = 400;
   let imported = 0;
   let skipped = 0;
 
   // Deduplicate by sanitized barcodeKey within the uploaded file
   const uniqueMap = new Map<string, CsvParticipantInput>();
   for (const row of rows) {
-    const key = sanitizeId(row.barcode, 80);
+    const rawCode = (row.barcode || row.certificateNumber || '').trim();
+    const key = sanitizeId(rawCode, 80);
     const name = row.name.trim().slice(0, 160);
     if (!key || !name) {
       skipped++;
       continue;
     }
     uniqueMap.set(key, {
-      barcode: row.barcode.trim().slice(0, 80),
+      barcode: rawCode.slice(0, 80),
       name,
       institution: row.institution.trim().slice(0, 160),
       category: row.category.trim().slice(0, 120),
       award: row.award.trim().slice(0, 120),
-      certificateNumber: row.certificateNumber.trim().slice(0, 100),
+      certificateNumber: (row.certificateNumber || rawCode).trim().slice(0, 100),
       eventName: (row.eventName || '').trim().slice(0, 160),
       organizer: (row.organizer || '').trim().slice(0, 160),
     });
   }
 
   const entries = Array.from(uniqueMap.entries());
+
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const SB_CHUNK = 200;
+    let lastTotal = 0;
+    let lastPrinted = 0;
+    for (let i = 0; i < entries.length; i += SB_CHUNK) {
+      const chunk = entries.slice(i, i + SB_CHUNK).map(([key, item]) => ({
+        barcodeKey: key,
+        barcode: item.barcode,
+        name: item.name,
+        institution: item.institution,
+        category: item.category,
+        award: item.award,
+        certificateNumber: item.certificateNumber,
+        eventName: item.eventName || '',
+        organizer: item.organizer || '',
+      }));
+      let res: {
+        imported?: number;
+        skipped?: number;
+        totalParticipants?: number;
+        printedCount?: number;
+      };
+      try {
+        res = await callSupabaseRpc<{
+          imported?: number;
+          skipped?: number;
+          totalParticipants?: number;
+          printedCount?: number;
+        }>('forki_certificates_import_batch', {
+          p_token: token,
+          p_rows: chunk,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (/could not find the function|does not exist|pgrst202/i.test(msg)) {
+          throw new Error(
+            'Fungsi impor sertifikat belum aktif di database Supabase Anda. Salin dan jalankan seluruh isi file PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt di Supabase SQL Editor, lalu coba impor lagi.'
+          );
+        }
+        throw err;
+      }
+      imported += Number(res?.imported || chunk.length);
+      skipped += Number(res?.skipped || 0);
+      lastTotal = Number(res?.totalParticipants || lastTotal);
+      lastPrinted = Number(res?.printedCount || lastPrinted);
+      onProgress(imported, entries.length);
+    }
+    return {
+      imported,
+      skipped,
+      totalParticipants: lastTotal,
+      printedCount: lastPrinted,
+    };
+  }
+
+  const CHUNK_SIZE = 400;
   for (let i = 0; i < entries.length; i += CHUNK_SIZE) {
     const chunk = entries.slice(i, i + CHUNK_SIZE);
     const batch = writeBatch(db);
@@ -1219,21 +1610,21 @@ export async function importParticipantsBatch(
 export async function seedDemoParticipants(eventId: string) {
   const sampleRows: CsvParticipantInput[] = [
     {
-      barcode: 'PST001',
+      barcode: '001/SERT/2026',
       name: 'Budi Santoso',
-      institution: 'SMAN 1 Jakarta',
-      category: 'Matematika',
+      institution: 'INKAI Jepara',
+      category: 'Kata Perorangan Putra',
       award: 'Juara 1',
       certificateNumber: '001/SERT/2026',
       eventName: 'Kejurkab Karate Jepara 2026',
       organizer: 'FORKI Kabupaten Jepara',
     },
     {
-      barcode: 'PST002',
+      barcode: '002/SERT/2026',
       name: 'Siti Rahmawati',
-      institution: 'SMAN 3 Bandung',
-      category: 'Fisika',
-      award: 'Peserta Terbaik',
+      institution: 'INKANAS Jepara',
+      category: 'Kumite -50kg Putri',
+      award: 'Juara 2',
       certificateNumber: '002/SERT/2026',
       eventName: 'Kejurkab Karate Jepara 2026',
       organizer: 'FORKI Kabupaten Jepara',
@@ -1242,53 +1633,42 @@ export async function seedDemoParticipants(eventId: string) {
   return importParticipantsBatch(eventId, sampleRows, () => {});
 }
 
-export async function exportParticipantsCsv(
+export async function fetchAllParticipants(
   eventId: string,
   onProgress?: (count: number) => void
-): Promise<string> {
+): Promise<Participant[]> {
   const BATCH = 500;
   let cursor: QueryDocumentSnapshot | null = null;
-  const rows: Array<Record<string, string | number>> = [];
+  let offset = 0;
+  const all: Participant[] = [];
 
   while (true) {
     const page = await fetchParticipantsPage(eventId, {
       filter: 'all',
       pageSize: BATCH,
       cursor,
+      offset,
     });
-    for (const p of page.items) {
-      rows.push({
-        Kode_Barcode: p.barcode,
-        Nama_Peserta: p.name,
-        Asal_Instansi: p.institution,
-        Kategori_Lomba: p.category,
-        Predikat: p.award,
-        No_Sertifikat: p.certificateNumber,
-        Event: p.eventName || '',
-        Penyelenggara: p.organizer || '',
-        Status_Cetak: p.isPrinted ? 'Sudah Dicetak' : 'Belum Dicetak',
-        Jumlah_Cetak: p.printCount,
-        Waktu_Cetak: p.printedAt,
-        Dicetak_Oleh: p.printedBy,
-        Status_Unduh_PDF: p.isDownloaded ? 'Sudah Unduh' : 'Belum Unduh',
-        Jumlah_Unduh: p.downloadCount,
-        Waktu_Unduh: p.downloadedAt,
-        Status_Antrian:
-          p.printQueueStatus === 'waiting'
-            ? 'Menunggu Antrian'
-            : p.printQueueStatus === 'printed'
-              ? 'Selesai Dicetak'
-              : '-',
-      });
+    all.push(...page.items);
+    onProgress?.(all.length);
+    if (!page.hasMore) break;
+    if (isSupabaseMode()) {
+      offset += BATCH;
+    } else if (page.lastCursor) {
+      cursor = page.lastCursor;
+    } else {
+      break;
     }
-    onProgress?.(rows.length);
-    if (!page.hasMore || !page.lastCursor) break;
-    cursor = page.lastCursor;
   }
+  return all;
+}
 
-  const csv = Papa.unparse(rows);
-  // Prepend UTF-8 BOM so Microsoft Excel & Google Sheets open Indonesian characters cleanly
-  return '\uFEFF' + csv;
+export async function exportParticipantsCsv(
+  eventId: string,
+  onProgress?: (count: number) => void
+): Promise<string> {
+  const all = await fetchAllParticipants(eventId, onProgress);
+  return buildCertificatesCsvText(all);
 }
 
 // ---------- Certificate Settings & Assets ----------
@@ -1296,6 +1676,50 @@ export async function exportParticipantsCsv(
 export async function loadCertificateSettings(
   eventId: string
 ): Promise<Partial<CertificateConfig> | null> {
+  if (isSupabaseMode()) {
+    try {
+      const data = await callSupabaseRpc<Record<string, unknown> | null>(
+        'forki_get_certificate_settings'
+      );
+      if (!data) return null;
+      return {
+        theme: (data.theme as CertificateConfig['theme']) || DEFAULT_CERT_CONFIG.theme,
+        eventName: String(data.eventName ?? DEFAULT_CERT_CONFIG.eventName),
+        organizer: String(data.organizer ?? DEFAULT_CERT_CONFIG.organizer),
+        heading: String(data.heading ?? DEFAULT_CERT_CONFIG.heading),
+        subtitle: String(data.subtitle ?? DEFAULT_CERT_CONFIG.subtitle),
+        bodyPrefix: String(data.bodyPrefix ?? DEFAULT_CERT_CONFIG.bodyPrefix),
+        cityAndDate: String(data.cityAndDate ?? DEFAULT_CERT_CONFIG.cityAndDate),
+        signatory1Name: String(data.signatory1Name ?? DEFAULT_CERT_CONFIG.signatory1Name),
+        signatory1Title: String(data.signatory1Title ?? DEFAULT_CERT_CONFIG.signatory1Title),
+        signatory2Name: String(data.signatory2Name ?? DEFAULT_CERT_CONFIG.signatory2Name),
+        signatory2Title: String(data.signatory2Title ?? DEFAULT_CERT_CONFIG.signatory2Title),
+        showQrCode: Boolean(data.showQrCode),
+        showCertificateNumber: Boolean(data.showCertificateNumber),
+        showInstitution: Boolean(data.showInstitution),
+        showAward: Boolean(data.showAward),
+        showBuiltinTextOnCustom: Boolean(data.showBuiltinTextOnCustom),
+        nameY: Number(data.nameY ?? DEFAULT_CERT_CONFIG.nameY),
+        nameFontSize: Number(data.nameFontSize ?? DEFAULT_CERT_CONFIG.nameFontSize),
+        nameColor: String(data.nameColor ?? DEFAULT_CERT_CONFIG.nameColor),
+        certificateNumberY: Number(
+          data.certificateNumberY ?? DEFAULT_CERT_CONFIG.certificateNumberY ?? 25
+        ),
+        certificateNumberFontSize: Number(
+          data.certificateNumberFontSize ?? DEFAULT_CERT_CONFIG.certificateNumberFontSize ?? 32
+        ),
+        institutionY: Number(data.institutionY ?? DEFAULT_CERT_CONFIG.institutionY),
+        detailY: Number(data.detailY ?? DEFAULT_CERT_CONFIG.detailY),
+        qrSize: Number(data.qrSize ?? DEFAULT_CERT_CONFIG.qrSize),
+        qrX: Number(data.qrX ?? DEFAULT_CERT_CONFIG.qrX),
+        qrY: Number(data.qrY ?? DEFAULT_CERT_CONFIG.qrY),
+        hasCustomBg: Boolean(data.hasCustomBg),
+      };
+    } catch {
+      return null;
+    }
+  }
+  if (!db) return null;
   const path = `events/${eventId}/settings/certificate`;
   try {
     const snap = await getDoc(doc(db, 'events', eventId, 'settings', 'certificate'));
@@ -1321,6 +1745,12 @@ export async function loadCertificateSettings(
       nameY: Number(data.nameY ?? DEFAULT_CERT_CONFIG.nameY),
       nameFontSize: Number(data.nameFontSize ?? DEFAULT_CERT_CONFIG.nameFontSize),
       nameColor: String(data.nameColor ?? DEFAULT_CERT_CONFIG.nameColor),
+      certificateNumberY: Number(
+        data.certificateNumberY ?? DEFAULT_CERT_CONFIG.certificateNumberY ?? 25
+      ),
+      certificateNumberFontSize: Number(
+        data.certificateNumberFontSize ?? DEFAULT_CERT_CONFIG.certificateNumberFontSize ?? 32
+      ),
       institutionY: Number(data.institutionY ?? DEFAULT_CERT_CONFIG.institutionY),
       detailY: Number(data.detailY ?? DEFAULT_CERT_CONFIG.detailY),
       qrSize: Number(data.qrSize ?? DEFAULT_CERT_CONFIG.qrSize),
@@ -1337,6 +1767,16 @@ export async function saveCertificateSettings(
   eventId: string,
   config: CertificateConfig
 ): Promise<void> {
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const { updatedAt: _unused, ...plainPayload } = settingsPayloadFromConfig(config);
+    void _unused;
+    await callSupabaseRpc('forki_save_certificate_settings', {
+      p_token: token,
+      p_settings: plainPayload,
+    });
+    return;
+  }
   const path = `events/${eventId}/settings/certificate`;
   try {
     await setDoc(doc(db, 'events', eventId, 'settings', 'certificate'), settingsPayloadFromConfig(config));
@@ -1349,6 +1789,17 @@ export async function loadTemplateAsset(
   eventId: string,
   assetId: TemplateAssetId
 ): Promise<string | null> {
+  if (isSupabaseMode()) {
+    try {
+      const dataUrl = await callSupabaseRpc<string | null>('forki_get_template_asset', {
+        p_asset_id: assetId,
+      });
+      return typeof dataUrl === 'string' && dataUrl ? dataUrl : null;
+    } catch {
+      return null;
+    }
+  }
+  if (!db) return null;
   const path = `events/${eventId}/assets/${assetId}`;
   try {
     const snap = await getDoc(doc(db, 'events', eventId, 'assets', assetId));
@@ -1365,7 +1816,16 @@ export async function saveTemplateAsset(
   assetId: TemplateAssetId,
   dataUrl: string
 ): Promise<void> {
-  const uid = auth.currentUser?.uid;
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    await callSupabaseRpc('forki_save_template_asset', {
+      p_token: token,
+      p_asset_id: assetId,
+      p_data_url: dataUrl,
+    });
+    return;
+  }
+  const uid = auth?.currentUser?.uid;
   if (!uid) throw new Error('Anda belum masuk.');
   const path = `events/${eventId}/assets/${assetId}`;
   try {
@@ -1383,6 +1843,14 @@ export async function deleteTemplateAsset(
   eventId: string,
   assetId: TemplateAssetId
 ): Promise<void> {
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    await callSupabaseRpc('forki_delete_template_asset', {
+      p_token: token,
+      p_asset_id: assetId,
+    });
+    return;
+  }
   const path = `events/${eventId}/assets/${assetId}`;
   try {
     await deleteDoc(doc(db, 'events', eventId, 'assets', assetId));

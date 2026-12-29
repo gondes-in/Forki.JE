@@ -1,6 +1,10 @@
 import { jsPDF } from 'jspdf';
 import type { ForkiMember } from '../types';
-import { extractKecamatan, memberHasAnyPhoto } from './forkiMemberUtils';
+import {
+  extractKecamatan,
+  getForkiStatusInfo,
+  memberHasAnyPhoto,
+} from './forkiMemberUtils';
 import {
   buildForkiRecapSummary,
   escapeReportText,
@@ -168,11 +172,11 @@ export function downloadForkiRecapPdf(options: ForkiRecapPdfOptions): void {
     { key: 'id', label: 'NO. REGESTRASI', width: 29 },
     { key: 'name', label: 'NAMA ATLET', width: 52 },
     { key: 'ttl', label: 'TEMPAT, TGL LAHIR', width: 42 },
-    { key: 'address', label: 'ALAMAT', width: 58 },
+    { key: 'address', label: 'ALAMAT', width: 46 },
     { key: 'kec', label: 'KECAMATAN', width: 29 },
-    { key: 'perg', label: 'PERGURUAN', width: 27 },
-    { key: 'foto', label: 'FOTO', width: 12, align: 'center' },
-    { key: 'status', label: 'STATUS', width: 14, align: 'center' },
+    { key: 'perg', label: 'PERGURUAN', width: 26 },
+    { key: 'foto', label: 'FOTO', width: 11, align: 'center' },
+    { key: 'status', label: 'STATUS', width: 28, align: 'center' },
   ];
 
   const drawMainTableHeader = () => {
@@ -226,6 +230,7 @@ export function downloadForkiRecapPdf(options: ForkiRecapPdfOptions): void {
     doc.setLineWidth(0.2);
     doc.rect(MX, y, CW, rowH, 'FD');
 
+    const statusInfo = getForkiStatusInfo(m);
     const values: Record<string, string> = {
       no: String(m.noUrut > 0 ? m.noUrut : idx + 1),
       id: m.memberId || '-',
@@ -235,7 +240,7 @@ export function downloadForkiRecapPdf(options: ForkiRecapPdfOptions): void {
       kec: extractKecamatan(m.address),
       perg: m.perguruan || '-',
       foto: memberHasAnyPhoto(m) ? 'Ada' : '-',
-      status: m.status === 'aktif' ? 'Aktif' : 'Nonaktif',
+      status: statusInfo.effectiveStatus === 'aktif' ? 'Aktif' : statusInfo.isExpired ? 'Kadaluarsa' : 'Tidak Aktif',
     };
 
     let cx = MX;
@@ -318,7 +323,7 @@ export function downloadForkiRecapPdf(options: ForkiRecapPdfOptions): void {
     doc.setFontSize(7.2);
     doc.setTextColor(100, 116, 139);
     doc.text(
-      `Arsip Pengurus Forki.JE  •  ${options.filterLabel}  •  Dicetak ${reportDate}`,
+      `Arsip Pengurus FORKI JEPARA  •  ${options.filterLabel}  •  Dicetak ${reportDate}`,
       MX,
       PAGE_H - 6
     );
@@ -358,8 +363,9 @@ export function printForkiRecapViaIframe(options: ForkiRecapPdfOptions): void {
   `;
 
   const memberRowsHtml = sorted
-    .map(
-      (m, idx) => `
+    .map((m, idx) => {
+      const statusInfo = getForkiStatusInfo(m);
+      return `
       <tr>
         <td class="center">${m.noUrut > 0 ? m.noUrut : idx + 1}</td>
         <td class="mono">${escapeReportText(m.memberId)}</td>
@@ -369,16 +375,16 @@ export function printForkiRecapViaIframe(options: ForkiRecapPdfOptions): void {
         <td>${escapeReportText(extractKecamatan(m.address))}</td>
         <td>${escapeReportText(m.perguruan || '-')}</td>
         <td class="center">${memberHasAnyPhoto(m) ? 'Ada' : '-'}</td>
-        <td class="center">${m.status === 'aktif' ? 'Aktif' : 'Nonaktif'}</td>
-      </tr>`
-    )
+        <td class="center">${escapeReportText(statusInfo.detailLabel)}</td>
+      </tr>`;
+    })
     .join('');
 
   const html = `<!DOCTYPE html>
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <title>Laporan Rekapitulasi Anggota Forki.JE</title>
+  <title>Laporan Rekapitulasi Anggota FORKI JEPARA</title>
   <style>
     @page { size: A4 landscape; margin: 10mm; }
     * { box-sizing: border-box; }

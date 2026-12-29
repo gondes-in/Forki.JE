@@ -1,17 +1,18 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import type { QueryDocumentSnapshot } from 'firebase/firestore';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
+  ChevronDown,
   Database,
+  FileBadge2,
   IdCard,
-  LayoutTemplate,
   ListOrdered,
   Loader2,
   LogOut,
   Menu,
   QrCode,
   RefreshCw,
-  Settings,
   ShieldCheck,
   UserPlus,
   Users,
@@ -50,6 +51,7 @@ import {
   deleteParticipantDoc,
   deleteTemplateAsset,
   exportParticipantsCsv,
+  fetchAllParticipants,
   fetchDownloadedCount,
   fetchParticipantsPage,
   formatIndonesianTimestamp,
@@ -73,6 +75,7 @@ import {
   saveCertificateSettings,
   saveTemplateAsset,
   searchParticipantsByName,
+  searchParticipantsSmart,
   seedDemoParticipants,
   subscribeAppConfig,
   subscribeEvent,
@@ -81,7 +84,8 @@ import {
   updateEventTitle,
   upsertOfficer,
 } from './lib/firestoreService';
-import { DEFAULT_CERT_CONFIG } from './lib/certificateRenderer';
+import { buildCertificatesXlsxBytes, triggerXlsxDownload } from './lib/xlsxExporter';
+import { DEFAULT_CERT_CONFIG, downloadAllCertificatesPdf } from './lib/certificateRenderer';
 import { AuthLanding } from './components/AuthLanding';
 import { ParticipantPortal } from './components/ParticipantPortal';
 import { EventGate } from './components/EventGate';
@@ -96,6 +100,7 @@ import { ForkiMembersPanel } from './components/ForkiMembersPanel';
 import { ForkiCardEditor } from './components/ForkiCardEditor';
 import { FirebaseDatabasePanel } from './components/FirebaseDatabasePanel';
 import { AdminAccountsPanel } from './components/AdminAccountsPanel';
+import { SmoothScrollProvider } from './components/SmoothScrollProvider';
 import { isActiveRegisteredAdmin } from './lib/adminAccountService';
 
 const STORAGE_LAST_EVENT = 'sertifikat_lomba_last_event';
@@ -108,7 +113,9 @@ const CLOSED_CONFIRM: ConfirmDialogState = {
   onConfirm: () => {},
 };
 
-type NavGroup = 'Forki.JE' | 'Sertifikat Lomba' | 'Pengaturan';
+type NavGroup = 'FORKI JEPARA' | 'Sertifikat Lomba' | 'Template' | 'Pengaturan Sistem';
+type TemplateSubTab = 'member' | 'certificate';
+type SettingsSubTab = 'qr' | 'admin' | 'database';
 
 const NAV_ITEMS: Array<{
   id: AppTab;
@@ -117,13 +124,30 @@ const NAV_ITEMS: Array<{
   icon: typeof QrCode;
   adminOnly?: boolean;
 }> = [
-  { id: 'members', label: 'Anggota', group: 'Forki.JE', icon: IdCard, adminOnly: true },
-  { id: 'member-input', label: 'Input & Kartu', group: 'Forki.JE', icon: UserPlus, adminOnly: true },
+  { id: 'members', label: 'Data Anggota', group: 'FORKI JEPARA', icon: IdCard, adminOnly: true },
+  { id: 'member-input', label: 'Input & Kartu', group: 'FORKI JEPARA', icon: UserPlus, adminOnly: true },
   { id: 'queue', label: 'Antrian Cetak', group: 'Sertifikat Lomba', icon: ListOrdered },
   { id: 'scan', label: 'Scan & Cetak', group: 'Sertifikat Lomba', icon: QrCode },
   { id: 'participants', label: 'Data Sertifikat', group: 'Sertifikat Lomba', icon: Users },
-  { id: 'template', label: 'Template', group: 'Pengaturan', icon: LayoutTemplate },
-  { id: 'settings', label: 'Pengaturan & QR', group: 'Pengaturan', icon: Settings, adminOnly: true },
+];
+
+const TEMPLATE_SUB_ITEMS: Array<{
+  id: TemplateSubTab;
+  label: string;
+  icon: typeof QrCode;
+}> = [
+  { id: 'member', label: 'Kartu Anggota', icon: IdCard },
+  { id: 'certificate', label: 'Sertifikat', icon: FileBadge2 },
+];
+
+const SETTINGS_SUB_ITEMS: Array<{
+  id: SettingsSubTab;
+  label: string;
+  icon: typeof QrCode;
+}> = [
+  { id: 'qr', label: 'QR & Acara', icon: QrCode },
+  { id: 'admin', label: 'Akun Admin & Password', icon: ShieldCheck },
+  { id: 'database', label: 'Database & Backup', icon: Database },
 ];
 
 class AppErrorBoundary extends React.Component<
@@ -211,6 +235,22 @@ function MainApp() {
   const [defaultEventTitle, setDefaultEventTitle] = useState<string>('');
   const [portalQrCode, setPortalQrCode] = useState<string>('');
   const [portalQrLabel, setPortalQrLabel] = useState<string>('');
+  const [showPortalButton, setShowPortalButton] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('forki_show_portal_button');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [showDownloadBarcode, setShowDownloadBarcode] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('forki_show_download_barcode');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
 
   // Event & Membership gate
   const [ownedEvents, setOwnedEvents] = useState<EventDoc[]>([]);
@@ -222,16 +262,25 @@ function MainApp() {
   const [gateBusy, setGateBusy] = useState(false);
   const [gateError, setGateError] = useState<string | null>(null);
 
-  // Workspace state
-  const [activeTab, setActiveTab] = useState<AppTab>('queue');
-  const [settingsSubTab, setSettingsSubTab] = useState<'qr' | 'admin' | 'database'>('qr');
+  // Workspace state (Admin lands on Data Anggota by default)
+  const [activeTab, setActiveTab] = useState<AppTab>('members');
+  const [templateSubTab, setTemplateSubTab] = useState<TemplateSubTab>('member');
+  const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('qr');
+  const [expandedGroups, setExpandedGroups] = useState<Record<NavGroup, boolean>>({
+    'FORKI JEPARA': true,
+    'Sertifikat Lomba': true,
+    Template: true,
+    'Pengaturan Sistem': true,
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  const [isRefreshingHeader, setIsRefreshingHeader] = useState(false);
+  const supabaseLoggedInRef = useRef(false);
 
   // Live print queue & downloaded count
   const [queueItems, setQueueItems] = useState<PrintQueueItem[]>([]);
   const [downloadedCount, setDownloadedCount] = useState(0);
-  const [isLoadingQueueStats, setIsLoadingQueueStats] = useState(false);
 
   // Certificate config & synced template assets
   const [certConfig, setCertConfig] = useState<CertificateConfig>(DEFAULT_CERT_CONFIG);
@@ -246,20 +295,29 @@ function MainApp() {
     Array<{ participant: Participant; time: string; action: string }>
   >([]);
 
-  // Paginated participant table state (50 rows/page for 10,000+ scale)
+  // Paginated participant table state (selectable 10/25/50/100 rows/page for 10,000+ scale)
   const [tableItems, setTableItems] = useState<Participant[]>([]);
   const [tableFilter, setTableFilter] = useState<ParticipantFilter>('all');
   const [tablePage, setTablePage] = useState(1);
+  const [tablePageSize, setTablePageSize] = useState(25);
+  const [tableTotalItems, setTableTotalItems] = useState<number | null>(null);
   const [cursorStack, setCursorStack] = useState<Array<QueryDocumentSnapshot | null>>([null]);
   const [lastCursor, setLastCursor] = useState<QueryDocumentSnapshot | null>(null);
   const [hasMorePages, setHasMorePages] = useState(false);
   const [isLoadingTable, setIsLoadingTable] = useState(false);
   const [isSearchActive, setIsSearchActive] = useState(false);
+  const [activeSearchQuery, setActiveSearchQuery] = useState('');
+  const isSearchActiveRef = useRef(false);
+  isSearchActiveRef.current = isSearchActive;
 
   // Admin-managed officers (non-Gmail) & export
   const [officers, setOfficers] = useState<OfficerDoc[]>([]);
   const [isLoadingOfficers, setIsLoadingOfficers] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [isDownloadingAllPdf, setIsDownloadingAllPdf] = useState(false);
+  const [pdfExportProgress, setPdfExportProgress] = useState<{ done: number; total: number } | null>(
+    null
+  );
   const [bootstrappingAdmin, setBootstrappingAdmin] = useState(false);
 
   // Modals & printing
@@ -324,6 +382,7 @@ function MainApp() {
           setCurrentMember(member);
           setActiveEvent(ev);
           setPendingMember(null);
+          setActiveTab(member.role === 'admin' ? 'members' : 'queue');
         } else if (isSuperOrOwner) {
           // Ensure owner/superadmin always has an active profile object in memory
           const adminMember: MemberDoc = member || {
@@ -339,6 +398,7 @@ function MainApp() {
           setCurrentMember(adminMember);
           setActiveEvent(ev);
           setPendingMember(null);
+          setActiveTab(adminMember.role === 'admin' ? 'members' : 'queue');
         } else if (member && !member.active) {
           setPendingMember(member);
           setPendingEventId(eventId);
@@ -398,14 +458,23 @@ function MainApp() {
       setPendingEventId(urlSlug);
     }
     if (isSupabaseMode()) {
-      void callSupabaseRpc<{ portalQrCode?: string; portalQrLabel?: string }>(
-        'forki_get_portal_config'
-      )
+      void callSupabaseRpc<{
+        portalQrCode?: string;
+        portalQrLabel?: string;
+        showPortalButton?: boolean;
+        showDownloadBarcode?: boolean;
+      }>('forki_get_portal_config')
         .then((cfg) => {
           if (!cfg) return;
           setPortalQrCode(cfg.portalQrCode || 'FORKI-JEPARA');
-          setPortalQrLabel(cfg.portalQrLabel || 'Forki.JE - Kabupaten Jepara');
-          setDefaultEventTitle(cfg.portalQrLabel || 'Forki.JE - Kabupaten Jepara');
+          setPortalQrLabel(cfg.portalQrLabel || 'FORKI JEPARA');
+          setDefaultEventTitle(cfg.portalQrLabel || 'FORKI JEPARA');
+          if (typeof cfg.showPortalButton === 'boolean') {
+            setShowPortalButton(cfg.showPortalButton);
+          }
+          if (typeof cfg.showDownloadBarcode === 'boolean') {
+            setShowDownloadBarcode(cfg.showDownloadBarcode);
+          }
         })
         .catch(() => undefined);
       return;
@@ -425,6 +494,12 @@ function MainApp() {
       setPortalQrLabel(
         rawQrLabel === 'Acara Sertifikat Utama' ? 'Scan Barcode Anggota' : rawQrLabel
       );
+      if (typeof cfg.showPortalButton === 'boolean') {
+        setShowPortalButton(cfg.showPortalButton);
+      }
+      if (typeof cfg.showDownloadBarcode === 'boolean') {
+        setShowDownloadBarcode(cfg.showDownloadBarcode);
+      }
     });
     return unsub;
   }, []);
@@ -454,7 +529,7 @@ function MainApp() {
           } as unknown as User;
           const virtualEvent: EventDoc = {
             eventId: 'acara-utama',
-            title: portalQrLabel || 'Forki.JE - Kabupaten Jepara',
+            title: portalQrLabel || 'FORKI JEPARA',
             ownerId: admin.uid,
             totalParticipants: 0,
             printedCount: 0,
@@ -480,7 +555,12 @@ function MainApp() {
           setPendingMember(null);
           setGateError(null);
           setBootstrappingAdmin(false);
+          if (!supabaseLoggedInRef.current) {
+            supabaseLoggedInRef.current = true;
+            setActiveTab('members');
+          }
         } else {
+          supabaseLoggedInRef.current = false;
           setUser(null);
           setActiveEvent(null);
           setCurrentMember(null);
@@ -568,9 +648,9 @@ function MainApp() {
     return unsub;
   }, [activeEvent?.eventId]);
 
-  // Real-time waiting Print Queue listener (only active waiting tickets!)
+  // Real-time waiting Print Queue listener (Firebase snapshot or Supabase live polling)
   useEffect(() => {
-    if (isSupabaseMode() || !activeEvent?.eventId || !currentMember) {
+    if (!activeEvent?.eventId || !currentMember) {
       setQueueItems([]);
       return;
     }
@@ -580,58 +660,90 @@ function MainApp() {
       () => {}
     );
     return unsub;
-  }, [activeEvent?.eventId, currentMember]);
+  }, [activeEvent?.eventId, currentMember, refreshNonce]);
+
+  // Guard admin-only tabs when non-admin officer logs in
+  useEffect(() => {
+    if (
+      currentMember &&
+      currentMember.role !== 'admin' &&
+      (activeTab === 'members' || activeTab === 'member-input')
+    ) {
+      setActiveTab('queue');
+    }
+  }, [currentMember, activeTab]);
 
   const refreshDownloadedStats = useCallback(async (eventId: string) => {
-    setIsLoadingQueueStats(true);
-    try {
+    if (isSupabaseMode()) {
+      const stats = await recountEventTotals(eventId);
+      setDownloadedCount(stats.downloadedCount);
+      setActiveEvent((prev) =>
+        prev
+          ? {
+              ...prev,
+              totalParticipants: stats.totalParticipants,
+              printedCount: stats.printedCount,
+              downloadedCount: stats.downloadedCount,
+              printQueueCount: stats.printQueueCount,
+            }
+          : prev
+      );
+    } else {
       const count = await fetchDownloadedCount(eventId);
       setDownloadedCount(count);
-    } finally {
-      setIsLoadingQueueStats(false);
     }
   }, []);
 
   useEffect(() => {
     if (!activeEvent?.eventId || !currentMember) return;
-    if (activeTab === 'queue' || activeTab === 'participants') {
+    if (isSupabaseMode() || activeTab === 'queue' || activeTab === 'participants') {
       void refreshDownloadedStats(activeEvent.eventId);
     }
   }, [activeEvent?.eventId, currentMember, activeTab, refreshDownloadedStats]);
 
-  // Load paginated participants when viewing Data Peserta tab
+  // Load paginated participants when viewing Data Sertifikat tab
   const loadPage = useCallback(
     async (
       eventId: string,
       filter: ParticipantFilter,
       cursor: QueryDocumentSnapshot | null,
-      pageNum: number
+      pageNum: number,
+      pageSize = tablePageSize
     ) => {
       setIsLoadingTable(true);
       setIsSearchActive(false);
+      setActiveSearchQuery('');
       try {
-        const res = await fetchParticipantsPage(eventId, { filter, pageSize: 50, cursor });
+        const offset = isSupabaseMode() ? Math.max(0, (pageNum - 1) * pageSize) : 0;
+        const res = await fetchParticipantsPage(eventId, {
+          filter,
+          pageSize,
+          cursor,
+          offset,
+        });
         setTableItems(res.items);
         setLastCursor(res.lastCursor);
         setHasMorePages(res.hasMore);
+        setTableTotalItems(typeof res.totalCount === 'number' ? res.totalCount : null);
         setTablePage(pageNum);
       } catch (err) {
-        setStatusBanner(err instanceof Error ? err.message : 'Gagal memuat daftar peserta.');
+        setStatusBanner(err instanceof Error ? err.message : 'Gagal memuat daftar sertifikat.');
       } finally {
         setIsLoadingTable(false);
       }
     },
-    []
+    [tablePageSize]
   );
 
   useEffect(() => {
     if (!activeEvent?.eventId || activeTab !== 'participants') return;
+    if (isSearchActiveRef.current) return;
     setCursorStack([null]);
-    void loadPage(activeEvent.eventId, tableFilter, null, 1);
-  }, [activeEvent?.eventId, activeTab, tableFilter, loadPage]);
+    void loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize);
+  }, [activeEvent?.eventId, activeTab, tableFilter, tablePageSize, loadPage]);
 
   const refreshOfficers = useCallback(async () => {
-    if (!activeEvent?.eventId || currentMember?.role !== 'admin') return;
+    if (isSupabaseMode() || !activeEvent?.eventId || currentMember?.role !== 'admin') return;
     setIsLoadingOfficers(true);
     try {
       const list = await listOfficers(activeEvent.eventId);
@@ -656,14 +768,61 @@ function MainApp() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `Rekap_Sertifikat_${activeEvent.eventId}.csv`;
+      a.download = `Data_Sertifikat_${activeEvent.eventId}.csv`;
       a.click();
       URL.revokeObjectURL(url);
-      setStatusBanner('Rekap CSV berhasil diunduh dan siap dibuka di Excel / Google Sheets.');
+      setStatusBanner('Daftar seluruh sertifikat (.csv) berhasil diunduh.');
     } finally {
       setIsExporting(false);
     }
   }, [activeEvent?.eventId]);
+
+  const handleExportCertificatesXlsx = useCallback(async () => {
+    if (!activeEvent?.eventId) return;
+    setIsExporting(true);
+    try {
+      const all = await fetchAllParticipants(activeEvent.eventId);
+      const bytes = buildCertificatesXlsxBytes(all);
+      triggerXlsxDownload(bytes, `Data_Sertifikat_${activeEvent.eventId}.xlsx`);
+      setStatusBanner(
+        `Daftar seluruh sertifikat (${all.length.toLocaleString('id-ID')} baris) berhasil diekspor ke Excel (.xlsx).`
+      );
+    } catch {
+      setStatusBanner('Gagal mengekspor Data Sertifikat ke Excel (.xlsx).');
+    } finally {
+      setIsExporting(false);
+    }
+  }, [activeEvent?.eventId]);
+
+  const handleDownloadAllCertificatesPdf = useCallback(async () => {
+    if (!activeEvent?.eventId || isDownloadingAllPdf) return;
+    setIsDownloadingAllPdf(true);
+    setPdfExportProgress(null);
+    try {
+      const all = await fetchAllParticipants(activeEvent.eventId);
+      if (!all.length) {
+        setStatusBanner('Belum ada data sertifikat untuk diunduh sebagai PDF.');
+        return;
+      }
+      setPdfExportProgress({ done: 0, total: all.length });
+      const filename = await downloadAllCertificatesPdf(certConfig, all, {
+        eventId: activeEvent.eventId,
+        onProgress: (done, total) => setPdfExportProgress({ done, total }),
+      });
+      setStatusBanner(
+        `Berhasil mengunduh ${all.length.toLocaleString('id-ID')} sertifikat dalam 1 file PDF A4 (${filename}).`
+      );
+    } catch (err) {
+      setStatusBanner(
+        err instanceof Error
+          ? err.message
+          : 'Gagal membuat file PDF A4 seluruh sertifikat.'
+      );
+    } finally {
+      setIsDownloadingAllPdf(false);
+      setPdfExportProgress(null);
+    }
+  }, [activeEvent?.eventId, certConfig, isDownloadingAllPdf]);
 
   // Auth actions
   const handleSignIn = async () => {
@@ -709,9 +868,11 @@ function MainApp() {
   };
 
   const handleSignOut = async () => {
-    if (auth.currentUser) {
+    if (isSupabaseMode() || auth?.currentUser) {
       await signOutUser();
     }
+    supabaseLoggedInRef.current = false;
+    setActiveTab('members');
     setActiveEvent(null);
     setCurrentMember(null);
     setPendingMember(null);
@@ -801,6 +962,10 @@ function MainApp() {
     setTableItems((prev) =>
       prev.map((item) => (item.barcodeKey === updated.barcodeKey ? updated : item))
     );
+    setQueueItems((prev) => prev.filter((item) => item.barcodeKey !== updated.barcodeKey));
+    if (isSupabaseMode()) {
+      void refreshDownloadedStats(activeEvent.eventId);
+    }
     setRecentHistory((prev) => [
       {
         participant: updated,
@@ -879,6 +1044,8 @@ function MainApp() {
         defaultEventTitle={defaultEventTitle}
         portalQrCode={portalQrCode}
         portalQrLabel={portalQrLabel}
+        showPortalButton={showPortalButton}
+        showDownloadBarcode={showDownloadBarcode}
         onSignInAdmin={handleSignIn}
         onLoginAdminPassword={handleLoginAdminPassword}
         onOpenPortal={(opts) => {
@@ -916,62 +1083,180 @@ function MainApp() {
 
   const isAdmin = currentMember.role === 'admin';
   const visibleNavItems = NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
-  const activeNavLabel = visibleNavItems.find((n) => n.id === activeTab)?.label || '';
+  const activeTemplateSubLabel =
+    TEMPLATE_SUB_ITEMS.find((sub) => sub.id === templateSubTab)?.label || '';
+  const activeSettingsSubLabel =
+    SETTINGS_SUB_ITEMS.find((sub) => sub.id === settingsSubTab)?.label || '';
+  const activeNavLabel =
+    activeTab === 'template'
+      ? `Template · ${activeTemplateSubLabel}`
+      : activeTab === 'settings'
+        ? `Pengaturan · ${activeSettingsSubLabel}`
+        : visibleNavItems.find((n) => n.id === activeTab)?.label || '';
+
+  const toggleGroup = (group: NavGroup) => {
+    setExpandedGroups((prev) => ({ ...prev, [group]: !prev[group] }));
+  };
+
+  const renderSidebarNav = (closeOnSelect: boolean) => (
+    <nav className="flex-1 space-y-2 overflow-y-auto px-3 py-4" aria-label="Menu utama">
+      {(['FORKI JEPARA', 'Sertifikat Lomba', 'Template', 'Pengaturan Sistem'] as NavGroup[]).map((group) => {
+        if (group === 'Pengaturan Sistem' && !isAdmin) return null;
+
+        const isTemplateGroup = group === 'Template';
+        const isSettingsGroup = group === 'Pengaturan Sistem';
+        const items = visibleNavItems.filter((item) => item.group === group);
+        if (!isTemplateGroup && !isSettingsGroup && !items.length) return null;
+
+        const isGroupExpanded = expandedGroups[group];
+        const hasActiveChild = isTemplateGroup
+          ? activeTab === 'template'
+          : isSettingsGroup
+            ? activeTab === 'settings'
+            : items.some((item) => item.id === activeTab);
+
+        return (
+          <div key={group} className="space-y-1">
+            <button
+              type="button"
+              onClick={() => toggleGroup(group)}
+              aria-expanded={isGroupExpanded}
+              className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wider transition-colors ${
+                hasActiveChild
+                  ? 'text-[#1E3A5F] hover:bg-[#1E3A5F]/10 active:bg-[#1E3A5F]/20'
+                  : 'text-slate-400 hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F]/20'
+              }`}
+            >
+              <span>{group}</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${
+                  isGroupExpanded ? 'rotate-0' : '-rotate-90'
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+
+            <AnimatePresence initial={false}>
+            {isGroupExpanded && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                className="space-y-0.5 overflow-hidden pt-0.5"
+              >
+                {isTemplateGroup
+                  ? TEMPLATE_SUB_ITEMS.map((sub) => {
+                      const SubIcon = sub.icon;
+                      const active = activeTab === 'template' && templateSubTab === sub.id;
+                      return (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('template');
+                            setTemplateSubTab(sub.id);
+                            if (closeOnSelect) setMobileMenuOpen(false);
+                          }}
+                          className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150 whitespace-nowrap ${
+                            active
+                              ? 'bg-[#1E3A5F] text-white shadow-sm'
+                              : 'text-slate-700 hover:translate-x-0.5 hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white'
+                          }`}
+                        >
+                          <SubIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>{sub.label}</span>
+                        </button>
+                      );
+                    })
+                  : isSettingsGroup
+                    ? SETTINGS_SUB_ITEMS.map((sub) => {
+                        const SubIcon = sub.icon;
+                        const active = activeTab === 'settings' && settingsSubTab === sub.id;
+                        return (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('settings');
+                              setSettingsSubTab(sub.id);
+                              if (closeOnSelect) setMobileMenuOpen(false);
+                            }}
+                            className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150 whitespace-nowrap ${
+                              active
+                                ? 'bg-[#1E3A5F] text-white shadow-sm'
+                                : 'text-slate-700 hover:translate-x-0.5 hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white'
+                            }`}
+                          >
+                            <SubIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            <span>{sub.label}</span>
+                          </button>
+                        );
+                      })
+                    : items.map((item) => {
+                        const Icon = item.icon;
+                        const active = activeTab === item.id;
+                        const isForkiGroup = item.group === 'FORKI JEPARA';
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveTab(item.id);
+                              if (closeOnSelect) setMobileMenuOpen(false);
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150 whitespace-nowrap ${
+                              active
+                                ? isForkiGroup
+                                  ? 'bg-[#7D0606] text-white shadow-sm'
+                                  : 'bg-[#1E3A5F] text-white shadow-sm'
+                                : isForkiGroup
+                                  ? 'text-slate-700 hover:translate-x-0.5 hover:bg-[#7D0606]/10 hover:text-[#7D0606] active:bg-[#7D0606] active:text-white'
+                                  : 'text-slate-700 hover:translate-x-0.5 hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                              <span>{item.label}</span>
+                            </span>
+                            {item.id === 'queue' && queueItems.length > 0 && (
+                              <span
+                                className={`font-mono text-xs font-semibold tabular-nums ${
+                                  active ? 'text-white/90' : 'text-[#1E3A5F]'
+                                }`}
+                              >
+                                {queueItems.length}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+              </motion.div>
+            )}
+            </AnimatePresence>
+          </div>
+        );
+      })}
+    </nav>
+  );
 
   return (
     <>
       <div className="no-print flex min-h-screen bg-[#F8FAFC] text-slate-900">
         {/* Desktop Sidebar */}
-        <aside className="hidden w-60 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
-          <div className="flex h-16 items-center border-b border-slate-200 px-5">
-            <span className="font-serif text-xl font-bold tracking-tight text-[#1E3A5F] whitespace-nowrap">
-              Forki<span className="text-[#9A742B]">.JE</span>
+        <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
+          <div className="flex h-16 items-center gap-2.5 border-b border-slate-200 px-5">
+            <img
+              src="/assets/aistudio/1000000352_bf104512.png"
+              alt="Logo FORKI JEPARA"
+              className="h-8 w-auto shrink-0 object-contain"
+            />
+            <span className="forki-wordmark font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] whitespace-nowrap">
+              FORKI JEPARA
             </span>
           </div>
 
-          <nav className="flex-1 space-y-4 overflow-y-auto p-3" aria-label="Menu utama">
-            {(['Forki.JE', 'Sertifikat Lomba', 'Pengaturan'] as NavGroup[]).map((group) => {
-              const items = visibleNavItems.filter((item) => item.group === group);
-              if (!items.length) return null;
-              return (
-                <div key={group} className="space-y-1">
-                  <p className="px-3 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    {group}
-                  </p>
-                  {items.map((item) => {
-                    const Icon = item.icon;
-                    const active = activeTab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => setActiveTab(item.id)}
-                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
-                          active
-                            ? 'bg-[#1E3A5F] text-white'
-                            : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                          <span>{item.label}</span>
-                        </span>
-                        {item.id === 'queue' && queueItems.length > 0 && (
-                          <span
-                            className={`font-mono text-xs font-semibold tabular-nums ${
-                              active ? 'text-white/90' : 'text-[#1E3A5F]'
-                            }`}
-                          >
-                            {queueItems.length}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              );
-            })}
-          </nav>
+          {renderSidebarNav(false)}
 
           <div className="space-y-3 border-t border-slate-200 p-4">
             <div className="text-xs">
@@ -994,23 +1279,22 @@ function MainApp() {
               )}
             </div>
 
-            <div className="space-y-2.5 border-t border-slate-100 pt-3">
-              <div className="min-w-0">
-                <p className="truncate text-xs font-semibold text-slate-900">
-                  {currentMember.displayName}
-                </p>
-                <p className="truncate font-mono text-[11px] text-slate-500">
-                  {currentMember.officerId} · {isAdmin ? 'Admin' : 'Panitia'}
-                </p>
+            <div className="border-t border-slate-100 pt-3">
+              <div className="flex items-center gap-2.5">
+                <img
+                  src="/assets/admin-avatar.svg"
+                  alt="Foto profil admin"
+                  className="h-9 w-9 shrink-0 rounded-full border border-slate-200 bg-slate-100 object-cover"
+                />
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-slate-900">
+                    {currentMember.displayName}
+                  </p>
+                  <p className="truncate font-mono text-[11px] text-slate-500">
+                    {currentMember.officerId} · {isAdmin ? 'Admin' : 'Panitia'}
+                  </p>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => void handleSignOut()}
-                className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-red-200 bg-red-50/70 px-3 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100"
-              >
-                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                Keluar
-              </button>
             </div>
           </div>
         </aside>
@@ -1023,11 +1307,18 @@ function MainApp() {
               onClick={() => setMobileMenuOpen(false)}
               aria-hidden="true"
             />
-            <aside className="relative z-50 flex w-64 flex-col bg-white shadow-xl">
+            <aside className="relative z-50 flex w-72 flex-col bg-white shadow-xl">
               <div className="flex h-16 items-center justify-between border-b border-slate-200 px-5">
-                <span className="font-serif text-xl font-bold tracking-tight text-[#1E3A5F]">
-                  Forki<span className="text-[#9A742B]">.JE</span>
-                </span>
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src="/assets/aistudio/1000000352_bf104512.png"
+                    alt="Logo FORKI JEPARA"
+                    className="h-8 w-auto shrink-0 object-contain"
+                  />
+                  <span className="forki-wordmark font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em] whitespace-nowrap">
+                    FORKI JEPARA
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(false)}
@@ -1037,48 +1328,23 @@ function MainApp() {
                   <X className="h-5 w-5" />
                 </button>
               </div>
-              <nav className="flex-1 space-y-4 overflow-y-auto p-3">
-                {(['Forki.JE', 'Sertifikat Lomba', 'Pengaturan'] as NavGroup[]).map((group) => {
-                  const items = visibleNavItems.filter((item) => item.group === group);
-                  if (!items.length) return null;
-                  return (
-                    <div key={group} className="space-y-1">
-                      <p className="px-3 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        {group}
-                      </p>
-                      {items.map((item) => {
-                        const Icon = item.icon;
-                        const active = activeTab === item.id;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              setActiveTab(item.id);
-                              setMobileMenuOpen(false);
-                            }}
-                            className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium ${
-                              active ? 'bg-[#1E3A5F] text-white' : 'text-slate-700 hover:bg-slate-100'
-                            }`}
-                          >
-                            <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                            <span>{item.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  );
-                })}
-              </nav>
+              {renderSidebarNav(true)}
               <div className="border-t border-slate-200 p-4">
-                <button
-                  type="button"
-                  onClick={() => void handleSignOut()}
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                >
-                  <LogOut className="h-4 w-4" aria-hidden="true" />
-                  Keluar ({currentMember.officerId})
-                </button>
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src="/assets/admin-avatar.svg"
+                    alt="Foto profil admin"
+                    className="h-9 w-9 shrink-0 rounded-full border border-slate-200 bg-slate-100 object-cover"
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-slate-900">
+                      {currentMember.displayName}
+                    </p>
+                    <p className="truncate font-mono text-[11px] text-slate-500">
+                      {currentMember.officerId} · {isAdmin ? 'Admin' : 'Panitia'}
+                    </p>
+                  </div>
+                </div>
               </div>
             </aside>
           </div>
@@ -1110,26 +1376,69 @@ function MainApp() {
             <div className="flex shrink-0 items-center gap-2">
               <button
                 type="button"
-                onClick={() => void loadEventTemplateAssets(activeEvent.eventId)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                disabled={isRefreshingHeader}
+                onClick={() => {
+                  if (!activeEvent?.eventId || isRefreshingHeader) return;
+                  setIsRefreshingHeader(true);
+                  void (async () => {
+                    try {
+                      await Promise.all([
+                        loadEventTemplateAssets(activeEvent.eventId),
+                        refreshDownloadedStats(activeEvent.eventId),
+                      ]);
+                      setRefreshNonce((n) => n + 1);
+                      if (activeTab === 'participants') {
+                        await loadPage(
+                          activeEvent.eventId,
+                          tableFilter,
+                          cursorStack[cursorStack.length - 1] ?? null,
+                          tablePage,
+                          tablePageSize
+                        );
+                      } else if (activeTab === 'officers') {
+                        await refreshOfficers();
+                      }
+                      setStatusBanner('Data halaman aktif & template berhasil diperbarui.');
+                    } catch {
+                      setStatusBanner('Sebagian data gagal diperbarui. Periksa koneksi Anda.');
+                    } finally {
+                      setIsRefreshingHeader(false);
+                    }
+                  })();
+                }}
+                title="Refresh data & sinkronkan template"
+                aria-label="Refresh data dan sinkronkan template"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white active:border-[#1E3A5F] disabled:opacity-60 whitespace-nowrap shrink-0"
               >
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">Sinkron Template</span>
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${isRefreshingHeader ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span className="hidden sm:inline">
+                  {isRefreshingHeader ? 'Menyegarkan…' : 'Refresh Data'}
+                </span>
               </button>
               <button
                 type="button"
                 onClick={() => void handleSignOut()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 text-xs font-semibold text-red-700 hover:bg-red-50 whitespace-nowrap shrink-0"
+                title="Keluar dari akun"
+                aria-label="Keluar dari akun"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50/80 px-3 text-xs font-semibold text-red-700 transition-colors hover:border-red-600 hover:bg-red-600 hover:text-white active:bg-red-700 active:text-white whitespace-nowrap shrink-0"
               >
                 <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                Keluar
+                <span>Keluar</span>
               </button>
             </div>
           </header>
 
           <main className="mx-auto w-full max-w-[1320px] flex-1 p-4 sm:p-6">
+            <AnimatePresence>
             {statusBanner && (
-              <div
+              <motion.div
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.2 }}
                 role="status"
                 className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900"
               >
@@ -1142,8 +1451,15 @@ function MainApp() {
                 >
                   <X className="h-4 w-4" />
                 </button>
-              </div>
+              </motion.div>
             )}
+            </AnimatePresence>
+            <motion.div
+              key={`${activeTab}-${activeTab === 'settings' ? settingsSubTab : activeTab === 'template' ? templateSubTab : ''}`}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+            >
 
             {activeTab === 'queue' && (
               <PrintQueuePanel
@@ -1152,10 +1468,8 @@ function MainApp() {
                 portalQrLabel={portalQrLabel}
                 queueItems={queueItems}
                 downloadedCount={downloadedCount}
-                isLoading={isLoadingQueueStats}
                 isAdmin={isAdmin}
                 certConfig={certConfig}
-                onRefreshStats={() => refreshDownloadedStats(activeEvent.eventId)}
                 onLookupFullParticipant={(key) =>
                   lookupParticipantByBarcode(activeEvent.eventId, key)
                 }
@@ -1169,6 +1483,10 @@ function MainApp() {
                     tone: 'danger',
                     onConfirm: async () => {
                       await removePrintQueueTicket(activeEvent.eventId, item.barcodeKey);
+                      setQueueItems((prev) => prev.filter((q) => q.barcodeKey !== item.barcodeKey));
+                      if (isSupabaseMode()) {
+                        void refreshDownloadedStats(activeEvent.eventId);
+                      }
                       setStatusBanner(`"${item.name}" dihapus dari antrian cetak.`);
                     },
                   })
@@ -1198,48 +1516,77 @@ function MainApp() {
                 items={tableItems}
                 filter={tableFilter}
                 pageNumber={tablePage}
+                pageSize={tablePageSize}
+                totalItemsCount={tableTotalItems}
                 hasMore={hasMorePages}
+                supportsDirectPageJump={isSupabaseMode()}
                 isLoading={isLoadingTable}
                 isAdmin={isAdmin}
                 isSearchActive={isSearchActive}
+                activeSearchQuery={activeSearchQuery}
                 onChangeFilter={(f) => setTableFilter(f)}
-                onNextPage={() => {
-                  if (!lastCursor) return;
-                  const nextStack = [...cursorStack, lastCursor];
-                  setCursorStack(nextStack);
-                  void loadPage(activeEvent.eventId, tableFilter, lastCursor, tablePage + 1);
+                onGoToPage={(nextPage) => {
+                  if (nextPage < 1 || nextPage === tablePage) return;
+                  if (isSupabaseMode()) {
+                    void loadPage(activeEvent.eventId, tableFilter, null, nextPage, tablePageSize);
+                    return;
+                  }
+                  if (nextPage === 1) {
+                    setCursorStack([null]);
+                    void loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize);
+                  } else if (nextPage === tablePage + 1 && hasMorePages && lastCursor) {
+                    const nextStack = [...cursorStack, lastCursor];
+                    setCursorStack(nextStack);
+                    void loadPage(
+                      activeEvent.eventId,
+                      tableFilter,
+                      lastCursor,
+                      nextPage,
+                      tablePageSize
+                    );
+                  } else if (nextPage < tablePage && nextPage - 1 < cursorStack.length) {
+                    const nextStack = cursorStack.slice(0, nextPage);
+                    const prevCursor = nextStack[nextStack.length - 1] ?? null;
+                    setCursorStack(nextStack.length ? nextStack : [null]);
+                    void loadPage(
+                      activeEvent.eventId,
+                      tableFilter,
+                      prevCursor,
+                      nextPage,
+                      tablePageSize
+                    );
+                  }
                 }}
-                onPrevPage={() => {
-                  if (tablePage <= 1) return;
-                  const nextStack = cursorStack.slice(0, -1);
-                  const prevCursor = nextStack[nextStack.length - 1] ?? null;
-                  setCursorStack(nextStack.length ? nextStack : [null]);
-                  void loadPage(activeEvent.eventId, tableFilter, prevCursor, tablePage - 1);
-                }}
-                onRefresh={() => {
-                  setCursorStack([null]);
-                  void loadPage(activeEvent.eventId, tableFilter, null, 1);
+                onChangePageSize={(nextSize) => {
+                  setTablePageSize(nextSize);
+                  if (!isSearchActive) {
+                    setCursorStack([null]);
+                  }
                 }}
                 onSearchServer={async (text) => {
+                  const cleaned = text.trim();
+                  if (!cleaned) return;
                   setIsLoadingTable(true);
                   setIsSearchActive(true);
+                  setActiveSearchQuery(cleaned);
                   try {
-                    const exact = await lookupParticipantByBarcode(activeEvent.eventId, text);
-                    if (exact) {
-                      setTableItems([exact]);
-                    } else {
-                      const matches = await searchParticipantsByName(activeEvent.eventId, text, 50);
-                      setTableItems(matches);
-                    }
+                    const matches = await searchParticipantsSmart(activeEvent.eventId, cleaned);
+                    setTableItems(matches);
                     setHasMorePages(false);
                     setTablePage(1);
+                  } catch (err) {
+                    setStatusBanner(
+                      err instanceof Error ? err.message : 'Gagal mencari data sertifikat.'
+                    );
                   } finally {
                     setIsLoadingTable(false);
                   }
                 }}
                 onClearSearch={() => {
                   setCursorStack([null]);
-                  void loadPage(activeEvent.eventId, tableFilter, null, 1);
+                  setIsSearchActive(false);
+                  setActiveSearchQuery('');
+                  void loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize);
                 }}
                 onSelectForPrint={(p) => {
                   setActiveParticipant(p);
@@ -1256,36 +1603,84 @@ function MainApp() {
                     onConfirm: async () => {
                       await resetParticipantPrintStatus(activeEvent.eventId, p);
                       setStatusBanner(`Status "${p.name}" berhasil direset.`);
-                      void loadPage(activeEvent.eventId, tableFilter, cursorStack[cursorStack.length - 1] ?? null, tablePage);
+                      if (isSearchActive && activeSearchQuery) {
+                        const refreshed = await searchParticipantsSmart(
+                          activeEvent.eventId,
+                          activeSearchQuery
+                        );
+                        setTableItems(refreshed);
+                      } else {
+                        void loadPage(
+                          activeEvent.eventId,
+                          tableFilter,
+                          cursorStack[cursorStack.length - 1] ?? null,
+                          tablePage,
+                          tablePageSize
+                        );
+                      }
+                      if (isSupabaseMode()) {
+                        void refreshDownloadedStats(activeEvent.eventId);
+                      }
                     },
                   })
                 }
                 onRequestDelete={(p) =>
                   setConfirmState({
                     isOpen: true,
-                    title: 'Hapus Peserta?',
-                    description: `Hapus "${p.name}" (${p.barcode}) dari acara ini secara permanen?`,
-                    confirmLabel: 'Hapus Peserta',
+                    title: 'Hapus Sertifikat?',
+                    description: `Hapus "${p.name}" (${p.certificateNumber || p.barcode}) secara permanen?`,
+                    confirmLabel: 'Hapus',
                     tone: 'danger',
                     onConfirm: async () => {
                       await deleteParticipantDoc(activeEvent.eventId, p);
-                      setStatusBanner(`Peserta "${p.name}" dihapus.`);
-                      void loadPage(activeEvent.eventId, tableFilter, cursorStack[cursorStack.length - 1] ?? null, tablePage);
+                      setStatusBanner(`Data sertifikat "${p.name}" dihapus.`);
+                      if (isSearchActive) {
+                        setTableItems((prev) =>
+                          prev.filter((item) => item.barcodeKey !== p.barcodeKey)
+                        );
+                      } else {
+                        void loadPage(
+                          activeEvent.eventId,
+                          tableFilter,
+                          cursorStack[cursorStack.length - 1] ?? null,
+                          tablePage,
+                          tablePageSize
+                        );
+                      }
+                      if (isSupabaseMode()) {
+                        void refreshDownloadedStats(activeEvent.eventId);
+                      }
                     },
                   })
                 }
-                onGoToImport={() => setActiveTab('settings')}
+                onImportParticipants={async (rows: CsvParticipantInput[], onProgress) => {
+                  const res = await importParticipantsBatch(activeEvent.eventId, rows, onProgress);
+                  setCursorStack([null]);
+                  setIsSearchActive(false);
+                  setActiveSearchQuery('');
+                  await loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize);
+                  await refreshDownloadedStats(activeEvent.eventId);
+                  setStatusBanner(
+                    `Impor selesai: ${res.imported.toLocaleString('id-ID')} sertifikat disimpan (${res.skipped} dilewati).`
+                  );
+                }}
                 onExportCsv={handleExportCsv}
+                onExportXlsx={handleExportCertificatesXlsx}
+                onDownloadAllPdf={handleDownloadAllCertificatesPdf}
+                onStatusMessage={(msg) => setStatusBanner(msg)}
                 isExporting={isExporting}
+                isDownloadingPdf={isDownloadingAllPdf}
+                pdfProgress={pdfExportProgress}
                 onSeedDemoParticipants={async () => {
                   try {
                     await seedDemoParticipants(activeEvent.eventId);
                     setCursorStack([null]);
                     await loadPage(activeEvent.eventId, tableFilter, null, 1);
-                    setStatusBanner('2 peserta contoh (PST001–PST002) berhasil ditambahkan.');
+                    await refreshDownloadedStats(activeEvent.eventId);
+                    setStatusBanner('2 contoh sertifikat berhasil ditambahkan.');
                   } catch (err) {
                     setStatusBanner(
-                      err instanceof Error ? err.message : 'Gagal membuat peserta contoh.'
+                      err instanceof Error ? err.message : 'Gagal membuat contoh sertifikat.'
                     );
                   }
                 }}
@@ -1294,6 +1689,7 @@ function MainApp() {
 
             {activeTab === 'template' && (
               <TemplateEditor
+                activeView={templateSubTab}
                 config={certConfig}
                 memberCardTemplates={memberCardTemplates}
                 previewParticipant={activeParticipant || tableItems[0] || null}
@@ -1346,12 +1742,14 @@ function MainApp() {
               <ForkiMembersPanel
                 frontTemplateUrl={memberCardTemplates.frontDataUrl}
                 backTemplateUrl={memberCardTemplates.backDataUrl}
+                refreshKey={refreshNonce}
                 onStatusMessage={(msg) => setStatusBanner(msg)}
+                onOpenInputCard={() => setActiveTab('member-input')}
                 onConfirmDelete={(member, onConfirmed) =>
                   setConfirmState({
                     isOpen: true,
                     title: `Hapus Anggota ${member.memberId}?`,
-                    description: `Data kartu anggota atas nama ${member.name} akan dihapus permanen dari database Forki.JE.`,
+                    description: `Data kartu anggota atas nama ${member.name} akan dihapus permanen dari database FORKI JEPARA.`,
                     confirmLabel: 'Hapus',
                     tone: 'danger',
                     onConfirm: onConfirmed,
@@ -1364,83 +1762,55 @@ function MainApp() {
               <div className="space-y-6">
                 <div>
                   <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-                    Input Data Anggota Manual
+                    Input &amp; Impor Data Anggota
                   </h1>
                   <p className="mt-1 text-sm text-slate-600">
-                    Isi data atlet dan unggah foto secara manual untuk disimpan langsung ke database
-                    Forki.JE dan ditampilkan pada template kartu anggota resmi.
+                    Tambah atlet baru, impor data massal CSV/Excel, atau edit foto &amp; pratinjau kartu anggota resmi FORKI JEPARA.
                   </p>
                 </div>
                 <ForkiCardEditor
                   isAdmin={isAdmin}
                   frontTemplateUrl={memberCardTemplates.frontDataUrl}
                   backTemplateUrl={memberCardTemplates.backDataUrl}
+                  onStatusMessage={(msg) => setStatusBanner(msg)}
                 />
               </div>
             )}
 
             {(activeTab === 'officers' || activeTab === 'settings') && isAdmin && (
               <div className="space-y-5">
-                {activeTab === 'settings' && (
-                  <>
-                    <div>
-                      <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-                        Pengaturan &amp; QR
-                      </h1>
-                      <p className="mt-1 text-sm text-slate-600">
-                        Kelola QR menu peserta, akun Admin, ganti password, serta backup dan impor
-                        database Firebase.
-                      </p>
-                    </div>
-                    <div
-                      className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1.5"
-                      role="tablist"
-                      aria-label="Bagian Pengaturan"
-                    >
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={settingsSubTab === 'qr'}
-                        onClick={() => setSettingsSubTab('qr')}
-                        className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-colors ${
-                          settingsSubTab === 'qr'
-                            ? 'bg-white text-[#1E3A5F] shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
-                        QR &amp; Acara
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={settingsSubTab === 'admin'}
-                        onClick={() => setSettingsSubTab('admin')}
-                        className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-colors ${
-                          settingsSubTab === 'admin'
-                            ? 'bg-white text-[#1E3A5F] shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                        Akun Admin &amp; Password
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={settingsSubTab === 'database'}
-                        onClick={() => setSettingsSubTab('database')}
-                        className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-colors ${
-                          settingsSubTab === 'database'
-                            ? 'bg-white text-[#7D0606] shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <Database className="h-3.5 w-3.5" aria-hidden="true" />
-                        Database &amp; Backup
-                      </button>
-                    </div>
-                  </>
+                {activeTab === 'settings' && settingsSubTab === 'qr' && (
+                  <div>
+                    <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                      QR &amp; Acara
+                    </h1>
+                    <p className="mt-1 text-sm text-slate-600">
+                      Kelola tautan QR menu peserta, acara aktif utama, serta akun panitia.
+                    </p>
+                  </div>
+                )}
+
+                {activeTab === 'settings' && settingsSubTab === 'admin' && (
+                  <div>
+                    <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                      Akun Admin &amp; Password
+                    </h1>
+                    <p className="mt-1 text-sm text-slate-600">
+                      Kelola daftar akun administrator dan ubah password login Anda secara aman.
+                    </p>
+                  </div>
+                )}
+
+                {activeTab === 'settings' && settingsSubTab === 'database' && (
+                  <div>
+                    <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                      Database &amp; Backup
+                    </h1>
+                    <p className="mt-1 text-sm text-slate-600">
+                      Pantau koneksi backend, unduh paket instalasi, serta lakukan backup dan impor
+                      data.
+                    </p>
+                  </div>
                 )}
 
                 {(activeTab === 'officers' || settingsSubTab === 'qr') && (
@@ -1450,6 +1820,8 @@ function MainApp() {
                 defaultEventId={defaultEventId}
                 portalQrCode={portalQrCode}
                 portalQrLabel={portalQrLabel}
+                showPortalButton={showPortalButton}
+                showDownloadBarcode={showDownloadBarcode}
                 currentMember={currentMember}
                 officers={officers}
                 isLoadingOfficers={isLoadingOfficers}
@@ -1457,11 +1829,13 @@ function MainApp() {
                   await saveAppConfig(activeEvent.eventId, activeEvent.title, {
                     portalQrCode,
                     portalQrLabel,
+                    showPortalButton,
+                    showDownloadBarcode,
                   });
                   setDefaultEventId(activeEvent.eventId);
                   setDefaultEventTitle(activeEvent.title);
                   setStatusBanner(
-                    `Acara "${activeEvent.title}" ditetapkan sebagai acara aktif utama. Siapa pun yang membuka Forki.JE otomatis tersambung ke acara ini.`
+                    `Acara "${activeEvent.title}" ditetapkan sebagai acara aktif utama. Siapa pun yang membuka FORKI JEPARA otomatis tersambung ke acara ini.`
                   );
                 }}
                 onRenameEvent={async (newTitle: string) => {
@@ -1470,12 +1844,33 @@ function MainApp() {
                     await saveAppConfig(activeEvent.eventId, newTitle, {
                       portalQrCode,
                       portalQrLabel,
+                      showPortalButton,
+                      showDownloadBarcode,
                     });
                     setDefaultEventTitle(newTitle);
                   }
                   setStatusBanner(`Nama acara berhasil diperbarui menjadi "${newTitle}".`);
                 }}
-                onSavePortalQr={async (nextQrCode: string, nextQrLabel: string) => {
+                onSavePortalQr={async (
+                  nextQrCode: string,
+                  nextQrLabel: string,
+                  displayOptions: { showPortalButton: boolean; showDownloadBarcode: boolean }
+                ) => {
+                  setShowPortalButton(displayOptions.showPortalButton);
+                  setShowDownloadBarcode(displayOptions.showDownloadBarcode);
+                  try {
+                    window.localStorage.setItem(
+                      'forki_show_portal_button',
+                      String(displayOptions.showPortalButton)
+                    );
+                    window.localStorage.setItem(
+                      'forki_show_download_barcode',
+                      String(displayOptions.showDownloadBarcode)
+                    );
+                  } catch {
+                    // ignore storage errors
+                  }
+
                   if (isSupabaseMode()) {
                     const token = requireSupabaseAdminToken();
                     await callSupabaseRpc('forki_save_portal_config', {
@@ -1483,9 +1878,16 @@ function MainApp() {
                       p_qr_code: nextQrCode.trim(),
                       p_qr_label: nextQrLabel.trim(),
                     });
+                    await callSupabaseRpc('forki_save_portal_display_options', {
+                      p_token: token,
+                      p_show_portal_button: displayOptions.showPortalButton,
+                      p_show_download_barcode: displayOptions.showDownloadBarcode,
+                    }).catch(() => undefined);
                     setPortalQrCode(nextQrCode.trim());
                     setPortalQrLabel(nextQrLabel.trim());
-                    setStatusBanner('Barcode / QR menu Peserta berhasil disimpan ke Supabase.');
+                    setStatusBanner(
+                      'Pengaturan barcode & tampilan tombol halaman utama berhasil disimpan.'
+                    );
                     return;
                   }
                   const targetEventId = defaultEventId || activeEvent.eventId;
@@ -1493,11 +1895,13 @@ function MainApp() {
                   await saveAppConfig(targetEventId, targetTitle, {
                     portalQrCode: nextQrCode,
                     portalQrLabel: nextQrLabel,
+                    showPortalButton: displayOptions.showPortalButton,
+                    showDownloadBarcode: displayOptions.showDownloadBarcode,
                   });
                   setPortalQrCode(nextQrCode.trim());
                   setPortalQrLabel(nextQrLabel.trim());
                   setStatusBanner(
-                    'Barcode / QR menu Peserta berhasil diperbarui secara live di semua perangkat.'
+                    'Barcode / QR & tampilan tombol halaman utama berhasil diperbarui di semua perangkat.'
                   );
                 }}
                 onRefreshOfficers={refreshOfficers}
@@ -1567,12 +1971,13 @@ function MainApp() {
                   <AdminAccountsPanel
                     currentUser={user}
                     isRootAdmin={isSupabaseMode() || isBootstrappedAdminEmail(user.email)}
+                    refreshKey={refreshNonce}
                     onStatusMessage={(msg) => setStatusBanner(msg)}
                     onConfirmDelete={(account, onConfirmed) =>
                       setConfirmState({
                         isOpen: true,
                         title: `Hapus Akses Admin ${account.email}?`,
-                        description: `Akun ${account.displayName} (${account.email}) tidak akan lagi memiliki akses Admin ke database Forki.JE.`,
+                        description: `Akun ${account.displayName} (${account.email}) tidak akan lagi memiliki akses Admin ke database FORKI JEPARA.`,
                         confirmLabel: 'Hapus Akses',
                         tone: 'danger',
                         onConfirm: onConfirmed,
@@ -1592,6 +1997,7 @@ function MainApp() {
                 )}
               </div>
             )}
+            </motion.div>
           </main>
         </div>
       </div>
@@ -1636,7 +2042,11 @@ function MainApp() {
 export default function App() {
   return (
     <AppErrorBoundary>
-      <MainApp />
+      <MotionConfig reducedMotion="user">
+        <SmoothScrollProvider>
+          <MainApp />
+        </SmoothScrollProvider>
+      </MotionConfig>
     </AppErrorBoundary>
   );
 }

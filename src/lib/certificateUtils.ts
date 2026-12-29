@@ -1,0 +1,247 @@
+import type { CsvParticipantInput, Participant } from '../types';
+
+/**
+ * Strict 8-column header list for Data Sertifikat Excel/CSV export & import template.
+ */
+export const CERTIFICATE_EXPORT_HEADERS = [
+  'Kode / Barcode',
+  'Nama Peserta',
+  'Asal Instansi',
+  'Kategori Lomba',
+  'Predikat / Juara',
+  'Nomor Sertifikat',
+  'Nama Event',
+  'Penyelenggara',
+] as const;
+
+function normalizeCertHeaderKey(key: string): string {
+  const firstLine = key.split(/[\r\n]+/)[0] || key;
+  return firstLine
+    .replace(/\(.*?\)/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function cleanCell(raw: unknown, maxLen = 240): string {
+  return String(raw ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+/**
+ * Resolve the effective barcode/QR value for a certificate record.
+ * Prioritizes Certificate Number as requested ("Kode barcode sertifikat diambilkan dari Nomor sertifikat").
+ */
+export function resolveCertificateBarcodeValue(p: {
+  certificateNumber?: string;
+  barcode?: string;
+  barcodeKey?: string;
+}): string {
+  return (
+    cleanCell(p.certificateNumber, 160) ||
+    cleanCell(p.barcode, 120) ||
+    cleanCell(p.barcodeKey, 120)
+  );
+}
+
+const INDONESIAN_MONTHS = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+] as const;
+
+/**
+ * Converts Excel date serial numbers (e.g., 46364) only when found in explicit date columns.
+ * Leaves normal text dates ("8 Desember 2026") untouched.
+ */
+function formatExcelDateIfSerial(raw: string): string {
+  const trimmed = raw.trim();
+  if (!/^\d{5}(?:\.\d+)?$/.test(trimmed)) return trimmed;
+  const serial = Number(trimmed);
+  if (!Number.isFinite(serial) || serial < 20000 || serial > 80000) return trimmed;
+  // Excel epoch (1899-12-30 UTC handles the 1900 leap-year bug)
+  const utcMs = Math.round((serial - 25569) * 86400 * 1000);
+  const d = new Date(utcMs);
+  if (Number.isNaN(d.getTime())) return trimmed;
+  return `${d.getUTCDate()} ${INDONESIAN_MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+
+/**
+ * Flexible mapper for CSV/Excel certificate import rows.
+ * Supports:
+ * 1) Standard 8-column certificate/competition headers (Indonesian & English)
+ * 2) UKT / Ijazah karate exam headers (No, Nomor Ijazah, Nama, Tempat Tanggal Lahir,
+ *    Alamat, Tanggal Ujian, Pengcab, Sabuk, Kyu, Dikeluarkan, Pada Tanggal)
+ */
+export function mapCertificateSpreadsheetRow(
+  rawRow: Record<string, unknown>
+): CsvParticipantInput | null {
+  const normalized: Record<string, string> = {};
+  for (const [k, v] of Object.entries(rawRow)) {
+    const cleanKey = normalizeCertHeaderKey(k);
+    if (cleanKey && !(cleanKey in normalized)) {
+      normalized[cleanKey] = cleanCell(v, 240);
+    }
+  }
+
+  const pick = (keys: string[], allowPrefix = true): string => {
+    for (const k of keys) {
+      if (normalized[k]) return normalized[k];
+    }
+    if (!allowPrefix) return '';
+    for (const [nk, val] of Object.entries(normalized)) {
+      if (val && keys.some((prefix) => nk.startsWith(prefix))) {
+        return val;
+      }
+    }
+    return '';
+  };
+
+  const name = pick(['namapeserta', 'namalengkap', 'nama', 'name', 'fullname', 'participant']);
+  const certificateNumber = pick([
+    'nomorsertifikat',
+    'nosertifikat',
+    'nomorijazah',
+    'noijazah',
+    'nomorpiagam',
+    'nopiagam',
+    'certificatenumber',
+    'certnumber',
+    'sertifikat',
+    'ijazah',
+    'piagam',
+  ]);
+  const rawBarcode = pick([
+    'kodebarcode',
+    'barcode',
+    'kode',
+    'code',
+    'idpeserta',
+    'barcodekey',
+  ]);
+
+  const barcode = rawBarcode || certificateNumber;
+  if (!name || !barcode) return null;
+
+  const rawPengcab = pick(['pengcab', 'pengda', 'pengprov', 'cabang'], false);
+  const [pengcabPrefix, pengcabSuffix] = rawPengcab.includes('|')
+    ? rawPengcab.split('|', 2).map((part) => part.trim())
+    : [rawPengcab.trim(), ''];
+
+  const rawAlamat = pick(['alamat', 'address'], false);
+  const explicitInstitution = pick([
+    'asalinstansi',
+    'instansi',
+    'perguruan',
+    'dojo',
+    'kontingen',
+    'sekolah',
+    'institution',
+  ]);
+  // When both Alamat ("SHINDOKA KOTA TEGAL") and Pengcab ("SHINDOKA") exist and Alamat
+  // contains Pengcab, keep the richer Alamat value; otherwise prefer Pengcab over home street addresses.
+  const uktInstitution =
+    rawAlamat &&
+    pengcabPrefix &&
+    rawAlamat.toLowerCase().includes(pengcabPrefix.toLowerCase())
+      ? rawAlamat
+      : pengcabPrefix || rawAlamat;
+  const institution = explicitInstitution || uktInstitution;
+
+  const explicitCategory = pick(['kategorilomba', 'kategori', 'kelas', 'cabor', 'category']);
+  const rawSabuk = pick(['sabuk', 'warnasabuk', 'tingkat', 'tingkatan'], false);
+  const rawKyu = pick(['kyu', 'dan'], false);
+  const rawTanggalUjian = formatExcelDateIfSerial(
+    pick(['tanggalujian', 'tglujian', 'ujian'], false)
+  );
+
+  const normalizedSabuk =
+    rawSabuk && /^\d+$/.test(rawSabuk) && pengcabSuffix ? pengcabSuffix : rawSabuk;
+  const category =
+    explicitCategory ||
+    normalizedSabuk ||
+    pengcabSuffix ||
+    (rawTanggalUjian ? `Ujian ${rawTanggalUjian}` : '');
+
+  const explicitAward = pick([
+    'predikatjuara',
+    'predikat',
+    'juara',
+    'peringkat',
+    'prestasi',
+    'hasil',
+    'kelulusan',
+    'lulus',
+    'award',
+  ]);
+  const formattedKyu = rawKyu
+    ? /^\d+$/.test(rawKyu)
+      ? `Kyu ${rawKyu}`
+      : rawKyu
+    : '';
+  const award = explicitAward || formattedKyu;
+
+  const explicitEventName = pick(['namaevent', 'event', 'kejuaraan', 'acara', 'eventname']);
+  const eventName = explicitEventName || (rawTanggalUjian ? `UKT ${rawTanggalUjian}` : '');
+
+  const explicitOrganizer = pick(['penyelenggara', 'panitia', 'organizer']);
+  const dikeluarkan = pick(['dikeluarkan', 'dikeluarkandi', 'tempatdikeluarkan', 'kota'], false);
+  const padaTanggal = formatExcelDateIfSerial(
+    pick(['padatanggal', 'tanggalterbit', 'tglterbit', 'tanggalijazah', 'tanggalcetak', 'tanggal'], false)
+  );
+  const issuedLine = [dikeluarkan, padaTanggal].filter(Boolean).join(', ');
+  const organizer = explicitOrganizer || issuedLine;
+
+  return {
+    barcode: cleanCell(barcode, 80),
+    name: cleanCell(name, 160),
+    institution: cleanCell(institution, 160),
+    category: cleanCell(category, 120),
+    award: cleanCell(award, 120),
+    certificateNumber: cleanCell(certificateNumber || rawBarcode, 100),
+    eventName: cleanCell(eventName, 160),
+    organizer: cleanCell(organizer, 160),
+  };
+}
+
+function escapeCsvField(value: unknown): string {
+  const s = String(value ?? '');
+  if (/[",\r\n]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+/**
+ * Generates strict 8-column RFC-4180 CSV containing only the list of all certificates.
+ */
+export function buildCertificatesCsvText(participants: Participant[]): string {
+  const lines = [CERTIFICATE_EXPORT_HEADERS.map(escapeCsvField).join(',')];
+  for (const p of participants) {
+    lines.push(
+      [
+        resolveCertificateBarcodeValue(p),
+        p.name || '',
+        p.institution || '',
+        p.category || '',
+        p.award || '',
+        p.certificateNumber || '',
+        p.eventName || '',
+        p.organizer || '',
+      ]
+        .map(escapeCsvField)
+        .join(',')
+    );
+  }
+  return `\uFEFF${lines.join('\r\n')}`;
+}

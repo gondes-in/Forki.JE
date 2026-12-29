@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import QRCode from 'qrcode';
+import { AnimatePresence, motion } from 'motion/react';
+import { generateQrWithLogoDataUrl } from '../lib/qrWithLogo';
 import {
   AlertCircle,
   Download,
@@ -8,6 +9,7 @@ import {
   Loader2,
   Maximize2,
   QrCode,
+  Search,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -18,6 +20,8 @@ interface AuthLandingProps {
   defaultEventTitle?: string;
   portalQrCode?: string;
   portalQrLabel?: string;
+  showPortalButton?: boolean;
+  showDownloadBarcode?: boolean;
   onSignInAdmin: () => Promise<void>;
   onLoginAdminPassword: (username: string, password: string) => Promise<void>;
   onOpenPortal: (options?: { eventId?: string; code?: string; autoCamera?: boolean }) => void;
@@ -30,8 +34,11 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
   defaultEventTitle,
   portalQrCode,
   portalQrLabel,
+  showPortalButton = true,
+  showDownloadBarcode = true,
   onSignInAdmin,
   onLoginAdminPassword,
+  onOpenPortal,
   isSigningIn,
   notice,
 }) => {
@@ -46,6 +53,45 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
   const [localError, setLocalError] = useState<string | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [qrFullscreen, setQrFullscreen] = useState(false);
+  const [fsCloseVisible, setFsCloseVisible] = useState(true);
+  const fsHideTimerRef = React.useRef<number | null>(null);
+
+  const revealFsClose = React.useCallback(() => {
+    setFsCloseVisible(true);
+    if (fsHideTimerRef.current !== null) {
+      window.clearTimeout(fsHideTimerRef.current);
+    }
+    fsHideTimerRef.current = window.setTimeout(() => {
+      setFsCloseVisible(false);
+    }, 2500);
+  }, []);
+
+  useEffect(() => {
+    if (!qrFullscreen) {
+      if (fsHideTimerRef.current !== null) {
+        window.clearTimeout(fsHideTimerRef.current);
+        fsHideTimerRef.current = null;
+      }
+      setFsCloseVisible(true);
+      return;
+    }
+    revealFsClose();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setQrFullscreen(false);
+        return;
+      }
+      revealFsClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (fsHideTimerRef.current !== null) {
+        window.clearTimeout(fsHideTimerRef.current);
+        fsHideTimerRef.current = null;
+      }
+    };
+  }, [qrFullscreen, revealFsClose]);
 
   const cleanEventId = defaultEventId.trim().toLowerCase();
   const cleanQrCode = (portalQrCode || '').trim();
@@ -65,10 +111,11 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
 
   useEffect(() => {
     let active = true;
-    void QRCode.toDataURL(portalUrl, {
+    void generateQrWithLogoDataUrl(portalUrl, {
       width: 640,
       margin: 2,
-      color: { dark: '#1E3A5F', light: '#FFFFFF' },
+      darkColor: '#1E3A5F',
+      lightColor: '#FFFFFF',
     })
       .then((url) => {
         if (active) setQrDataUrl(url);
@@ -99,57 +146,72 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-[#F8FAFC] px-4 py-10 text-slate-900">
+    <div className="relative flex min-h-screen flex-col items-center justify-center bg-[#F8FAFC] px-4 py-14 text-slate-900">
+      {/* Subtle top-right Admin toggle button */}
+      <button
+        type="button"
+        onClick={() => {
+          setRoleTab((prev) => (prev === 'peserta' ? 'admin' : 'peserta'));
+          setLocalError(null);
+        }}
+        className="absolute right-4 top-4 inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white/90 px-3 text-xs font-medium text-slate-600 shadow-2xs backdrop-blur-sm transition-colors hover:border-slate-300 hover:text-[#1E3A5F] sm:right-6 sm:top-5"
+      >
+        {roleTab === 'peserta' ? (
+          <>
+            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            Admin
+          </>
+        ) : (
+          <>
+            <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+            Kembali
+          </>
+        )}
+      </button>
+
       <div className="w-full max-w-md">
-        <div className="mb-7 text-center">
-          <h1 className="font-serif text-4xl font-bold tracking-tight text-[#1E3A5F]">
-            Forki<span className="text-[#9A742B]">.JE</span>
+        <motion.div
+          initial={{ opacity: 0, y: -14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+          className="mb-7 flex flex-col items-center text-center"
+        >
+          <motion.img
+            src="/assets/aistudio/1000000352_bf104512.png"
+            alt="Logo FORKI JEPARA"
+            initial={{ scale: 0.88, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+            whileHover={{ scale: 1.05, y: -2 }}
+            className="mb-3 h-24 w-auto object-contain drop-shadow-sm"
+          />
+          <h1 className="forki-wordmark font-[family-name:var(--font-brand)] text-3xl font-extrabold tracking-[0.06em] sm:text-4xl">
+            FORKI JEPARA
           </h1>
-        </div>
+        </motion.div>
 
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          {/* Clean 2-role switcher */}
-          <div className="grid grid-cols-2 border-b border-slate-200 bg-slate-50 p-1.5" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={roleTab === 'peserta'}
-              onClick={() => {
-                setRoleTab('peserta');
-                setLocalError(null);
-              }}
-              className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg text-sm font-semibold transition-colors ${
-                roleTab === 'peserta'
-                  ? 'bg-white text-[#1E3A5F] shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <QrCode className="h-4 w-4" aria-hidden="true" />
-              Peserta
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={roleTab === 'admin'}
-              onClick={() => {
-                setRoleTab('admin');
-                setLocalError(null);
-              }}
-              className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg text-sm font-semibold transition-colors ${
-                roleTab === 'admin'
-                  ? 'bg-white text-[#1E3A5F] shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-              Admin
-            </button>
-          </div>
-
+        <motion.div
+          initial={{ opacity: 0, y: 20, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.48, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+          className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-shadow duration-300 hover:shadow-md"
+        >
           <div className="p-6 sm:p-8">
+            <AnimatePresence mode="wait" initial={false}>
             {roleTab === 'peserta' ? (
-              <div className="flex flex-col items-center text-center">
-                <div className="flex h-64 w-64 items-center justify-center overflow-hidden rounded-2xl border-2 border-slate-200 bg-white p-3 shadow-sm">
+              <motion.div
+                key="peserta"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                className="flex flex-col items-center text-center"
+              >
+                <motion.div
+                  whileHover={{ y: -3, scale: 1.015 }}
+                  transition={{ type: 'spring', stiffness: 360, damping: 24 }}
+                  className="flex h-64 w-64 items-center justify-center overflow-hidden rounded-2xl border-2 border-slate-200 bg-white p-3 shadow-sm transition-shadow hover:shadow-md"
+                >
                   {qrDataUrl ? (
                     <img
                       src={qrDataUrl}
@@ -159,7 +221,7 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
                   ) : (
                     <Loader2 className="h-7 w-7 animate-spin text-[#1E3A5F]" aria-hidden="true" />
                   )}
-                </div>
+                </motion.div>
 
                 <p className="mt-5 text-base font-bold text-[#1E3A5F]">{displayLabel}</p>
 
@@ -179,7 +241,7 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
                     <Maximize2 className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
                     Layar Penuh
                   </button>
-                  {qrDataUrl && (
+                  {showDownloadBarcode && qrDataUrl && (
                     <a
                       href={qrDataUrl}
                       download={`Barcode_ForkiJE_${(cleanQrCode || cleanEventId || 'utama').replace(/[^a-zA-Z0-9_-]/g, '_')}.png`}
@@ -190,14 +252,32 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
                     </a>
                   )}
                 </div>
-              </div>
+
+                {showPortalButton && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenPortal({ eventId: cleanEventId })}
+                    className="mt-3 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#1E3A5F]/20 bg-[#1E3A5F]/5 px-4 text-xs font-semibold text-[#1E3A5F] transition-colors hover:bg-[#1E3A5F]/10"
+                  >
+                    <Search className="h-4 w-4" aria-hidden="true" />
+                    Cek Kartu / Sertifikat
+                  </button>
+                )}
+              </motion.div>
             ) : (
-              <div className="space-y-4">
+              <motion.div
+                key="admin"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                className="space-y-4"
+              >
                 <form onSubmit={(e) => void handleAdminPasswordSubmit(e)} className="space-y-3.5">
                   <div>
                     <h2 className="text-lg font-bold text-slate-900">Login Admin</h2>
                     <p className="mt-1 text-xs text-slate-600">
-                      Masuk memakai <strong>ID Admin &amp; Password</strong> tanpa perlu Gmail.
+                      Masuk memakai <strong>ID Admin &amp; Password</strong> Anda.
                     </p>
                   </div>
 
@@ -281,25 +361,36 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
                   </button>
                 </div>
                 )}
-              </div>
+              </motion.div>
             )}
+            </AnimatePresence>
 
             {(localError || notice) && (
-              <div
+              <motion.div
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
                 role="alert"
                 className="mt-4 flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800"
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
                 <span>{localError || notice}</span>
-              </div>
+              </motion.div>
             )}
           </div>
-        </div>
+        </motion.div>
       </div>
 
       {/* Fullscreen QR Kiosk Overlay for Laptop / Tablet */}
+      <AnimatePresence>
       {qrFullscreen && qrDataUrl && (
-        <div
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2 }}
+          onMouseMove={revealFsClose}
+          onTouchStart={revealFsClose}
+          onClick={revealFsClose}
           role="dialog"
           aria-modal="true"
           aria-label="QR Code Layar Penuh"
@@ -307,15 +398,27 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
         >
           <button
             type="button"
-            onClick={() => setQrFullscreen(false)}
-            className="absolute right-5 top-5 inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            onClick={(e) => {
+              e.stopPropagation();
+              setQrFullscreen(false);
+            }}
+            className={`absolute right-4 top-4 inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white/90 px-3 text-xs font-medium text-slate-600 shadow-2xs backdrop-blur-sm transition-all duration-300 hover:border-slate-300 hover:text-[#1E3A5F] sm:right-6 sm:top-5 ${
+              fsCloseVisible
+                ? 'translate-y-0 opacity-100'
+                : 'pointer-events-none -translate-y-1 opacity-0'
+            }`}
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
             Tutup
           </button>
 
-          <h2 className="font-serif text-3xl font-bold tracking-tight text-[#1E3A5F] sm:text-4xl">
-            Forki<span className="text-[#9A742B]">.JE</span>
+          <img
+            src="/assets/aistudio/1000000352_bf104512.png"
+            alt="Logo FORKI JEPARA"
+            className="mb-3 h-16 w-auto object-contain drop-shadow-sm"
+          />
+          <h2 className="forki-wordmark font-[family-name:var(--font-brand)] text-3xl font-extrabold tracking-[0.06em] sm:text-4xl">
+            FORKI JEPARA
           </h2>
 
           <div className="mt-6 flex items-center justify-center rounded-2xl border-2 border-[#1E3A5F]/15 bg-white p-4 shadow-sm">
@@ -332,16 +435,19 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
               {cleanQrCode}
             </p>
           )}
-          <a
-            href={qrDataUrl}
-            download={`Barcode_ForkiJE_${(cleanQrCode || cleanEventId || 'utama').replace(/[^a-zA-Z0-9_-]/g, '_')}.png`}
-            className="mt-5 inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#1E3A5F] px-5 text-xs font-semibold text-white hover:bg-[#162C49]"
-          >
-            <Download className="h-4 w-4" aria-hidden="true" />
-            Unduh Barcode (PNG)
-          </a>
-        </div>
+          {showDownloadBarcode && (
+            <a
+              href={qrDataUrl}
+              download={`Barcode_ForkiJE_${(cleanQrCode || cleanEventId || 'utama').replace(/[^a-zA-Z0-9_-]/g, '_')}.png`}
+              className="mt-5 inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#1E3A5F] px-5 text-xs font-semibold text-white hover:bg-[#162C49]"
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+              Unduh Barcode (PNG)
+            </a>
+          )}
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
   );
 };

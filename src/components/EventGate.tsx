@@ -69,8 +69,13 @@ export const EventGate: React.FC<EventGateProps> = ({
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900">
       <header className="mx-auto flex max-w-5xl items-center justify-between gap-4 border-b border-slate-200 px-6 py-4">
         <div className="flex items-center gap-2 whitespace-nowrap">
-          <span className="font-serif text-lg font-bold tracking-tight text-[#1E3A5F]">
-            Forki<span className="text-[#9A742B]">.JE</span>
+          <img
+            src="/assets/aistudio/1000000352_bf104512.png"
+            alt="Logo FORKI JEPARA"
+            className="h-7 w-auto shrink-0 object-contain"
+          />
+          <span className="forki-wordmark font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.05em]">
+            FORKI JEPARA
           </span>
           <span className="text-xs font-medium text-slate-500">· Admin</span>
         </div>

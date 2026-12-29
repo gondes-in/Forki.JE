@@ -1,5 +1,6 @@
-import type { ForkiMember } from '../types';
+import type { ForkiMember, Participant } from '../types';
 import { FORKI_EXPORT_HEADERS, normalizeForkiPhotoUrl } from './forkiMemberUtils';
+import { CERTIFICATE_EXPORT_HEADERS, resolveCertificateBarcodeValue } from './certificateUtils';
 import { formatIndonesianReportDate } from './forkiReportSummary';
 
 // Precomputed IEEE 802.3 CRC-32 lookup table for valid ZIP entries.
@@ -459,6 +460,149 @@ ${hyperlinks
   }
 
   return buildZipBytes(zipFiles);
+}
+
+/**
+ * Build a neatly formatted Excel (.xlsx) workbook containing ONLY the certificate list
+ * (strict 8 certificate columns) or an empty formatted import template.
+ */
+export function buildCertificatesXlsxBytes(
+  participants: Participant[],
+  options?: ForkiXlsxExportOptions
+): Uint8Array {
+  const colWidths = [24, 30, 26, 24, 22, 26, 32, 26];
+  const lastColLetter = columnLetter(CERTIFICATE_EXPORT_HEADERS.length - 1); // 'H'
+  const headerRowNum = 3;
+  const dateLabel = formatIndonesianReportDate(new Date());
+  const title = options?.title || 'DAFTAR DATA SERTIFIKAT — FORKI KABUPATEN JEPARA';
+  const subtitle =
+    options?.subtitle ||
+    (options?.isTemplate
+      ? 'Template impor 8 kolom daftar sertifikat (Kode Barcode boleh sama dengan Nomor Sertifikat)'
+      : `Diekspor: ${dateLabel}  •  Total: ${participants.length.toLocaleString('id-ID')} sertifikat`);
+  const sheetName = (options?.sheetName || 'Data Sertifikat').replace(/[\\/?*[\]:]/g, ' ').slice(0, 31);
+
+  const rowsXml: string[] = [];
+
+  rowsXml.push(
+    `<row r="1" ht="28" customHeight="1">${makeInlineStrCell('A1', 1, title)}${CERTIFICATE_EXPORT_HEADERS.slice(1)
+      .map((_, i) => `<c r="${columnLetter(i + 1)}1" s="1"/>`)
+      .join('')}</row>`
+  );
+
+  rowsXml.push(
+    `<row r="2" ht="20" customHeight="1">${makeInlineStrCell('A2', 2, subtitle)}${CERTIFICATE_EXPORT_HEADERS.slice(1)
+      .map((_, i) => `<c r="${columnLetter(i + 1)}2" s="2"/>`)
+      .join('')}</row>`
+  );
+
+  const headerCells = CERTIFICATE_EXPORT_HEADERS.map((label, idx) => {
+    const style = idx === 0 || idx === 5 ? 3 : 4;
+    return makeInlineStrCell(`${columnLetter(idx)}${headerRowNum}`, style, label);
+  }).join('');
+  rowsXml.push(`<row r="${headerRowNum}" ht="24" customHeight="1">${headerCells}</row>`);
+
+  participants.forEach((p, idx) => {
+    const rowNum = headerRowNum + 1 + idx;
+    const isOdd = idx % 2 === 1;
+    const textStyle = isOdd ? 6 : 5;
+    const nameStyle = isOdd ? 10 : 9;
+    const idStyle = isOdd ? 12 : 11;
+
+    const barcodeVal = resolveCertificateBarcodeValue(p);
+    const nameVal = String(p.name || '');
+    const instVal = String(p.institution || '');
+    const catVal = String(p.category || '');
+    const awardVal = String(p.award || '');
+    const certNumVal = String(p.certificateNumber || '');
+    const eventVal = String(p.eventName || '');
+    const orgVal = String(p.organizer || '');
+
+    const rowHeight = estimateRowHeight(
+      [barcodeVal, nameVal, instVal, catVal, awardVal, certNumVal, eventVal, orgVal],
+      colWidths
+    );
+
+    const cells = [
+      makeInlineStrCell(`A${rowNum}`, idStyle, barcodeVal),
+      makeInlineStrCell(`B${rowNum}`, nameStyle, nameVal),
+      makeInlineStrCell(`C${rowNum}`, textStyle, instVal),
+      makeInlineStrCell(`D${rowNum}`, textStyle, catVal),
+      makeInlineStrCell(`E${rowNum}`, textStyle, awardVal),
+      makeInlineStrCell(`F${rowNum}`, idStyle, certNumVal),
+      makeInlineStrCell(`G${rowNum}`, textStyle, eventVal),
+      makeInlineStrCell(`H${rowNum}`, textStyle, orgVal),
+    ].join('');
+
+    rowsXml.push(`<row r="${rowNum}" ht="${rowHeight}" customHeight="1">${cells}</row>`);
+  });
+
+  const lastRowNum = Math.max(headerRowNum, headerRowNum + participants.length);
+  const colsXml = colWidths
+    .map((w, idx) => `<col min="${idx + 1}" max="${idx + 1}" width="${w}" customWidth="1"/>`)
+    .join('');
+
+  const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>
+  <dimension ref="A1:${lastColLetter}${lastRowNum}"/>
+  <sheetViews>
+    <sheetView workbookViewId="0">
+      <pane ySplit="${headerRowNum}" topLeftCell="A${headerRowNum + 1}" activePane="bottomLeft" state="frozen"/>
+      <selection pane="bottomLeft" activeCell="A${headerRowNum + 1}" sqref="A${headerRowNum + 1}"/>
+    </sheetView>
+  </sheetViews>
+  <sheetFormatPr defaultRowHeight="20"/>
+  <cols>${colsXml}</cols>
+  <sheetData>${rowsXml.join('')}</sheetData>
+  <autoFilter ref="A${headerRowNum}:${lastColLetter}${lastRowNum}"/>
+  <mergeCells count="2">
+    <mergeCell ref="A1:${lastColLetter}1"/>
+    <mergeCell ref="A2:${lastColLetter}2"/>
+  </mergeCells>
+  <pageMargins left="0.35" right="0.35" top="0.45" bottom="0.45" header="0.2" footer="0.2"/>
+  <pageSetup orientation="landscape" paperSize="9" fitToWidth="1" fitToHeight="0"/>
+</worksheet>`;
+
+  const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+</Types>`;
+
+  const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+
+  const safeSheetAttr = escapeXml(sheetName);
+  const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="${safeSheetAttr}" sheetId="1" r:id="rId1"/>
+  </sheets>
+  <definedNames>
+    <definedName name="_xlnm.Print_Titles" localSheetId="0">'${safeSheetAttr.replace(/'/g, "''")}'!$${headerRowNum}:$${headerRowNum}</definedName>
+  </definedNames>
+</workbook>`;
+
+  const workbookRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
+  return buildZipBytes([
+    { name: '[Content_Types].xml', content: contentTypesXml },
+    { name: '_rels/.rels', content: rootRelsXml },
+    { name: 'xl/workbook.xml', content: workbookXml },
+    { name: 'xl/_rels/workbook.xml.rels', content: workbookRelsXml },
+    { name: 'xl/styles.xml', content: SHEET_STYLES_XML },
+    { name: 'xl/worksheets/sheet1.xml', content: sheetXml },
+  ]);
 }
 
 export function triggerXlsxDownload(bytes: Uint8Array, filename: string): void {

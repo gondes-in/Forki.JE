@@ -27,6 +27,8 @@ export interface AppConfigDoc {
   defaultEventTitle: string;
   portalQrCode?: string;
   portalQrLabel?: string;
+  showPortalButton?: boolean;
+  showDownloadBarcode?: boolean;
   updatedBy: string;
   updatedAt: Date | null;
 }
@@ -137,6 +139,8 @@ export interface CertificateConfig {
   nameY: number;
   nameFontSize: number;
   nameColor: string;
+  certificateNumberY?: number;
+  certificateNumberFontSize?: number;
   institutionY: number;
   detailY: number;
   qrSize: number;

@@ -1,9 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Papa from 'papaparse';
 import {
   AlertCircle,
   Building2,
-  ClipboardPaste,
   Download,
   Eye,
   FileSpreadsheet,
@@ -12,31 +10,27 @@ import {
   Loader2,
   MapPin,
   Pencil,
-  Plus,
   Printer,
   RefreshCw,
   Search,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   Upload,
+  UserPlus,
   UserRound,
   Users,
   X,
 } from 'lucide-react';
 import type { ForkiMember, ForkiMemberInput, ForkiMemberStatus } from '../types';
 import {
-  buildForkiTemplateXlsx,
   deleteForkiMember,
   exportForkiMembersCsv,
   exportForkiMembersXlsx,
   fetchAllForkiMembers,
   fetchForkiMembersCount,
-  importForkiMembersBatch,
   loadForkiMemberPhoto,
   lookupForkiMemberById,
   renumberForkiMembersSequential,
-  seedSampleForkiMembers,
   upsertForkiMember,
 } from '../lib/forkiMemberService';
 import {
@@ -50,24 +44,29 @@ import {
   FORKI_MAX_PHOTO_URL_LEN,
   FORKI_MAX_TTL_LEN,
   FORKI_MAX_VALID_UNTIL_LEN,
+  getEffectiveForkiStatus,
+  getForkiStatusInfo,
   groupItemsByLabel,
   isLikelyTenMultipliedSequence,
-  mapForkiCsvRow,
   memberHasAnyPhoto,
   normalizeForkiPhotoUrl,
 } from '../lib/forkiMemberUtils';
 import { loadOrientedPhotoDataUrl } from '../lib/imageCompress';
-import { parseSpreadsheetFile } from '../lib/spreadsheetParser';
+import { matchesForkiMemberSearch, paginateArray } from '../lib/listPagination';
 import { triggerXlsxDownload } from '../lib/xlsxExporter';
+import { ForkiMemberAvatar, setForkiMemberPhotoCache } from './ForkiMemberAvatar';
 import { ForkiMemberCard } from './ForkiMemberCard';
 import { ForkiPhotoCropModal } from './ForkiPhotoCropModal';
 import { ForkiRecapPrintModal } from './ForkiRecapPrintModal';
+import { PaginationBar } from './PaginationBar';
 
 interface ForkiMembersPanelProps {
   frontTemplateUrl?: string | null;
   backTemplateUrl?: string | null;
+  refreshKey?: number;
   onStatusMessage: (msg: string) => void;
   onConfirmDelete: (member: ForkiMember, onConfirmed: () => Promise<void>) => void;
+  onOpenInputCard?: () => void;
 }
 
 const EMPTY_FORM: ForkiMemberInput = {
@@ -84,25 +83,13 @@ const EMPTY_FORM: ForkiMemberInput = {
   removePhoto: false,
 };
 
-function parseCsvOrTsvText(rawText: string) {
-  const firstLine = rawText.split(/\r?\n/)[0] || '';
-  const delimiter = firstLine.includes('\t')
-    ? '\t'
-    : firstLine.includes(';') && !firstLine.includes(',')
-      ? ';'
-      : '';
-  return Papa.parse<Record<string, unknown>>(rawText, {
-    header: true,
-    skipEmptyLines: 'greedy',
-    delimiter,
-  });
-}
-
 export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
   frontTemplateUrl,
   backTemplateUrl,
+  refreshKey = 0,
   onStatusMessage,
   onConfirmDelete,
+  onOpenInputCard,
 }) => {
   const [allMembers, setAllMembers] = useState<ForkiMember[]>([]);
   const [totalCount, setTotalCount] = useState<number>(0);
@@ -114,8 +101,10 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
   const [selectedKecamatan, setSelectedKecamatan] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<'all' | 'aktif' | 'nonaktif'>('all');
   const [searchText, setSearchText] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(25);
 
-  // Add / Edit modal
+  // Edit modal
   const [formOpen, setFormOpen] = useState(false);
   const [editingMember, setEditingMember] = useState<ForkiMember | null>(null);
   const [form, setForm] = useState<ForkiMemberInput>(EMPTY_FORM);
@@ -125,11 +114,6 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Paste from Excel modal
-  const [pasteOpen, setPasteOpen] = useState(false);
-  const [pasteText, setPasteText] = useState('');
-  const [pasteError, setPasteError] = useState<string | null>(null);
-
   // Card preview modal
   const [previewMember, setPreviewMember] = useState<ForkiMember | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
@@ -137,27 +121,24 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
   // Recap print / PDF modal
   const [recapOpen, setRecapOpen] = useState(false);
 
-  // Import / export / seed states
-  const [importing, setImporting] = useState(false);
-  const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
+  // Export / renumber states
   const [exporting, setExporting] = useState(false);
-  const [seeding, setSeeding] = useState(false);
   const [renumbering, setRenumbering] = useState(false);
-  const csvInputRef = useRef<HTMLInputElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const listSectionRef = useRef<HTMLDivElement | null>(null);
 
   const reloadMembers = useCallback(async () => {
     setIsLoading(true);
     setErrorMsg(null);
     try {
       const [rows, count] = await Promise.all([
-        fetchAllForkiMembers(2000),
+        fetchAllForkiMembers(10000),
         fetchForkiMembersCount(),
       ]);
       setAllMembers(rows);
       setTotalCount(count || rows.length);
     } catch {
-      setErrorMsg('Gagal memuat daftar anggota Forki.JE.');
+      setErrorMsg('Gagal memuat daftar anggota FORKI JEPARA.');
     } finally {
       setIsLoading(false);
     }
@@ -165,7 +146,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
 
   useEffect(() => {
     void reloadMembers();
-  }, [reloadMembers]);
+  }, [reloadMembers, refreshKey]);
 
   // Pre-compute Perguruan & Kecamatan groups from all loaded athletes
   const perguruanGroups = useMemo(
@@ -188,7 +169,8 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
 
     for (const m of allMembers) {
       const hasAnyPhoto = memberHasAnyPhoto(m);
-      if (m.status === 'aktif') activeCount += 1;
+      const isActive = getEffectiveForkiStatus(m) === 'aktif';
+      if (isActive) activeCount += 1;
       if (hasAnyPhoto) withPhotoCount += 1;
       const key = (m.perguruan || 'BELUM DIISI').trim().toUpperCase() || 'BELUM DIISI';
       const entry = perguruanDetailMap.get(key) || {
@@ -199,7 +181,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
         withPhoto: 0,
       };
       entry.total += 1;
-      if (m.status === 'aktif') entry.active += 1;
+      if (isActive) entry.active += 1;
       else entry.inactive += 1;
       if (hasAnyPhoto) entry.withPhoto += 1;
       perguruanDetailMap.set(key, entry);
@@ -221,9 +203,8 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
   }, [allMembers]);
 
   const filteredMembers = useMemo(() => {
-    const q = searchText.trim().toLowerCase();
     return allMembers.filter((m) => {
-      if (statusFilter !== 'all' && m.status !== statusFilter) return false;
+      if (statusFilter !== 'all' && getEffectiveForkiStatus(m) !== statusFilter) return false;
       if (
         selectedPerguruan !== 'ALL' &&
         (m.perguruan || 'BELUM DIISI').toUpperCase() !== selectedPerguruan
@@ -233,13 +214,31 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
       if (selectedKecamatan !== 'ALL' && extractKecamatan(m.address) !== selectedKecamatan) {
         return false;
       }
-      if (q) {
-        const hay = `${m.memberId} ${m.name} ${m.perguruan} ${m.address} ${m.ttl}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
+      return matchesForkiMemberSearch(m, searchText);
     });
   }, [allMembers, statusFilter, selectedPerguruan, selectedKecamatan, searchText]);
+
+  // Reset to page 1 whenever search text, filters, or page size change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchText, selectedPerguruan, selectedKecamatan, statusFilter, pageSize]);
+
+  const { items: pagedMembers, meta: paginationMeta } = useMemo(
+    () => paginateArray(filteredMembers, currentPage, pageSize),
+    [filteredMembers, currentPage, pageSize]
+  );
+
+  // Keep state synchronized if deletions shrink totalPages below currentPage
+  useEffect(() => {
+    if (paginationMeta.currentPage !== currentPage) {
+      setCurrentPage(paginationMeta.currentPage);
+    }
+  }, [paginationMeta.currentPage, currentPage]);
+
+  const handlePageChange = (nextPage: number) => {
+    setCurrentPage(nextPage);
+    listSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
 
   const hasActiveFilter =
     selectedPerguruan !== 'ALL' ||
@@ -254,6 +253,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
+    setCurrentPage(1);
   };
 
   const resetFilters = () => {
@@ -261,20 +261,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     setSelectedPerguruan('ALL');
     setSelectedKecamatan('ALL');
     setStatusFilter('all');
-  };
-
-  const openAddModal = () => {
-    setEditingMember(null);
-    const maxNoUrut = allMembers.reduce((max, m) => {
-      if (m.noUrut > 0 && m.noUrut < 999_999 && m.noUrut > max) return m.noUrut;
-      return max;
-    }, 0);
-    setForm({ ...EMPTY_FORM, noUrut: maxNoUrut > 0 ? maxNoUrut + 1 : totalCount + 1 });
-    setPhotoPreview(null);
-    setRawUploadedPhotoUrl(null);
-    setCropSourceUrl(null);
-    setFormError(null);
-    setFormOpen(true);
+    setCurrentPage(1);
   };
 
   const openEditModal = async (member: ForkiMember) => {
@@ -323,9 +310,13 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     setSaving(true);
     try {
       const saved = await upsertForkiMember(form);
+      setForkiMemberPhotoCache(
+        saved.memberKey,
+        form.photoDataUrl ? form.photoDataUrl : form.removePhoto ? null : undefined
+      );
       setFormOpen(false);
       onStatusMessage(
-        `Data atlet ${saved.memberId} (${saved.name}) berhasil disimpan ke database Forki.JE.`
+        `Data atlet ${saved.memberId} (${saved.name}) berhasil disimpan ke database FORKI JEPARA.`
       );
       void reloadMembers();
     } catch (err) {
@@ -346,74 +337,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     }
   };
 
-  const runParsedRows = async (rawRows: Record<string, unknown>[]) => {
-    const rows = rawRows
-      .map((r, idx) => mapForkiCsvRow(r, idx))
-      .filter((x): x is NonNullable<typeof x> => Boolean(x));
 
-    if (!rows.length) {
-      throw new Error(
-        'Tidak ada baris valid. Pastikan kolom header memuat: No. Urut, NAMA ATLET, TEMPAT, TANGGAL LAHIR, ALAMAT, PERGURUAN, No. Regestrasi (dan opsional Link Foto).'
-      );
-    }
-    setImportProgress({ done: 0, total: rows.length });
-    const res = await importForkiMembersBatch(rows, (done, total) => {
-      setImportProgress({ done, total });
-    });
-    onStatusMessage(
-      `Impor selesai: ${res.imported.toLocaleString('id-ID')} atlet disimpan (${res.skipped} dilewati).`
-    );
-    void reloadMembers();
-  };
-
-  const runParsedImport = async (rawText: string) => {
-    const parsed = parseCsvOrTsvText(rawText);
-    await runParsedRows(parsed.data);
-  };
-
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setImporting(true);
-    setErrorMsg(null);
-    setImportProgress(null);
-    try {
-      const rawRows = await parseSpreadsheetFile(file);
-      await runParsedRows(rawRows);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengimpor file CSV / Excel.');
-    } finally {
-      setImporting(false);
-      setImportProgress(null);
-    }
-  };
-
-  const handleImportPaste = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPasteError(null);
-    if (!pasteText.trim()) {
-      setPasteError('Tempel tabel dari Excel atau Google Sheets terlebih dahulu.');
-      return;
-    }
-    setImporting(true);
-    try {
-      await runParsedImport(pasteText);
-      setPasteOpen(false);
-      setPasteText('');
-    } catch (err) {
-      setPasteError(err instanceof Error ? err.message : 'Gagal memproses data yang ditempel.');
-    } finally {
-      setImporting(false);
-      setImportProgress(null);
-    }
-  };
-
-  const handleDownloadTemplate = () => {
-    const bytes = buildForkiTemplateXlsx();
-    triggerXlsxDownload(bytes, 'Template_Import_Forki_JE.xlsx');
-    onStatusMessage('Template Excel (.xlsx) 7 kolom berhasil diunduh.');
-  };
 
   const buildExportFilenameSuffix = () => {
     const suffixParts = [];
@@ -431,7 +355,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
       onStatusMessage(
         hasActiveFilter
           ? `${filteredMembers.length} data terfilter berhasil diekspor ke Excel (.xlsx) rapi.`
-          : 'Data anggota Forki.JE berhasil diekspor ke Excel (.xlsx) rapi.'
+          : 'Data anggota FORKI JEPARA berhasil diekspor ke Excel (.xlsx) rapi.'
       );
     } catch {
       setErrorMsg('Gagal mengekspor file Excel (.xlsx).');
@@ -455,28 +379,12 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
       onStatusMessage(
         hasActiveFilter
           ? `${filteredMembers.length} data terfilter berhasil diekspor (7 kolom termasuk Link Foto).`
-          : 'Data anggota Forki.JE berhasil diekspor (7 kolom termasuk Link Foto).'
+          : 'Data anggota FORKI JEPARA berhasil diekspor (7 kolom termasuk Link Foto).'
       );
     } catch {
       setErrorMsg('Gagal mengekspor data anggota.');
     } finally {
       setExporting(false);
-    }
-  };
-
-  const handleSeed30 = async () => {
-    setSeeding(true);
-    setErrorMsg(null);
-    try {
-      const res = await seedSampleForkiMembers();
-      onStatusMessage(
-        `${res.imported} data atlet (No. Urut 1–30, A.2026120001–A.2026120030) berhasil dimasukkan ke database Forki.JE.`
-      );
-      void reloadMembers();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengimpor 30 data awal.');
-    } finally {
-      setSeeding(false);
     }
   };
 
@@ -503,129 +411,6 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Header Summary & Actions */}
-      <div className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5">
-        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <div>
-            <div className="flex items-center gap-2">
-              <IdCard className="h-5 w-5 text-[#7D0606]" aria-hidden="true" />
-              <h2 className="text-lg font-bold text-slate-900">Database Anggota Forki.JE</h2>
-            </div>
-            <p className="mt-1 text-xs text-slate-600">
-              Total terdaftar:{' '}
-              <strong className="font-mono text-slate-900 tabular-nums">
-                {totalCount.toLocaleString('id-ID')}
-              </strong>{' '}
-              atlet. Struktur ekspor/impor: <strong>No. Urut</strong>, <strong>NAMA ATLET</strong>,{' '}
-              <strong>TEMPAT, TANGGAL LAHIR</strong>, <strong>ALAMAT</strong>,{' '}
-              <strong>PERGURUAN</strong>, <strong>No. Regestrasi</strong>,{' '}
-              <strong>Link Foto</strong> (opsional).
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={openAddModal}
-            className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#7D0606] px-3.5 text-xs font-semibold text-white hover:bg-[#5C0404] whitespace-nowrap"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            Tambah Atlet
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
-          <input
-            ref={csvInputRef}
-            type="file"
-            accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
-            onChange={(e) => void handleImportFile(e)}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => csvInputRef.current?.click()}
-            disabled={importing}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
-          >
-            {importing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            ) : (
-              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            {importProgress ? `${importProgress.done}/${importProgress.total}` : 'Impor CSV / Excel'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setPasteError(null);
-              setPasteOpen(true);
-            }}
-            disabled={importing}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
-          >
-            <ClipboardPaste className="h-3.5 w-3.5 text-[#1E3A5F]" aria-hidden="true" />
-            Tempel dari Excel
-          </button>
-
-          <button
-            type="button"
-            onClick={handleDownloadTemplate}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-            Template Excel
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleExportXlsx()}
-            disabled={exporting || totalCount === 0}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-700/30 bg-emerald-50 px-3 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-60 whitespace-nowrap"
-          >
-            {exporting ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            ) : (
-              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-            )}
-            Ekspor Excel (.xlsx)
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleExportCsv()}
-            disabled={exporting || totalCount === 0}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
-          >
-            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            Ekspor CSV
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleRenumberSequential()}
-            disabled={renumbering || importing || allMembers.length === 0}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
-          >
-            {renumbering ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            ) : (
-              <ListOrdered className="h-3.5 w-3.5 text-[#1E3A5F]" aria-hidden="true" />
-            )}
-            Rapikan No. Urut
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setRecapOpen(true)}
-            disabled={allMembers.length === 0}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3.5 text-xs font-semibold text-white hover:bg-[#162C49] disabled:opacity-60 whitespace-nowrap"
-          >
-            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-            Cetak Laporan
-          </button>
-        </div>
-      </div>
-
       {/* Member Detail KPI Summary Row */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -686,6 +471,64 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
           <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
             {memberStats.photoPct}% sudah berfoto · {memberStats.withoutPhotoCount} belum
           </p>
+        </div>
+      </div>
+
+      {/* Header Summary & Actions */}
+      <div className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5">
+        <div className="flex items-center gap-2">
+          <IdCard className="h-5 w-5 text-[#7D0606]" aria-hidden="true" />
+          <h2 className="text-lg font-bold text-slate-900">Database Anggota FORKI JEPARA</h2>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+          <button
+            type="button"
+            onClick={() => void handleExportXlsx()}
+            disabled={exporting || totalCount === 0}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-700/30 bg-emerald-50 px-3 text-xs font-semibold text-emerald-900 hover:border-emerald-700 hover:bg-emerald-600 hover:text-white active:bg-emerald-700 active:text-white disabled:opacity-60 whitespace-nowrap"
+          >
+            {exporting ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            Ekspor Excel (.xlsx)
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleExportCsv()}
+            disabled={exporting || totalCount === 0}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white active:border-[#1E3A5F] disabled:opacity-60 whitespace-nowrap"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            Ekspor CSV
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleRenumberSequential()}
+            disabled={renumbering || allMembers.length === 0}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white active:border-[#1E3A5F] disabled:opacity-60 whitespace-nowrap"
+          >
+            {renumbering ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <ListOrdered className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            Rapikan No. Urut
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setRecapOpen(true)}
+            disabled={allMembers.length === 0}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3.5 text-xs font-semibold text-white hover:bg-[#162C49] active:bg-[#0E1F36] disabled:opacity-60 whitespace-nowrap"
+          >
+            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+            Cetak Laporan
+          </button>
         </div>
       </div>
 
@@ -761,13 +604,19 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
           onClick={() => setViewMode('all')}
           className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors ${
             viewMode === 'all'
-              ? 'bg-white text-[#7D0606] shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
+              ? 'bg-[#7D0606] text-white shadow-sm'
+              : 'text-slate-600 hover:bg-[#7D0606]/10 hover:text-[#7D0606] active:bg-[#7D0606] active:text-white'
           }`}
         >
           <Users className="h-3.5 w-3.5" aria-hidden="true" />
           Semua Atlet
-          <span className="font-mono text-[11px] text-slate-500 tabular-nums">({allMembers.length})</span>
+          <span
+            className={`font-mono text-[11px] tabular-nums ${
+              viewMode === 'all' ? 'text-white/85' : 'text-slate-500'
+            }`}
+          >
+            ({allMembers.length})
+          </span>
         </button>
         <button
           type="button"
@@ -776,13 +625,19 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
           onClick={() => setViewMode('perguruan')}
           className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors ${
             viewMode === 'perguruan'
-              ? 'bg-white text-[#7D0606] shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
+              ? 'bg-[#7D0606] text-white shadow-sm'
+              : 'text-slate-600 hover:bg-[#7D0606]/10 hover:text-[#7D0606] active:bg-[#7D0606] active:text-white'
           }`}
         >
           <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
           Per Perguruan
-          <span className="font-mono text-[11px] text-slate-500 tabular-nums">({perguruanGroups.length})</span>
+          <span
+            className={`font-mono text-[11px] tabular-nums ${
+              viewMode === 'perguruan' ? 'text-white/85' : 'text-slate-500'
+            }`}
+          >
+            ({perguruanGroups.length})
+          </span>
         </button>
         <button
           type="button"
@@ -791,13 +646,19 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
           onClick={() => setViewMode('kecamatan')}
           className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors ${
             viewMode === 'kecamatan'
-              ? 'bg-white text-[#7D0606] shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
+              ? 'bg-[#7D0606] text-white shadow-sm'
+              : 'text-slate-600 hover:bg-[#7D0606]/10 hover:text-[#7D0606] active:bg-[#7D0606] active:text-white'
           }`}
         >
           <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
           Per Daerah / Kecamatan
-          <span className="font-mono text-[11px] text-slate-500 tabular-nums">({kecamatanGroups.length})</span>
+          <span
+            className={`font-mono text-[11px] tabular-nums ${
+              viewMode === 'kecamatan' ? 'text-white/85' : 'text-slate-500'
+            }`}
+          >
+            ({kecamatanGroups.length})
+          </span>
         </button>
       </div>
 
@@ -884,8 +745,8 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
       )}
 
       {/* Search & Cross-Filter Toolbar */}
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <form onSubmit={handleSearch} className="flex flex-1 gap-2 lg:max-w-sm">
+      <div ref={listSectionRef} className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <form onSubmit={handleSearch} className="flex flex-1 gap-2 lg:max-w-md">
           <div className="relative flex-1">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
@@ -895,10 +756,30 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
               type="text"
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
-              placeholder="Cari No. Regestrasi, Nama, atau Alamat…"
-              className="h-10 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-xs text-slate-900 focus:border-[#1E3A5F] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/15"
+              placeholder="Cari Nama, No. Regestrasi, #No. Urut, Perguruan, Alamat…"
+              aria-label="Cari anggota"
+              className={`h-10 w-full rounded-lg border border-slate-300 bg-white pl-9 text-xs text-slate-900 focus:border-[#7D0606] focus:outline-none focus:ring-2 focus:ring-[#7D0606]/15 ${
+                searchText ? 'pr-9' : 'pr-3'
+              }`}
             />
+            {searchText && (
+              <button
+                type="button"
+                onClick={() => setSearchText('')}
+                aria-label="Hapus kata kunci pencarian"
+                title="Hapus pencarian"
+                className="absolute right-2 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
           </div>
+          <button
+            type="submit"
+            className="inline-flex h-10 shrink-0 items-center justify-center rounded-lg bg-[#7D0606] px-3.5 text-xs font-semibold text-white hover:bg-[#5C0404] active:bg-[#420202]"
+          >
+            Cari
+          </button>
         </form>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -963,13 +844,41 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
         </div>
       </div>
 
-      {hasActiveFilter && (
-        <p className="text-xs text-slate-600">
-          Menampilkan <strong className="font-mono text-slate-900 tabular-nums">{filteredMembers.length}</strong>{' '}
-          dari <strong className="font-mono text-slate-900 tabular-nums">{allMembers.length}</strong> atlet
-          {selectedPerguruan !== 'ALL' ? ` · Perguruan: ${selectedPerguruan}` : ''}
-          {selectedKecamatan !== 'ALL' ? ` · Kecamatan: ${selectedKecamatan}` : ''}
-        </p>
+      {!isLoading && filteredMembers.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+          <p>
+            {hasActiveFilter ? (
+              <>
+                Ditemukan{' '}
+                <strong className="font-mono text-slate-900 tabular-nums">
+                  {filteredMembers.length.toLocaleString('id-ID')}
+                </strong>{' '}
+                dari{' '}
+                <strong className="font-mono text-slate-900 tabular-nums">
+                  {allMembers.length.toLocaleString('id-ID')}
+                </strong>{' '}
+                atlet
+                {selectedPerguruan !== 'ALL' ? ` · Perguruan: ${selectedPerguruan}` : ''}
+                {selectedKecamatan !== 'ALL' ? ` · Kecamatan: ${selectedKecamatan}` : ''}
+                {searchText.trim() ? ` · Kata kunci: "${searchText.trim()}"` : ''}
+              </>
+            ) : (
+              <>
+                Menampilkan halaman{' '}
+                <strong className="font-mono text-slate-900 tabular-nums">
+                  {paginationMeta.currentPage}
+                </strong>{' '}
+                dari{' '}
+                <strong className="font-mono text-slate-900 tabular-nums">
+                  {paginationMeta.totalPages}
+                </strong>{' '}
+                ({paginationMeta.displayStart.toLocaleString('id-ID')}–
+                {paginationMeta.displayEnd.toLocaleString('id-ID')} dari{' '}
+                {filteredMembers.length.toLocaleString('id-ID')} atlet)
+              </>
+            )}
+          </p>
+        </div>
       )}
 
       {errorMsg && (
@@ -1025,29 +934,26 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
             <p className="mt-3 text-sm font-semibold text-slate-800">
               {hasActiveFilter
                 ? 'Tidak ada atlet sesuai filter'
-                : 'Belum ada data atlet di database Forki.JE'}
+                : 'Belum ada data atlet di database FORKI JEPARA'}
             </p>
             <p className="mt-1 max-w-md text-xs text-slate-500">
               {hasActiveFilter
                 ? 'Coba ubah filter perguruan, kecamatan, atau kata kunci pencarian.'
-                : 'Klik tombol di bawah untuk langsung memasukkan 30 data atlet (A.2026120001–A.2026120030), atau impor file CSV / tempel dari Excel.'}
+                : 'Buka menu Input & Kartu untuk menambah data atlet baru atau mengimpor data CSV / Excel.'}
             </p>
             {!hasActiveFilter ? (
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleSeed30()}
-                  disabled={seeding}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#7D0606] px-4 text-xs font-semibold text-white hover:bg-[#5C0404] disabled:opacity-60"
-                >
-                  {seeding ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  Masukkan 30 Data Atlet (1–30)
-                </button>
-              </div>
+              onOpenInputCard ? (
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onOpenInputCard}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#7D0606] px-4 text-xs font-semibold text-white hover:bg-[#5C0404]"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                    Buka Menu Input &amp; Kartu
+                  </button>
+                </div>
+              ) : null
             ) : (
               <button
                 type="button"
@@ -1060,130 +966,214 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
           </div>
         ) : (
           <>
-            {/* Mobile & Tablet (< lg): full-width stacked cards, no horizontal scroll */}
-            <div className="divide-y divide-slate-100 lg:hidden">
-              {filteredMembers.map((m, idx) => (
-                <article key={m.memberKey} className="space-y-2.5 p-3.5 hover:bg-slate-50/70">
-                  <div className="flex items-start justify-between gap-2">
+            {/* Mobile & Tablet (< lg): distinct bordered card per member, zero horizontal scroll */}
+            <div className="space-y-3 bg-slate-100/90 p-2.5 sm:p-3.5 lg:hidden">
+              {pagedMembers.map((m, idx) => {
+                const statusInfo = getForkiStatusInfo(m);
+                const fallbackSeq = paginationMeta.startIndex + idx + 1;
+                return (
+                <article
+                  key={m.memberKey}
+                  className="space-y-3 rounded-xl border border-slate-300 bg-white p-3.5 shadow-xs transition-shadow hover:border-slate-400 hover:shadow-sm sm:p-4"
+                >
+                  <div className="flex items-start gap-3 border-b border-slate-200 pb-3">
+                    <ForkiMemberAvatar
+                      member={m}
+                      size="md"
+                      onClick={() => void handlePreviewCard(m)}
+                    />
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                        <span className="font-mono text-[11px] font-semibold text-slate-500 tabular-nums">
-                          #{m.noUrut > 0 ? m.noUrut : idx + 1}
-                        </span>
-                        <span className="font-mono text-[11px] font-bold text-[#7D0606]">
-                          {m.memberId}
+                      <div className="flex flex-wrap items-start justify-between gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700 tabular-nums">
+                            #{m.noUrut > 0 ? m.noUrut : fallbackSeq}
+                          </span>
+                          <span className="font-mono text-xs font-bold text-[#7D0606]">
+                            {m.memberId}
+                          </span>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                            statusInfo.effectiveStatus === 'aktif'
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                              : statusInfo.isExpired
+                                ? 'border-red-200 bg-red-50 text-red-700'
+                                : 'border-amber-200 bg-amber-50 text-amber-700'
+                          }`}
+                        >
+                          {statusInfo.detailLabel}
                         </span>
                       </div>
-                      <h3 className="mt-0.5 text-sm font-bold leading-snug text-slate-900 break-words">
+                      <h3 className="mt-1.5 text-sm font-bold leading-snug text-slate-900 break-words sm:text-[15px]">
                         {m.name}
                       </h3>
                     </div>
-
-                    <div className="inline-flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => void handlePreviewCard(m)}
-                        title={`Lihat kartu ${m.name}`}
-                        aria-label={`Lihat kartu ${m.name}`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
-                      >
-                        <Eye className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void openEditModal(m)}
-                        title={`Edit ${m.name}`}
-                        aria-label={`Edit ${m.name}`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onConfirmDelete(m, async () => {
-                            await deleteForkiMember(m.memberKey);
-                            onStatusMessage(`Data atlet ${m.memberId} dihapus.`);
-                            void reloadMembers();
-                          })
-                        }
-                        title={`Hapus ${m.name}`}
-                        aria-label={`Hapus ${m.name}`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-red-200 bg-white text-red-700 hover:bg-red-50"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
                   </div>
 
-                  <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+                  <dl className="grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg border border-slate-200/80 bg-slate-50/75 p-2.5 text-xs">
                     <div className="min-w-0">
-                      <dt className="text-slate-400">Perguruan</dt>
-                      <dd className="font-semibold text-slate-800 break-words">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Perguruan
+                      </dt>
+                      <dd className="mt-0.5 font-semibold text-slate-800 break-words">
                         {m.perguruan || '-'}
                       </dd>
                     </div>
                     <div className="min-w-0">
-                      <dt className="text-slate-400">Kecamatan</dt>
-                      <dd className="font-semibold text-[#1E3A5F] break-words">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Kecamatan
+                      </dt>
+                      <dd className="mt-0.5 font-semibold text-[#1E3A5F] break-words">
                         {extractKecamatan(m.address)}
                       </dd>
                     </div>
-                    <div className="col-span-2 min-w-0">
-                      <dt className="text-slate-400">Tempat, Tanggal Lahir</dt>
-                      <dd className="text-slate-700 break-words">{m.ttl || '-'}</dd>
+                    <div className="col-span-2 min-w-0 sm:col-span-1">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Tempat, Tanggal Lahir
+                      </dt>
+                      <dd className="mt-0.5 text-slate-700 break-words">{m.ttl || '-'}</dd>
                     </div>
-                    <div className="col-span-2 min-w-0">
-                      <dt className="text-slate-400">Alamat</dt>
-                      <dd className="text-slate-700 break-words">{m.address || '-'}</dd>
+                    <div className="col-span-2 min-w-0 sm:col-span-1">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Masa Berlaku
+                      </dt>
+                      <dd
+                        className={`mt-0.5 ${
+                          statusInfo.isExpired ? 'font-semibold text-red-700' : 'text-slate-700'
+                        }`}
+                      >
+                        {m.validUntil || '-'}
+                      </dd>
+                    </div>
+                    <div className="col-span-2 min-w-0 border-t border-slate-200/70 pt-2">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Alamat
+                      </dt>
+                      <dd className="mt-0.5 text-slate-700 break-words">{m.address || '-'}</dd>
                     </div>
                   </dl>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-2.5">
+                    <button
+                      type="button"
+                      onClick={() => void handlePreviewCard(m)}
+                      title={`Lihat kartu ${m.name}`}
+                      aria-label={`Lihat kartu ${m.name}`}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#7D0606] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#5C0404] active:bg-[#420202]"
+                    >
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      Lihat Kartu
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void openEditModal(m)}
+                      title={`Edit ${m.name}`}
+                      aria-label={`Edit ${m.name}`}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:border-[#1E3A5F] hover:bg-slate-50 hover:text-[#1E3A5F]"
+                    >
+                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onConfirmDelete(m, async () => {
+                          await deleteForkiMember(m.memberKey);
+                          onStatusMessage(`Data atlet ${m.memberId} dihapus.`);
+                          void reloadMembers();
+                        })
+                      }
+                      title={`Hapus ${m.name}`}
+                      aria-label={`Hapus ${m.name}`}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-red-200 bg-red-50/70 px-2.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-600 hover:text-white"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Hapus
+                    </button>
+                  </div>
                 </article>
-              ))}
+                );
+              })}
             </div>
 
             {/* Desktop (>= lg): compact 100%-width table, zero horizontal scroll */}
             <div className="hidden lg:block">
               <table className="w-full table-fixed text-left text-xs">
-                <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                <thead className="border-b-2 border-slate-300 bg-slate-100 text-[11px] font-bold uppercase tracking-wide text-slate-700">
                   <tr>
                     <th className="w-12 px-2.5 py-3 text-center">No.</th>
-                    <th className="w-[30%] px-3 py-3">Atlet &amp; No. Regestrasi</th>
-                    <th className="w-[33%] px-3 py-3">Alamat &amp; Kecamatan</th>
-                    <th className="w-[15%] px-3 py-3">Perguruan</th>
-                    <th className="w-[116px] px-3 py-3 text-right">Aksi</th>
+                    <th className="w-[30%] px-3 py-3">Foto &amp; Atlet</th>
+                    <th className="w-[27%] px-3 py-3">Alamat &amp; Kecamatan</th>
+                    <th className="w-[13%] px-3 py-3">Perguruan</th>
+                    <th className="w-[16%] px-3 py-3">Status &amp; Berlaku</th>
+                    <th className="w-[112px] px-3 py-3 text-right">Aksi</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredMembers.map((m, idx) => (
-                    <tr key={m.memberKey} className="align-top hover:bg-slate-50/80">
-                      <td className="px-2.5 py-3 text-center font-mono font-semibold text-slate-600 tabular-nums">
-                        {m.noUrut > 0 ? m.noUrut : idx + 1}
+                <tbody className="divide-y divide-slate-200">
+                  {pagedMembers.map((m, idx) => {
+                    const statusInfo = getForkiStatusInfo(m);
+                    const fallbackSeq = paginationMeta.startIndex + idx + 1;
+                    return (
+                    <tr
+                      key={m.memberKey}
+                      className="align-top odd:bg-white even:bg-slate-50/60 transition-colors hover:bg-slate-100/80"
+                    >
+                      <td className="px-2.5 py-3.5 text-center font-mono font-semibold text-slate-600 tabular-nums">
+                        {m.noUrut > 0 ? m.noUrut : fallbackSeq}
                       </td>
-                      <td className="px-3 py-3 break-words">
-                        <div className="font-semibold text-slate-900 leading-snug">{m.name}</div>
-                        <div className="mt-0.5 font-mono text-[11px] font-semibold text-[#7D0606]">
-                          {m.memberId}
+                      <td className="px-3 py-3.5 break-words">
+                        <div className="flex items-start gap-3">
+                          <ForkiMemberAvatar
+                            member={m}
+                            size="sm"
+                            onClick={() => void handlePreviewCard(m)}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold text-slate-900 leading-snug">{m.name}</div>
+                            <div className="mt-0.5 font-mono text-[11px] font-semibold text-[#7D0606]">
+                              {m.memberId}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-slate-500">{m.ttl || '-'}</div>
+                          </div>
                         </div>
-                        <div className="mt-0.5 text-[11px] text-slate-500">{m.ttl || '-'}</div>
                       </td>
-                      <td className="px-3 py-3 break-words">
+                      <td className="px-3 py-3.5 break-words">
                         <div className="text-slate-700 leading-snug">{m.address || '-'}</div>
                         <div className="mt-0.5 text-[11px] font-semibold text-[#1E3A5F]">
                           Kec. {extractKecamatan(m.address)}
                         </div>
                       </td>
-                      <td className="px-3 py-3 font-semibold text-slate-800 break-words">
+                      <td className="px-3 py-3.5 font-semibold text-slate-800 break-words">
                         {m.perguruan || '-'}
                       </td>
-                      <td className="px-3 py-3 text-right">
+                      <td className="px-3 py-3.5 break-words">
+                        <span
+                          className={`inline-flex rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                            statusInfo.effectiveStatus === 'aktif'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : statusInfo.isExpired
+                                ? 'bg-red-50 text-red-700'
+                                : 'bg-amber-50 text-amber-700'
+                          }`}
+                        >
+                          {statusInfo.detailLabel}
+                        </span>
+                        <div
+                          className={`mt-1 text-[10px] ${
+                            statusInfo.isExpired ? 'font-medium text-red-700' : 'text-slate-500'
+                          }`}
+                        >
+                          s.d. {m.validUntil || '-'}
+                        </div>
+                      </td>
+                      <td className="px-3 py-3.5 text-right">
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
                             onClick={() => void handlePreviewCard(m)}
                             title={`Lihat kartu ${m.name}`}
                             aria-label={`Lihat kartu ${m.name}`}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 hover:border-[#7D0606] hover:bg-red-50 hover:text-[#7D0606]"
                           >
                             <Eye className="h-3.5 w-3.5" />
                           </button>
@@ -1192,7 +1182,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                             onClick={() => void openEditModal(m)}
                             title={`Edit ${m.name}`}
                             aria-label={`Edit ${m.name}`}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 hover:border-[#1E3A5F] hover:bg-slate-100 hover:text-[#1E3A5F]"
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </button>
@@ -1214,10 +1204,25 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
+
+            <PaginationBar
+              currentPage={paginationMeta.currentPage}
+              pageSize={pageSize}
+              totalItems={filteredMembers.length}
+              itemLabel="atlet"
+              accent="crimson"
+              isLoading={isLoading}
+              onPageChange={handlePageChange}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize);
+                setCurrentPage(1);
+              }}
+            />
           </>
         )}
       </div>
@@ -1227,7 +1232,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={editingMember ? 'Edit Atlet Forki.JE' : 'Tambah Atlet Forki.JE'}
+          aria-label={editingMember ? 'Edit Atlet FORKI JEPARA' : 'Tambah Atlet FORKI JEPARA'}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
         >
           <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
@@ -1461,6 +1466,13 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                 </div>
               </div>
 
+              {getForkiStatusInfo({ status: form.status, validUntil: form.validUntil }).isExpired && (
+                <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-medium text-red-800">
+                  Catatan: Tanggal masa berlaku sudah terlewati. Status keanggotaan otomatis tampil sebagai{' '}
+                  <strong>Tidak Aktif (Masa berlaku habis)</strong>.
+                </p>
+              )}
+
               {formError && (
                 <div
                   role="alert"
@@ -1493,79 +1505,14 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
         </div>
       )}
 
-      {/* Paste from Excel / Google Sheets Modal */}
-      {pasteOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Tempel Data dari Excel atau Google Sheets"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
-        >
-          <div className="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-base font-bold text-slate-900">
-                Tempel Langsung dari Excel / Google Sheets
-              </h3>
-              <button
-                type="button"
-                onClick={() => setPasteOpen(false)}
-                aria-label="Tutup tempel Excel"
-                className="rounded-md p-1 text-slate-500 hover:bg-slate-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <form onSubmit={(e) => void handleImportPaste(e)} className="mt-4 space-y-3">
-              <p className="text-xs text-slate-600">
-                Salin tabel beserta baris header (<strong>No. Urut</strong>,{' '}
-                <strong>NAMA ATLET</strong>, <strong>TEMPAT, TANGGAL LAHIR</strong>,{' '}
-                <strong>ALAMAT</strong>, <strong>PERGURUAN</strong>, <strong>No. Regestrasi</strong>,
-                dan opsional <strong>Link Foto</strong>) dari Excel atau Google Sheets, lalu tempel di bawah ini.
-              </p>
-              <textarea
-                rows={9}
-                value={pasteText}
-                onChange={(e) => setPasteText(e.target.value)}
-                placeholder={'No. Urut\tNAMA ATLET\tTEMPAT, TANGGAL LAHIR\tALAMAT\tPERGURUAN\tNo. Regestrasi\tLink Foto\n1\tABID DAFFA PRADIPTA\tJEPARA, 16 MEI 2013\tSENDANG KALINYAMATAN JEPARA\tINKAI\tA.2026120001\thttps://drive.google.com/file/d/...'}
-                className="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs text-slate-900 focus:border-[#1E3A5F] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/15"
-              />
-              {pasteError && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
-                >
-                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-700" />
-                  <span>{pasteError}</span>
-                </div>
-              )}
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setPasteOpen(false)}
-                  className="inline-flex h-10 items-center rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={importing}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#7D0606] px-5 text-xs font-semibold text-white hover:bg-[#5C0404] disabled:opacity-60"
-                >
-                  {importing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {importProgress ? `Menyimpan ${importProgress.done}/${importProgress.total}…` : 'Impor Sekarang'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+
 
       {/* Digital Member Card Preview Modal */}
       {previewMember && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Pratinjau Kartu Anggota Forki.JE"
+          aria-label="Pratinjau Kartu Anggota FORKI JEPARA"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2.5 sm:p-4"
         >
           <div className="max-h-[96dvh] w-full max-w-2xl min-w-0 overflow-y-auto overflow-x-hidden rounded-2xl bg-slate-50 p-3 shadow-2xl sm:p-5">

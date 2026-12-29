@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import QRCode from 'qrcode';
+import { generateQrWithLogoDataUrl } from '../lib/qrWithLogo';
 import {
   Check,
   Copy,
@@ -7,12 +7,12 @@ import {
   Loader2,
   Printer,
   QrCode,
-  RefreshCw,
   Trash2,
   X,
 } from 'lucide-react';
 import type { CertificateConfig, EventDoc, Participant, PrintQueueItem } from '../types';
 import { generateCertificateDataUrl } from '../lib/certificateRenderer';
+import { resolveCertificateBarcodeValue } from '../lib/certificateUtils';
 
 interface PrintQueuePanelProps {
   event: EventDoc;
@@ -20,10 +20,8 @@ interface PrintQueuePanelProps {
   portalQrLabel?: string;
   queueItems: PrintQueueItem[];
   downloadedCount: number;
-  isLoading: boolean;
   isAdmin: boolean;
   certConfig: CertificateConfig;
-  onRefreshStats: () => Promise<void>;
   onLookupFullParticipant: (barcodeKey: string) => Promise<Participant | null>;
   onPrintQueuedCertificate: (dataUrl: string, participant: Participant) => void;
   onRemoveFromQueue: (item: PrintQueueItem) => void;
@@ -35,10 +33,8 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
   portalQrLabel = '',
   queueItems,
   downloadedCount,
-  isLoading,
   isAdmin,
   certConfig,
-  onRefreshStats,
   onLookupFullParticipant,
   onPrintQueuedCertificate,
   onRemoveFromQueue,
@@ -56,11 +52,18 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
 
   useEffect(() => {
     if (!showQrModal) return;
-    void QRCode.toDataURL(portalUrl, {
+    let active = true;
+    void generateQrWithLogoDataUrl(portalUrl, {
       width: 520,
       margin: 2,
-      color: { dark: '#0F172A', light: '#FFFFFF' },
-    }).then(setPortalQrUrl);
+      darkColor: '#0F172A',
+      lightColor: '#FFFFFF',
+    }).then((url) => {
+      if (active) setPortalQrUrl(url);
+    });
+    return () => {
+      active = false;
+    };
   }, [showQrModal, portalUrl]);
 
   const handleCopyPortal = async () => {
@@ -137,14 +140,6 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
           >
             <QrCode className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
             QR Portal Peserta
-          </button>
-          <button
-            type="button"
-            onClick={() => void onRefreshStats()}
-            className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-          >
-            <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
-            Perbarui Ringkasan
           </button>
         </div>
       </div>
@@ -229,7 +224,7 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
               ) : (
                 <Printer className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              Cetak Teratas ({queueItems[0].barcode})
+              Cetak Teratas ({resolveCertificateBarcodeValue(queueItems[0])})
             </button>
           )}
         </div>
@@ -246,8 +241,73 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
+          <>
+            {/* Mobile & Tablet (< lg): stacked cards, zero horizontal scroll */}
+            <div className="divide-y divide-slate-100 lg:hidden">
+              {queueItems.map((item, idx) => (
+                <article key={item.barcodeKey} className="space-y-2.5 p-4 hover:bg-slate-50/70">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-[11px] font-bold text-slate-500 tabular-nums">
+                          #{idx + 1}
+                        </span>
+                        <span className="font-mono text-[11px] font-semibold text-[#1E3A5F] tabular-nums">
+                          {resolveCertificateBarcodeValue(item)}
+                        </span>
+                      </div>
+                      <h3 className="mt-0.5 text-sm font-bold leading-snug text-slate-900 break-words">
+                        {item.name}
+                      </h3>
+                      {item.barcode &&
+                        resolveCertificateBarcodeValue(item) !== item.barcode && (
+                          <p className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums break-words">
+                            ID: {item.barcode}
+                          </p>
+                        )}
+                    </div>
+                    <div className="inline-flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={printingKey !== null}
+                        onClick={() => void handlePrintItem(item)}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#1E3A5F] px-3 text-xs font-semibold text-white hover:bg-[#162C49] disabled:opacity-55"
+                      >
+                        {printingKey === item.barcodeKey ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        Cetak
+                      </button>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => onRemoveFromQueue(item)}
+                          className="inline-flex h-8 items-center justify-center rounded-md border border-red-200 bg-white px-2 text-red-700 hover:bg-red-50"
+                          aria-label={`Hapus antrian ${item.name}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                    <span className="break-words">
+                      {[item.institution, item.award || item.category].filter(Boolean).join(' · ') ||
+                        '—'}
+                    </span>
+                    <span className="font-mono text-slate-500 tabular-nums">
+                      {item.requestedAt || '—'}
+                    </span>
+                  </div>
+                </article>
+              ))}
+            </div>
+
+            {/* Desktop (>= lg): full-width table */}
+            <div className="hidden overflow-x-auto lg:block">
+              <table className="w-full border-collapse text-left text-sm">
               <thead className="border-b border-slate-200 bg-white text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="px-4 py-3 whitespace-nowrap">#</th>
@@ -265,15 +325,16 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
                       {idx + 1}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-slate-800 tabular-nums whitespace-nowrap">
-                      {item.barcode}
+                      {resolveCertificateBarcodeValue(item)}
                     </td>
                     <td className="px-4 py-3">
                       <p className="font-medium text-slate-900">{item.name}</p>
-                      {item.certificateNumber && (
-                        <p className="font-mono text-[11px] text-slate-500 tabular-nums">
-                          {item.certificateNumber}
-                        </p>
-                      )}
+                      {item.barcode &&
+                        resolveCertificateBarcodeValue(item) !== item.barcode && (
+                          <p className="font-mono text-[11px] text-slate-500 tabular-nums">
+                            ID: {item.barcode}
+                          </p>
+                        )}
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-600">
                       {[item.institution, item.award || item.category].filter(Boolean).join(' · ') ||
@@ -315,6 +376,7 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
               </tbody>
             </table>
           </div>
+          </>
         )}
       </section>
 

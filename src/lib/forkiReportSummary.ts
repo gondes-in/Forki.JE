@@ -1,5 +1,9 @@
 import type { ForkiMember } from '../types';
-import { extractKecamatan, memberHasAnyPhoto } from './forkiMemberUtils';
+import {
+  extractKecamatan,
+  getEffectiveForkiStatus,
+  memberHasAnyPhoto,
+} from './forkiMemberUtils';
 
 export interface ForkiRecapGroupRow {
   label: string;
@@ -28,7 +32,8 @@ export function buildForkiRecapSummary(members: ForkiMember[]): ForkiRecapSummar
 
   for (const m of members) {
     const hasAnyPhoto = memberHasAnyPhoto(m);
-    if (m.status === 'aktif') active += 1;
+    const isActive = getEffectiveForkiStatus(m) === 'aktif';
+    if (isActive) active += 1;
     if (hasAnyPhoto) withPhoto += 1;
 
     const pKey = (m.perguruan || 'BELUM DIISI').trim().toUpperCase() || 'BELUM DIISI';
@@ -40,7 +45,7 @@ export function buildForkiRecapSummary(members: ForkiMember[]): ForkiRecapSummar
       withPhoto: 0,
     };
     pRow.total += 1;
-    if (m.status === 'aktif') pRow.active += 1;
+    if (isActive) pRow.active += 1;
     else pRow.inactive += 1;
     if (hasAnyPhoto) pRow.withPhoto += 1;
     perguruanMap.set(pKey, pRow);
@@ -54,7 +59,7 @@ export function buildForkiRecapSummary(members: ForkiMember[]): ForkiRecapSummar
       withPhoto: 0,
     };
     kRow.total += 1;
-    if (m.status === 'aktif') kRow.active += 1;
+    if (isActive) kRow.active += 1;
     else kRow.inactive += 1;
     if (hasAnyPhoto) kRow.withPhoto += 1;
     kecamatanMap.set(kKey, kRow);
