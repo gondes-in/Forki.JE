@@ -21,10 +21,22 @@ import type {
 import {
   CERT_HEIGHT,
   CERT_WIDTH,
+  type CertificateOrientation,
   DEFAULT_CERT_CONFIG,
+  DEFAULT_CERTIFICATE_TEMPLATE_URL,
+  getCertificateDimensions,
   renderCertificateBackToCanvas,
   renderCertificateToCanvas,
+  resolveCertificateOrientation,
 } from '../lib/certificateRenderer';
+import {
+  DEFAULT_IJAZAH_QR_SIZE,
+  DEFAULT_IJAZAH_QR_X,
+  DEFAULT_IJAZAH_QR_Y,
+  DEFAULT_LANDSCAPE_QR_SIZE,
+  DEFAULT_LANDSCAPE_QR_X,
+  DEFAULT_LANDSCAPE_QR_Y,
+} from '../lib/certificateLayout';
 import { DEFAULT_FORKI_VALID_UNTIL } from '../lib/forkiMemberUtils';
 import { compressImageToDataUrl } from '../lib/imageCompress';
 import { FORKI_CARD_TEMPLATE_URL } from './ForkiMemberCard';
@@ -44,6 +56,7 @@ interface TemplateEditorProps {
 }
 
 const BUILTIN_THEMES: Array<{ id: CertificateThemeId; label: string; desc: string }> = [
+  { id: 'ijazah', label: 'Ijazah Resmi', desc: 'A4 Potret bawaan' },
   { id: 'custom', label: 'Gambar Anda', desc: 'Unggah JPG/PNG A4' },
   { id: 'klasik', label: 'Klasik Resmi', desc: 'Navy & emas antik' },
   { id: 'modern', label: 'Modern Minimalis', desc: 'Slate & garis bersih' },
@@ -52,19 +65,22 @@ const BUILTIN_THEMES: Array<{ id: CertificateThemeId; label: string; desc: strin
 
 const PLACEHOLDER_PREVIEW: Pick<
   Participant,
-  'barcode' | 'name' | 'institution' | 'category' | 'award' | 'certificateNumber'
+  'barcode' | 'name' | 'ttl' | 'institution' | 'category' | 'award' | 'certificateNumber' | 'eventName' | 'organizer'
 > = {
-  barcode: 'PSR-0001',
+  barcode: '77 /071126-JPR/SHINDOKA-JTG/XII/26',
   name: 'Nama Lengkap Peserta',
-  institution: 'Asal Sekolah / Instansi',
-  category: 'Kategori Lomba',
-  award: 'Juara 1',
+  ttl: 'Jepara, 14 Juni 2011',
+  institution: 'SHINDOKA JEPARA',
+  category: 'COKLAT',
+  award: 'Kyu 2',
   certificateNumber: '001/SERT/2026',
+  eventName: 'UKT 8 Desember 2026',
+  organizer: 'Jepara, 8 Desember 2026',
 };
 
 const FIELD_MAPPING_ROWS: Array<[string, string]> = [
   ['NAMA', 'NAMA ATLET (huruf kapital)'],
-  ['ID', 'No. Regestrasi (contoh: A.2026120001)'],
+  ['ID', 'No. Registrasi (contoh: A.2026120001)'],
   ['T.T.L', 'TEMPAT, TANGGAL LAHIR'],
   ['ALAMAT', 'ALAMAT lengkap atlet'],
   ['PERGURUAN', 'Nama perguruan (INKAI, INKANAS, dll.)'],
@@ -94,6 +110,14 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   const [uploadingKey, setUploadingKey] = useState<TemplateAssetId | null>(null);
   const [previewName, setPreviewName] = useState('');
   const [previewCertNumber, setPreviewCertNumber] = useState('');
+  const [previewOrientation, setPreviewOrientation] = useState<CertificateOrientation>(() =>
+    config.theme === 'ijazah' ? 'portrait' : 'landscape'
+  );
+
+  const previewDims = useMemo(
+    () => getCertificateDimensions(previewOrientation),
+    [previewOrientation]
+  );
 
   const triggerDataDownload = (href: string, filename: string) => {
     const a = document.createElement('a');
@@ -163,7 +187,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   };
 
   const handleDownloadCertFront = () => {
-    if (config.customBgDataUrl) {
+    if (config.theme === 'custom' && config.customBgDataUrl) {
       triggerDataDownload(config.customBgDataUrl, 'Template_Sertifikat_Depan_FORKI_Jepara.png');
       return;
     }
@@ -173,17 +197,28 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
         canvas.toDataURL('image/png'),
         'Template_Sertifikat_Depan_FORKI_Jepara.png'
       );
+      return;
+    }
+    if (config.theme === 'ijazah') {
+      triggerDataDownload(
+        DEFAULT_CERTIFICATE_TEMPLATE_URL,
+        'Template_Ijazah_SHINDOKA_FORKI_Jepara.jpg'
+      );
     }
   };
 
   const handleDownloadCertBack = () => {
+    const label =
+      previewOrientation === 'portrait'
+        ? 'FORKI KABUPATEN JEPARA  •  Ukuran A4 Potret 1754 x 2480 px (Daftar Nilai / Materi)'
+        : 'FORKI KABUPATEN JEPARA  •  Ukuran A4 Lanskap 2480 x 1754 px (Daftar Nilai / Materi)';
     const src =
       config.customBgBackDataUrl ||
       buildBlankTemplatePng(
-        CERT_WIDTH,
-        CERT_HEIGHT,
+        previewDims.width,
+        previewDims.height,
         'TEMPLATE SERTIFIKAT — TAMPAK BELAKANG',
-        'FORKI KABUPATEN JEPARA  •  Ukuran A4 Lanskap 2480 x 1754 px (Daftar Nilai / Materi)',
+        label,
         '#1E3A5F'
       );
     if (src) triggerDataDownload(src, 'Template_Sertifikat_Belakang_FORKI_Jepara.png');
@@ -204,17 +239,27 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
 
   useEffect(() => {
     if (templateTab !== 'certificate') return;
+    let active = true;
+    void resolveCertificateOrientation(config).then((o) => {
+      if (active) setPreviewOrientation(o);
+    });
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    void renderCertificateToCanvas(canvas, config, sample);
+    if (canvas) {
+      void renderCertificateToCanvas(canvas, config, sample).then((renderedOrientation) => {
+        if (active) setPreviewOrientation(renderedOrientation);
+      });
+    }
+    return () => {
+      active = false;
+    };
   }, [config, sample, templateTab]);
 
   useEffect(() => {
     if (templateTab !== 'certificate') return;
     const backCanvas = backCanvasRef.current;
     if (!backCanvas) return;
-    void renderCertificateBackToCanvas(backCanvas, config.customBgBackDataUrl);
-  }, [config.customBgBackDataUrl, templateTab]);
+    void renderCertificateBackToCanvas(backCanvas, config.customBgBackDataUrl, previewOrientation);
+  }, [config.customBgBackDataUrl, previewOrientation, templateTab]);
 
   const handleUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -278,9 +323,12 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
       if (assetId === 'templateBg') {
         onChange({
           ...config,
-          theme: config.theme === 'custom' ? 'klasik' : config.theme,
+          theme: DEFAULT_CERT_CONFIG.theme,
           customBgDataUrl: null,
           hasCustomBg: false,
+          qrX: DEFAULT_IJAZAH_QR_X,
+          qrY: DEFAULT_IJAZAH_QR_Y,
+          qrSize: DEFAULT_IJAZAH_QR_SIZE,
         });
       } else if (assetId === 'templateBgBack') {
         onChange({ ...config, customBgBackDataUrl: null });
@@ -311,7 +359,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             {templateTab === 'member'
-              ? 'Foto resmi di bawah ini digunakan otomatis sebagai template data yang muncul setelah scan barcode dan memasukkan No. Regestrasi.'
+              ? 'Foto resmi di bawah ini digunakan otomatis sebagai template data yang muncul setelah scan barcode dan memasukkan No. Registrasi.'
               : 'Unggah gambar template sertifikat tampak depan & belakang, atur posisi nama & QR, lalu simpan ke cloud agar semua laptop panitia memakai desain yang sama persis.'}
           </p>
         </div>
@@ -665,14 +713,35 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
           {/* Theme & custom image upload */}
           <section className="rounded-xl border border-slate-200 bg-white p-5">
             <h2 className="text-sm font-semibold text-slate-900">Desain Sertifikat</h2>
-            <div className="mt-3 grid grid-cols-2 gap-2.5">
+            <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               {BUILTIN_THEMES.map((t) => {
                 const active = config.theme === t.id;
                 return (
                   <button
                     key={t.id}
                     type="button"
-                    onClick={() => onChange({ ...config, theme: t.id })}
+                    onClick={() => {
+                      if (t.id === 'ijazah') {
+                        onChange({
+                          ...config,
+                          theme: 'ijazah',
+                          qrX: DEFAULT_IJAZAH_QR_X,
+                          qrY: DEFAULT_IJAZAH_QR_Y,
+                          qrSize: DEFAULT_IJAZAH_QR_SIZE,
+                        });
+                      } else if (t.id === 'klasik' || t.id === 'modern' || t.id === 'akademik') {
+                        const wasIjazah = config.theme === 'ijazah';
+                        onChange({
+                          ...config,
+                          theme: t.id,
+                          qrX: wasIjazah ? DEFAULT_LANDSCAPE_QR_X : config.qrX,
+                          qrY: wasIjazah ? DEFAULT_LANDSCAPE_QR_Y : config.qrY,
+                          qrSize: wasIjazah ? DEFAULT_LANDSCAPE_QR_SIZE : config.qrSize,
+                        });
+                      } else {
+                        onChange({ ...config, theme: t.id });
+                      }
+                    }}
                     className={`rounded-lg border p-3 text-left transition-colors ${
                       active
                         ? 'border-[#1E3A5F] bg-[#1E3A5F]/5 text-slate-900'
@@ -685,6 +754,16 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                 );
               })}
             </div>
+
+            {config.theme === 'ijazah' && (
+              <div className="mt-4 space-y-2 border-t border-slate-100 pt-4">
+                <p className="text-[11px] leading-relaxed text-slate-600">
+                  Template resmi <strong>A4 Potret</strong>: nomor ijazah, nama, pengcab,
+                  tanggal ujian, sabuk/kyu, dan TTL otomatis terisi sesuai data peserta dengan
+                  barcode verifikasi bersih di tengah antara tanda tangan kiri dan kanan.
+                </p>
+              </div>
+            )}
 
             {config.theme === 'custom' && (
               <div className="mt-4 space-y-3 border-t border-slate-100 pt-4">
@@ -717,7 +796,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   )}
                 </div>
                 <p className="text-[11px] leading-relaxed text-slate-500">
-                  Gambar otomatis dioptimalkan agar tetap tajam dicetak A4 lanskap dan langsung
+                  Mendukung ukuran A4 Potret maupun A4 Lanskap secara otomatis dan langsung
                   tersinkron ke semua laptop panitia.
                 </p>
 
@@ -1123,11 +1202,15 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                 </span>
               </div>
 
-              <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shadow-sm">
+              <div
+                className={`overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shadow-sm ${
+                  previewOrientation === 'portrait' ? 'mx-auto max-w-[520px]' : ''
+                }`}
+              >
                 <canvas
                   ref={canvasRef}
-                  width={CERT_WIDTH}
-                  height={CERT_HEIGHT}
+                  width={previewDims.width}
+                  height={previewDims.height}
                   className="block h-auto w-full"
                   aria-label="Pratinjau template sertifikat tampak depan"
                 />
@@ -1183,7 +1266,8 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                     Desain Sertifikat — Tampak Belakang
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    Opsional · Jika diunggah, file PDF otomatis berisi 2 halaman (A4 lanskap).
+                    Opsional · Jika diunggah, file PDF otomatis berisi 2 halaman (
+                    {previewOrientation === 'portrait' ? 'A4 potret' : 'A4 lanskap'}).
                   </p>
                 </div>
                 <span
@@ -1198,19 +1282,25 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
               </div>
 
               {config.customBgBackDataUrl ? (
-                <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shadow-sm">
+                <div
+                  className={`overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shadow-sm ${
+                    previewOrientation === 'portrait' ? 'mx-auto max-w-[520px]' : ''
+                  }`}
+                >
                   <canvas
                     ref={backCanvasRef}
-                    width={CERT_WIDTH}
-                    height={CERT_HEIGHT}
+                    width={previewDims.width}
+                    height={previewDims.height}
                     className="block h-auto w-full"
                     aria-label="Pratinjau template sertifikat tampak belakang"
                   />
                 </div>
               ) : (
                 <div
-                  className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 px-6 text-center"
-                  style={{ aspectRatio: `${CERT_WIDTH} / ${CERT_HEIGHT}` }}
+                  className={`flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 px-6 text-center ${
+                    previewOrientation === 'portrait' ? 'mx-auto max-w-[520px]' : ''
+                  }`}
+                  style={{ aspectRatio: `${previewDims.width} / ${previewDims.height}` }}
                 >
                   <FileBadge2 className="h-10 w-10 text-slate-300" aria-hidden="true" />
                   <p className="mt-2 text-xs font-semibold text-slate-600">

@@ -126,7 +126,7 @@ doc.roundedRect(MARGIN_X, y + 24.5, CONTENT_W, 2.5, 1, 1, 'F');
 doc.setFont('helvetica', 'bold');
 doc.setFontSize(17.5);
 doc.setTextColor(255, 255, 255);
-doc.text('Panduan Instalasi Aplikasi Forki.JE', MARGIN_X + 8, y + 12);
+doc.text('Panduan Instalasi Aplikasi FORKI JEPARA', MARGIN_X + 8, y + 12);
 
 doc.setFont('helvetica', 'normal');
 doc.setFontSize(9.8);
@@ -148,11 +148,11 @@ drawBullet('Database Password: buat password yang kuat dan simpan baik-baik.', 9
 drawBullet('Region: pilih Southeast Asia (Singapore) agar akses cepat dari Indonesia.', 9);
 drawBullet('Klik Create new project dan tunggu kurang lebih 1-2 menit hingga aktif.');
 
-drawSubHeading('2. Jalankan Skrip Database (schema.sql)');
+drawSubHeading('2. Jalankan Skrip Database (schema.sql + skema sertifikat)');
 drawBullet('Buka menu SQL Editor di sidebar kiri Supabase -> klik New query.');
-drawBullet('Buka file schema.sql yang disertakan dalam paket instalasi, salin seluruh isinya (Ctrl + A lalu Ctrl + C), dan tempel ke SQL Editor.');
-drawBullet('Klik Run. Pastikan muncul status Success.');
-drawBullet('Skrip ini otomatis membuat semua tabel, fungsi keamanan RLS/RPC, akun Admin default (admin / admin123), serta 10 data contoh atlet Jepara.');
+drawBullet('Salin seluruh isi schema.sql (atau PANDUAN_SCHEMA_SUPABASE.txt), tempel ke SQL Editor, lalu klik Run hingga muncul status Success.');
+drawBullet('Lanjutkan jalankan schema_certificates.sql (atau PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt) untuk mengaktifkan fitur Sertifikat Lomba, Ijazah UKT, dan Antrian Cetak Panitia.');
+drawBullet('Skrip ini otomatis membuat semua tabel, fungsi keamanan RLS/RPC, akun Admin default (admin / admin123), serta data contoh awal.');
 
 drawSubHeading('3. Ambil URL dan API Key Supabase');
 drawBullet('Buka Project Settings -> Data API: salin Project URL (contoh: https://xxxxxxxxxxxx.supabase.co).');
@@ -188,27 +188,26 @@ drawNumbered(1, 'Login ke https://dash.cloudflare.com menggunakan akun masing-ma
 drawNumbered(2, 'Pilih menu Workers & Pages -> Create -> Pages -> Upload assets.');
 drawNumbered(3, 'Isi nama project (misalnya forki-jepara) lalu klik Create project.');
 drawNumbered(4, 'Tarik (drag & drop) seluruh isi folder dist/ (index.html, config.json, schema.sql, contoh-anggota.csv, PANDUAN_INSTALASI.pdf, dan folder assets/) ke area upload, lalu klik Deploy site.');
-drawNumbered(5, 'Web langsung aktif di alamat https://forki-jepara.pages.dev dan siap dipakai di HP, tablet, maupun laptop.');
+drawNumbered(5, 'Web langsung aktif di alamat https://forki-jepara.pages.dev. Di HP, tampilan halaman awal, Kartu Anggota, dan Sertifikat Lomba otomatis konsisten dalam tata letak HP baik pada mode normal maupun mode Situs desktop.');
 
 drawHeading('Bagian 4: Pengaturan Awal Setelah Online');
-drawBullet('Menu Peserta / Scan QR: Buka alamat utama web Anda. Peserta cukup scan QR dan memasukkan No. Regestrasi (contoh: A.2026120001) untuk melihat & mengunduh Kartu Anggota.');
-drawBullet('Login Admin: Klik tab Admin, lalu masuk menggunakan akun default: username admin / password admin123.');
-drawBullet('Segera Ganti Password Admin: Buka Pengaturan & QR -> Akun Admin & Password untuk mengganti password default dengan password baru yang aman.');
-drawBullet('Tambah Akun Admin Baru: Di tab yang sama, Admin dapat menambahkan akun pengurus lain dengan username/email dan password masing-masing.');
-drawBullet('Impor Data Anggota Asli: Buka menu Anggota untuk mengimpor file CSV/Excel (template tersedia pada file contoh-anggota.csv) atau impor file cadangan .JSON di tab Database & Backup.');
-drawBullet('Input Data & Foto Manual: Gunakan menu Input & Kartu untuk menambah/mengedit atlet satu per satu beserta unggah foto resmi.');
-drawBullet('Atur QR Menu Peserta: Buka Pengaturan & QR -> QR & Acara untuk mengubah teks label dan kode barcode yang ditampilkan di halaman utama.');
+drawBullet('Portal Peserta (KTA & Sertifikat): Buka alamat utama web atau scan QR. Di tab Kartu Anggota, masukkan No. Registrasi (contoh: A.2026120001) untuk melihat KTA sekaligus memeriksa Sertifikat/Ijazah terkait otomatis. Di tab Sertifikat Lomba, peserta dapat mencari lewat Nama Lengkap atau Kode/No. Sertifikat.');
+drawBullet('Login Admin: Klik tombol Login Admin di pojok kanan atas, lalu masuk menggunakan akun default: username admin / password admin123.');
+drawBullet('Navigasi Dashboard Admin (Auto-Hide): Panel menu samping admin bersifat auto-hide agar tabel tampil lega tanpa scroll ke samping. Arahkan kursor ke tepi kiri layar atau klik tombol Menu di kiri atas untuk membuka, atau klik ikon Pin untuk menyematkan panel tetap terbuka.');
+drawBullet('Segera Ganti Password Admin: Buka Menu -> Pengaturan Sistem -> Akun Admin & Password untuk mengganti password default dengan password baru yang aman serta menambah akun pengurus lain.');
+drawBullet('Impor Data Anggota & Sertifikat: Buka Data Anggota untuk impor/ekspor CSV atau Excel, Input & Kartu untuk tambah/edit atlet beserta foto, serta Data Sertifikat untuk impor data sertifikat/ijazah lomba.');
+drawBullet('Atur QR & Template: Buka Menu -> Template untuk mengatur desain Kartu Anggota dan Sertifikat, serta Pengaturan Sistem -> QR & Acara untuk mengubah teks label dan kode QR halaman utama.');
 
 drawHeading('Isi Paket Instalasi (Folder dist/)');
-drawBullet('index.html & assets/ — File utama aplikasi web Forki.JE siap pakai.');
+drawBullet('index.html & assets/ — File utama aplikasi web FORKI JEPARA siap pakai.');
 drawBullet('config.json — Konfigurasi koneksi Supabase (cukup edit file ini).');
-drawBullet('schema.sql — Skrip lengkap tabel, keamanan RLS/RPC, akun Admin default, dan data contoh.');
+drawBullet('schema.sql & schema_certificates.sql — Skrip lengkap tabel, keamanan RLS/RPC, akun Admin default, dan fitur sertifikat.');
 drawBullet('contoh-anggota.csv — Contoh format file CSV 6 kolom untuk impor data anggota.');
 drawBullet('PANDUAN_INSTALASI.pdf — Dokumen panduan instalasi lengkap ini.');
 
 drawCallout(
   'Catatan Operasional & Keamanan:',
-  'Data password Admin disimpan dalam bentuk hash terenkripsi (bcrypt via pgcrypto) dan seluruh akses langsung dari publik ke tabel anggota dikunci dengan Row Level Security (RLS). Peserta hanya dapat mencari 1 data kartu miliknya berdasarkan No. Regestrasi. Lakukan ekspor Backup Database (.JSON) secara berkala dari menu Pengaturan & QR -> Database & Backup.',
+  'Data password Admin disimpan dalam bentuk hash terenkripsi (bcrypt via pgcrypto) dan seluruh akses langsung dari publik ke tabel anggota dikunci dengan Row Level Security (RLS). Peserta hanya dapat mencari data KTA miliknya berdasarkan No. Registrasi serta sertifikat berdasarkan nama/kode. Lakukan ekspor Backup Database (.JSON / .XLSX) secara berkala dari Menu -> Pengaturan Sistem -> Database & Backup, lalu gunakan Refresh Data di pojok kanan atas kapan pun ingin menyinkronkan data terbaru.',
   'info'
 );
 
@@ -222,7 +221,7 @@ for (let i = 1; i <= pageCount; i += 1) {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   doc.setTextColor(100, 116, 139);
-  doc.text('Aplikasi Forki.JE  •  Paket Instalasi Mandiri (Supabase + Cloudflare Pages)', PAGE_W / 2, PAGE_H - 8.5, {
+  doc.text('Aplikasi FORKI JEPARA  •  Paket Instalasi Mandiri (Supabase + Cloudflare Pages)', PAGE_W / 2, PAGE_H - 8.5, {
     align: 'center',
   });
   doc.text(`Hal ${i}/${pageCount}`, PAGE_W - MARGIN_X, PAGE_H - 8.5, { align: 'right' });

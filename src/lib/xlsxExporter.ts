@@ -464,21 +464,22 @@ ${hyperlinks
 
 /**
  * Build a neatly formatted Excel (.xlsx) workbook containing ONLY the certificate list
- * (strict 8 certificate columns) or an empty formatted import template.
+ * (9 columns aligned with database & Excel template, including Tempat / Tanggal Lahir)
+ * or an empty formatted import template.
  */
 export function buildCertificatesXlsxBytes(
   participants: Participant[],
   options?: ForkiXlsxExportOptions
 ): Uint8Array {
-  const colWidths = [24, 30, 26, 24, 22, 26, 32, 26];
-  const lastColLetter = columnLetter(CERTIFICATE_EXPORT_HEADERS.length - 1); // 'H'
+  const colWidths = [28, 30, 26, 24, 22, 16, 24, 26, 26];
+  const lastColLetter = columnLetter(CERTIFICATE_EXPORT_HEADERS.length - 1); // 'I'
   const headerRowNum = 3;
   const dateLabel = formatIndonesianReportDate(new Date());
   const title = options?.title || 'DAFTAR DATA SERTIFIKAT — FORKI KABUPATEN JEPARA';
   const subtitle =
     options?.subtitle ||
     (options?.isTemplate
-      ? 'Template impor 8 kolom daftar sertifikat (Kode Barcode boleh sama dengan Nomor Sertifikat)'
+      ? 'Template impor 9 kolom daftar sertifikat (Kolom Tempat / Tanggal Lahir otomatis terisi dari Data Anggota jika kosong)'
       : `Diekspor: ${dateLabel}  •  Total: ${participants.length.toLocaleString('id-ID')} sertifikat`);
   const sheetName = (options?.sheetName || 'Data Sertifikat').replace(/[\\/?*[\]:]/g, ' ').slice(0, 31);
 
@@ -497,7 +498,7 @@ export function buildCertificatesXlsxBytes(
   );
 
   const headerCells = CERTIFICATE_EXPORT_HEADERS.map((label, idx) => {
-    const style = idx === 0 || idx === 5 ? 3 : 4;
+    const style = idx === 0 || idx === 5 || idx === 8 ? 3 : 4;
     return makeInlineStrCell(`${columnLetter(idx)}${headerRowNum}`, style, label);
   }).join('');
   rowsXml.push(`<row r="${headerRowNum}" ht="24" customHeight="1">${headerCells}</row>`);
@@ -506,32 +507,35 @@ export function buildCertificatesXlsxBytes(
     const rowNum = headerRowNum + 1 + idx;
     const isOdd = idx % 2 === 1;
     const textStyle = isOdd ? 6 : 5;
+    const centerStyle = isOdd ? 8 : 7;
     const nameStyle = isOdd ? 10 : 9;
     const idStyle = isOdd ? 12 : 11;
 
     const barcodeVal = resolveCertificateBarcodeValue(p);
+    const certNumVal = String(p.certificateNumber || barcodeVal);
     const nameVal = String(p.name || '');
+    const ttlVal = String(p.ttl || '');
     const instVal = String(p.institution || '');
     const catVal = String(p.category || '');
     const awardVal = String(p.award || '');
-    const certNumVal = String(p.certificateNumber || '');
     const eventVal = String(p.eventName || '');
     const orgVal = String(p.organizer || '');
 
     const rowHeight = estimateRowHeight(
-      [barcodeVal, nameVal, instVal, catVal, awardVal, certNumVal, eventVal, orgVal],
+      [certNumVal, nameVal, ttlVal, instVal, catVal, awardVal, eventVal, orgVal, barcodeVal],
       colWidths
     );
 
     const cells = [
-      makeInlineStrCell(`A${rowNum}`, idStyle, barcodeVal),
+      makeInlineStrCell(`A${rowNum}`, idStyle, certNumVal),
       makeInlineStrCell(`B${rowNum}`, nameStyle, nameVal),
-      makeInlineStrCell(`C${rowNum}`, textStyle, instVal),
-      makeInlineStrCell(`D${rowNum}`, textStyle, catVal),
-      makeInlineStrCell(`E${rowNum}`, textStyle, awardVal),
-      makeInlineStrCell(`F${rowNum}`, idStyle, certNumVal),
+      makeInlineStrCell(`C${rowNum}`, textStyle, ttlVal),
+      makeInlineStrCell(`D${rowNum}`, textStyle, instVal),
+      makeInlineStrCell(`E${rowNum}`, textStyle, catVal),
+      makeInlineStrCell(`F${rowNum}`, centerStyle, awardVal),
       makeInlineStrCell(`G${rowNum}`, textStyle, eventVal),
       makeInlineStrCell(`H${rowNum}`, textStyle, orgVal),
+      makeInlineStrCell(`I${rowNum}`, idStyle, barcodeVal),
     ].join('');
 
     rowsXml.push(`<row r="${rowNum}" ht="${rowHeight}" customHeight="1">${cells}</row>`);

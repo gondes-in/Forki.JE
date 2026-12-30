@@ -68,6 +68,7 @@ export interface Participant {
   barcode: string;
   name: string;
   nameLower: string;
+  ttl?: string;
   institution: string;
   category: string;
   award: string;
@@ -111,7 +112,7 @@ export interface PrintQueueItem {
   printedBy: string;
 }
 
-export type CertificateThemeId = 'klasik' | 'modern' | 'akademik' | 'custom';
+export type CertificateThemeId = 'ijazah' | 'klasik' | 'modern' | 'akademik' | 'custom';
 
 export interface CertificateConfig {
   theme: CertificateThemeId;
@@ -174,12 +175,18 @@ export interface ConfirmDialogState {
 }
 
 export type PrintPayload =
-  | { type: 'certificate'; dataUrl: string; participantName: string }
+  | {
+      type: 'certificate';
+      dataUrl: string;
+      participantName: string;
+      orientation?: 'portrait' | 'landscape';
+    }
   | { type: 'cards'; participants: Participant[]; eventName: string; organizer: string };
 
 export interface CsvParticipantInput {
   barcode: string;
   name: string;
+  ttl?: string;
   institution: string;
   category: string;
   award: string;

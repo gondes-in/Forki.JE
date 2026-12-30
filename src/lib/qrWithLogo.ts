@@ -96,7 +96,10 @@ export async function generateQrWithLogoDataUrl(
     ctx.roundRect(layout.badgeX, layout.badgeY, layout.badgeSize, layout.badgeSize, layout.badgeRadius);
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(30, 58, 95, 0.16)';
+    ctx.strokeStyle =
+      darkColor.toUpperCase() === '#0F1114'
+        ? 'rgba(15, 17, 20, 0.14)'
+        : 'rgba(30, 58, 95, 0.16)';
     ctx.lineWidth = Math.max(2, Math.round(width * 0.004));
     ctx.stroke();
 

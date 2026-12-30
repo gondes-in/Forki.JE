@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS public.forki_certificates (
   barcode TEXT NOT NULL,
   name TEXT NOT NULL,
   name_lower TEXT NOT NULL,
+  ttl TEXT NOT NULL DEFAULT '',
   institution TEXT NOT NULL DEFAULT '',
   institution_lower TEXT NOT NULL DEFAULT '',
   category TEXT NOT NULL DEFAULT '',
@@ -39,6 +40,7 @@ CREATE TABLE IF NOT EXISTS public.forki_certificates (
 );
 
 -- Pastikan kolom baru juga ditambahkan secara idempotent untuk database versi sebelumnya
+ALTER TABLE public.forki_certificates ADD COLUMN IF NOT EXISTS ttl TEXT NOT NULL DEFAULT '';
 ALTER TABLE public.forki_certificates ADD COLUMN IF NOT EXISTS is_printed BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE public.forki_certificates ADD COLUMN IF NOT EXISTS print_count INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE public.forki_certificates ADD COLUMN IF NOT EXISTS printed_at TIMESTAMPTZ;
@@ -83,6 +85,15 @@ DROP POLICY IF EXISTS deny_direct_forki_cert_assets ON public.forki_certificate_
 CREATE POLICY deny_direct_forki_cert_assets
   ON public.forki_certificate_assets FOR ALL USING (FALSE) WITH CHECK (FALSE);
 
+-- Lengkapi otomatis kolom Tempat / Tanggal Lahir sertifikat yang masih kosong dari database anggota
+UPDATE public.forki_certificates c
+SET ttl = m.ttl,
+    updated_at = NOW()
+FROM public.forki_members m
+WHERE coalesce(trim(c.ttl), '') = ''
+  AND c.name_lower = m.name_lower
+  AND coalesce(trim(m.ttl), '') <> '';
+
 -- -----------------------------------------------------------------------------
 -- 3. HELPER KONVERSI & RPC PUBLIK (PENCARIAN, UNDUH PDF, & ANTRIAN CETAK)
 -- -----------------------------------------------------------------------------
@@ -98,6 +109,18 @@ AS $$
     'barcode', c.barcode,
     'name', c.name,
     'nameLower', c.name_lower,
+    'ttl', coalesce(
+      nullif(trim(coalesce(c.ttl, '')), ''),
+      (
+        SELECT m.ttl
+        FROM public.forki_members m
+        WHERE m.name_lower = c.name_lower
+          AND trim(coalesce(m.ttl, '')) <> ''
+        ORDER BY m.no_urut ASC
+        LIMIT 1
+      ),
+      ''
+    ),
     'institution', c.institution,
     'category', c.category,
     'award', c.award,
@@ -506,6 +529,10 @@ BEGIN
        OR lower(c.barcode) LIKE '%' || v_raw || '%'
        OR c.certificate_number_lower LIKE '%' || v_raw || '%'
        OR c.institution_lower LIKE '%' || v_raw || '%'
+       OR lower(coalesce(c.ttl, '')) LIKE '%' || v_raw || '%'
+       OR lower(coalesce(c.category, '')) LIKE '%' || v_raw || '%'
+       OR lower(coalesce(c.award, '')) LIKE '%' || v_raw || '%'
+       OR lower(coalesce(c.event_name, '')) LIKE '%' || v_raw || '%'
     ORDER BY c.name_lower ASC, c.barcode_key ASC
     LIMIT v_limit
   ) sub;
@@ -529,6 +556,7 @@ DECLARE
   v_effective_barcode TEXT := CASE WHEN v_barcode <> '' THEN v_barcode ELSE v_number END;
   v_key TEXT := public._forki_normalize_key(coalesce(p_payload->>'barcodeKey', v_effective_barcode));
   v_name TEXT := regexp_replace(trim(coalesce(p_payload->>'name', '')), '\s+', ' ', 'g');
+  v_ttl TEXT := trim(coalesce(p_payload->>'ttl', ''));
   v_inst TEXT := trim(coalesce(p_payload->>'institution', ''));
   v_row public.forki_certificates;
 BEGIN
@@ -538,8 +566,19 @@ BEGIN
     RAISE EXCEPTION 'Kode peserta dan nama lengkap wajib diisi.';
   END IF;
 
+  IF v_ttl = '' THEN
+    SELECT coalesce(m.ttl, '')
+    INTO v_ttl
+    FROM public.forki_members m
+    WHERE m.name_lower = lower(v_name)
+      AND trim(coalesce(m.ttl, '')) <> ''
+    ORDER BY m.no_urut ASC
+    LIMIT 1;
+    v_ttl := coalesce(v_ttl, '');
+  END IF;
+
   INSERT INTO public.forki_certificates (
-    barcode_key, barcode, name, name_lower,
+    barcode_key, barcode, name, name_lower, ttl,
     institution, institution_lower, category, award,
     certificate_number, certificate_number_lower,
     event_name, organizer, updated_at
@@ -549,6 +588,7 @@ BEGIN
     CASE WHEN v_effective_barcode <> '' THEN v_effective_barcode ELSE v_key END,
     v_name,
     lower(v_name),
+    left(v_ttl, 160),
     v_inst,
     lower(v_inst),
     trim(coalesce(p_payload->>'category', '')),
@@ -563,6 +603,7 @@ BEGIN
   SET barcode = EXCLUDED.barcode,
       name = EXCLUDED.name,
       name_lower = EXCLUDED.name_lower,
+      ttl = CASE WHEN EXCLUDED.ttl <> '' THEN EXCLUDED.ttl ELSE public.forki_certificates.ttl END,
       institution = EXCLUDED.institution,
       institution_lower = EXCLUDED.institution_lower,
       category = EXCLUDED.category,
@@ -594,6 +635,7 @@ DECLARE
   v_effective_barcode TEXT;
   v_key TEXT;
   v_name TEXT;
+  v_ttl TEXT;
   v_inst TEXT;
   v_imported INTEGER := 0;
   v_skipped INTEGER := 0;
@@ -612,6 +654,7 @@ BEGIN
     v_effective_barcode := CASE WHEN v_barcode <> '' THEN v_barcode ELSE v_number END;
     v_key := public._forki_normalize_key(coalesce(v_item->>'barcodeKey', v_effective_barcode));
     v_name := regexp_replace(trim(coalesce(v_item->>'name', '')), '\s+', ' ', 'g');
+    v_ttl := trim(coalesce(v_item->>'ttl', ''));
     v_inst := trim(coalesce(v_item->>'institution', ''));
 
     IF v_key = '' OR v_name = '' THEN
@@ -619,8 +662,19 @@ BEGIN
       CONTINUE;
     END IF;
 
+    IF v_ttl = '' THEN
+      SELECT coalesce(m.ttl, '')
+      INTO v_ttl
+      FROM public.forki_members m
+      WHERE m.name_lower = lower(left(v_name, 160))
+        AND trim(coalesce(m.ttl, '')) <> ''
+      ORDER BY m.no_urut ASC
+      LIMIT 1;
+      v_ttl := coalesce(v_ttl, '');
+    END IF;
+
     INSERT INTO public.forki_certificates (
-      barcode_key, barcode, name, name_lower,
+      barcode_key, barcode, name, name_lower, ttl,
       institution, institution_lower, category, award,
       certificate_number, certificate_number_lower,
       event_name, organizer, updated_at
@@ -630,6 +684,7 @@ BEGIN
       CASE WHEN v_effective_barcode <> '' THEN left(v_effective_barcode, 80) ELSE v_key END,
       left(v_name, 160),
       lower(left(v_name, 160)),
+      left(v_ttl, 160),
       left(v_inst, 160),
       lower(left(v_inst, 160)),
       left(trim(coalesce(v_item->>'category', '')), 120),
@@ -644,6 +699,7 @@ BEGIN
     SET barcode = EXCLUDED.barcode,
         name = EXCLUDED.name,
         name_lower = EXCLUDED.name_lower,
+        ttl = CASE WHEN EXCLUDED.ttl <> '' THEN EXCLUDED.ttl ELSE public.forki_certificates.ttl END,
         institution = EXCLUDED.institution,
         institution_lower = EXCLUDED.institution_lower,
         category = EXCLUDED.category,

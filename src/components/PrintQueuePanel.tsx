@@ -11,6 +11,17 @@ import {
   X,
 } from 'lucide-react';
 import type { CertificateConfig, EventDoc, Participant, PrintQueueItem } from '../types';
+import { isSupabaseMode } from '../lib/firebase';
+import {
+  buildPortalQrUrl,
+  getPortalQrFilename,
+  normalizePortalQrCode,
+  PORTAL_QR_DARK_COLOR,
+  PORTAL_QR_LIGHT_COLOR,
+  PORTAL_QR_MARGIN,
+  PORTAL_QR_WIDTH,
+  resolvePortalQrLabel,
+} from '../lib/portalQr';
 import { generateCertificateDataUrl } from '../lib/certificateRenderer';
 import { resolveCertificateBarcodeValue } from '../lib/certificateUtils';
 
@@ -44,20 +55,27 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
   const [showQrModal, setShowQrModal] = useState(false);
   const [portalQrUrl, setPortalQrUrl] = useState<string | null>(null);
 
-  const portalParams = new URLSearchParams();
-  portalParams.set('event', event.eventId);
-  if (portalQrCode.trim()) portalParams.set('qr', portalQrCode.trim());
-  portalParams.set('portal', '1');
-  const portalUrl = `${window.location.origin}${window.location.pathname}?${portalParams.toString()}`;
+  const supabaseMode = isSupabaseMode();
+  const cleanQrCode = normalizePortalQrCode(portalQrCode, supabaseMode);
+  const displayQrLabel = resolvePortalQrLabel(portalQrLabel, event.title, 'Scan Barcode Anggota');
+  const qrDownloadFilename = getPortalQrFilename(cleanQrCode, event.eventId, supabaseMode);
+
+  const portalUrl = buildPortalQrUrl({
+    origin: window.location.origin,
+    pathname: window.location.pathname,
+    eventId: event.eventId,
+    qrCode: cleanQrCode,
+    supabaseMode,
+  });
 
   useEffect(() => {
     if (!showQrModal) return;
     let active = true;
     void generateQrWithLogoDataUrl(portalUrl, {
-      width: 520,
-      margin: 2,
-      darkColor: '#0F172A',
-      lightColor: '#FFFFFF',
+      width: PORTAL_QR_WIDTH,
+      margin: PORTAL_QR_MARGIN,
+      darkColor: PORTAL_QR_DARK_COLOR,
+      lightColor: PORTAL_QR_LIGHT_COLOR,
     }).then((url) => {
       if (active) setPortalQrUrl(url);
     });
@@ -91,10 +109,13 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
           barcode: item.barcode,
           name: item.name,
           nameLower: item.name.toLowerCase(),
+          ttl: '',
           institution: item.institution,
           category: item.category,
           award: item.award,
           certificateNumber: item.certificateNumber,
+          eventName: '',
+          organizer: '',
           isPrinted: false,
           printCount: 0,
           printedAt: '',
@@ -305,29 +326,29 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
               ))}
             </div>
 
-            {/* Desktop (>= lg): full-width table */}
-            <div className="hidden overflow-x-auto lg:block">
-              <table className="w-full border-collapse text-left text-sm">
-              <thead className="border-b border-slate-200 bg-white text-xs font-semibold text-slate-600">
+            {/* Desktop (>= lg): full-width table, zero horizontal scroll */}
+            <div className="hidden lg:block">
+              <table className="w-full table-fixed border-collapse text-left text-xs">
+              <thead className="border-b border-slate-200 bg-white text-[11px] font-semibold uppercase tracking-wide text-slate-600">
                 <tr>
-                  <th className="px-4 py-3 whitespace-nowrap">#</th>
-                  <th className="px-4 py-3 whitespace-nowrap">Kode</th>
-                  <th className="px-4 py-3 whitespace-nowrap">Nama Peserta</th>
-                  <th className="px-4 py-3 whitespace-nowrap">Instansi &amp; Predikat</th>
-                  <th className="px-4 py-3 whitespace-nowrap">Jam Masuk</th>
-                  <th className="px-4 py-3 text-right whitespace-nowrap">Aksi</th>
+                  <th className="w-10 px-3 py-3 text-center">#</th>
+                  <th className="w-[18%] px-3 py-3">Kode</th>
+                  <th className="w-[26%] px-3 py-3">Nama Peserta</th>
+                  <th className="w-[26%] px-3 py-3">Instansi &amp; Predikat</th>
+                  <th className="w-[13%] px-3 py-3">Jam Masuk</th>
+                  <th className="w-[130px] px-3 py-3 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {queueItems.map((item, idx) => (
                   <tr key={item.barcodeKey} className="hover:bg-slate-50/80">
-                    <td className="px-4 py-3 font-mono text-xs font-semibold text-slate-500 tabular-nums">
+                    <td className="px-3 py-3 text-center font-mono text-xs font-semibold text-slate-500 tabular-nums">
                       {idx + 1}
                     </td>
-                    <td className="px-4 py-3 font-mono text-xs text-slate-800 tabular-nums whitespace-nowrap">
+                    <td className="px-3 py-3 font-mono text-xs text-slate-800 tabular-nums break-words">
                       {resolveCertificateBarcodeValue(item)}
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-3 py-3 break-words">
                       <p className="font-medium text-slate-900">{item.name}</p>
                       {item.barcode &&
                         resolveCertificateBarcodeValue(item) !== item.barcode && (
@@ -336,14 +357,14 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
                           </p>
                         )}
                     </td>
-                    <td className="px-4 py-3 text-xs text-slate-600">
+                    <td className="px-3 py-3 text-xs text-slate-600 break-words">
                       {[item.institution, item.award || item.category].filter(Boolean).join(' · ') ||
                         '—'}
                     </td>
-                    <td className="px-4 py-3 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
+                    <td className="px-3 py-3 font-mono text-xs text-slate-600 tabular-nums break-words">
                       {item.requestedAt || '—'}
                     </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                    <td className="px-3 py-3 text-right">
                       <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
@@ -415,14 +436,14 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
                   <Loader2 className="h-6 w-6 animate-spin text-[#1E3A5F]" />
                 </div>
               )}
-              {(portalQrLabel.trim() || portalQrCode.trim()) && (
+              {(displayQrLabel || cleanQrCode) && (
                 <div className="mt-3 text-center">
-                  {portalQrLabel.trim() && (
-                    <p className="text-xs font-bold text-[#1E3A5F]">{portalQrLabel.trim()}</p>
+                  {displayQrLabel && (
+                    <p className="text-xs font-semibold text-neutral-900">{displayQrLabel}</p>
                   )}
-                  {portalQrCode.trim() && (
-                    <p className="mt-0.5 font-mono text-[11px] font-semibold text-slate-500">
-                      {portalQrCode.trim()}
+                  {cleanQrCode && (
+                    <p className="mt-0.5 font-mono text-[11px] font-medium text-neutral-500">
+                      {cleanQrCode}
                     </p>
                   )}
                 </div>
@@ -443,11 +464,11 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
               {portalQrUrl && (
                 <a
                   href={portalQrUrl}
-                  download={`QR_Portal_${event.eventId}.png`}
-                  className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3 text-xs font-semibold text-white hover:bg-[#162C49]"
+                  download={qrDownloadFilename}
+                  className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-neutral-950 px-3 text-xs font-semibold text-white hover:bg-neutral-800"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  Unduh QR
+                  Unduh PNG
                 </a>
               )}
             </div>

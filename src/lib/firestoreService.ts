@@ -169,6 +169,7 @@ function mapParticipantDoc(id: string, data: Record<string, unknown>): Participa
     barcode: String(data.barcode || id),
     name: String(data.name || 'Tanpa Nama'),
     nameLower: String(data.nameLower || '').toLowerCase(),
+    ttl: String(data.ttl || ''),
     institution: String(data.institution || ''),
     category: String(data.category || ''),
     award: String(data.award || ''),
@@ -237,16 +238,16 @@ function settingsPayloadFromConfig(config: CertificateConfig) {
     showInstitution: Boolean(config.showInstitution),
     showAward: Boolean(config.showAward),
     showBuiltinTextOnCustom: Boolean(config.showBuiltinTextOnCustom),
-    nameY: Math.max(0, Math.min(100, Number(config.nameY) || 46)),
-    nameFontSize: Math.max(20, Math.min(200, Number(config.nameFontSize) || 102)),
+    nameY: Math.max(0, Math.min(100, Number.isFinite(Number(config.nameY)) ? Number(config.nameY) : 57)),
+    nameFontSize: Math.max(20, Math.min(200, Number(config.nameFontSize) || 56)),
     nameColor: String(config.nameColor || '#0F172A').slice(0, 16),
-    certificateNumberY: Math.max(0, Math.min(100, Number(config.certificateNumberY ?? 25))),
-    certificateNumberFontSize: Math.max(16, Math.min(80, Number(config.certificateNumberFontSize ?? 32))),
-    institutionY: Math.max(0, Math.min(100, Number(config.institutionY) || 54)),
-    detailY: Math.max(0, Math.min(100, Number(config.detailY) || 63)),
-    qrSize: Math.max(60, Math.min(400, Number(config.qrSize) || 170)),
-    qrX: Math.max(0, Math.min(100, Number(config.qrX) || 10)),
-    qrY: Math.max(0, Math.min(100, Number(config.qrY) || 82)),
+    certificateNumberY: Math.max(0, Math.min(100, Number(config.certificateNumberY ?? 16))),
+    certificateNumberFontSize: Math.max(16, Math.min(80, Number(config.certificateNumberFontSize ?? 28))),
+    institutionY: Math.max(0, Math.min(100, Number.isFinite(Number(config.institutionY)) ? Number(config.institutionY) : 64)),
+    detailY: Math.max(0, Math.min(100, Number.isFinite(Number(config.detailY)) ? Number(config.detailY) : 71)),
+    qrSize: Math.max(60, Math.min(400, Number(config.qrSize) || 180)),
+    qrX: Math.max(0, Math.min(100, Number.isFinite(Number(config.qrX)) ? Number(config.qrX) : 50)),
+    qrY: Math.max(0, Math.min(100, Number.isFinite(Number(config.qrY)) ? Number(config.qrY) : 84.5)),
     hasCustomBg: Boolean(config.hasCustomBg || config.customBgDataUrl),
     updatedAt: serverTimestamp(),
   };
@@ -744,6 +745,24 @@ export async function deleteMemberDoc(eventId: string, memberUid: string): Promi
 /**
  * O(1) barcode lookup directly by Firestore document ID = 1 read unit & ~50ms latency.
  */
+async function tryFetchFirebaseMemberTtl(nameLower: string): Promise<string> {
+  if (!db || !nameLower) return '';
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'forkiMembers'),
+        where('nameLower', '==', nameLower),
+        limit(1)
+      )
+    );
+    if (snap.empty) return '';
+    const data = snap.docs[0].data() as Record<string, unknown>;
+    return typeof data.ttl === 'string' ? data.ttl.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
 export async function lookupParticipantByBarcode(
   eventId: string,
   rawBarcode: string
@@ -765,7 +784,12 @@ export async function lookupParticipantByBarcode(
   try {
     const snap = await getDoc(doc(db, 'events', eventId, 'participants', key));
     if (snap.exists()) {
-      return mapParticipantDoc(snap.id, snap.data() as Record<string, unknown>);
+      const mapped = mapParticipantDoc(snap.id, snap.data() as Record<string, unknown>);
+      if (!mapped.ttl && mapped.nameLower) {
+        const memberTtl = await tryFetchFirebaseMemberTtl(mapped.nameLower);
+        if (memberTtl) return { ...mapped, ttl: memberTtl };
+      }
+      return mapped;
     }
     return null;
   } catch (error) {
@@ -814,7 +838,22 @@ export async function lookupCertificatesByName(
       if (aExact !== bExact) return aExact - bExact;
       return a.name.localeCompare(b.name);
     });
-  return filtered.slice(0, maxResults);
+  const sliced = filtered.slice(0, maxResults);
+  const missingTtlNames = Array.from(
+    new Set(sliced.filter((p) => !p.ttl && p.nameLower).map((p) => p.nameLower))
+  );
+  if (missingTtlNames.length === 0) return sliced;
+
+  const ttlEntries = await Promise.all(
+    missingTtlNames.map(async (nl) => [nl, await tryFetchFirebaseMemberTtl(nl)] as const)
+  );
+  const ttlLookup = new Map(ttlEntries.filter(([, ttl]) => Boolean(ttl)));
+  if (ttlLookup.size === 0) return sliced;
+  return sliced.map((p) =>
+    !p.ttl && p.nameLower && ttlLookup.has(p.nameLower)
+      ? { ...p, ttl: ttlLookup.get(p.nameLower)! }
+      : p
+  );
 }
 
 export async function searchParticipantsByName(
@@ -1367,6 +1406,110 @@ export async function resetParticipantPrintStatus(
   }
 }
 
+export async function upsertParticipantDoc(
+  eventId: string,
+  input: CsvParticipantInput,
+  existingBarcodeKey?: string
+): Promise<Participant> {
+  const rawBarcode = (input.barcode || input.certificateNumber || '').trim().slice(0, 80);
+  const rawCertNum = (input.certificateNumber || rawBarcode).trim().slice(0, 100);
+  const cleanName = input.name.trim().replace(/\s+/g, ' ').slice(0, 160);
+  const effectiveKey =
+    (existingBarcodeKey || '').trim() ||
+    sanitizeId(rawBarcode || rawCertNum, 80);
+
+  if (!effectiveKey || !cleanName) {
+    throw new Error('Kode / Nomor sertifikat dan Nama Lengkap wajib diisi.');
+  }
+
+  const normalizedPayload = {
+    barcodeKey: effectiveKey,
+    barcode: (rawBarcode || rawCertNum || effectiveKey).slice(0, 80),
+    name: cleanName,
+    ttl: (input.ttl || '').trim().slice(0, 160),
+    institution: (input.institution || '').trim().slice(0, 160),
+    category: (input.category || '').trim().slice(0, 120),
+    award: (input.award || '').trim().slice(0, 120),
+    certificateNumber: rawCertNum,
+    eventName: (input.eventName || '').trim().slice(0, 160),
+    organizer: (input.organizer || '').trim().slice(0, 160),
+  };
+
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const row = await callSupabaseRpc<Record<string, unknown>>('forki_certificates_upsert', {
+      p_token: token,
+      p_payload: normalizedPayload,
+    });
+    return mapParticipantDoc(String(row?.barcodeKey || effectiveKey), row || normalizedPayload);
+  }
+
+  const ref = doc(db, 'events', eventId, 'participants', effectiveKey);
+  try {
+    const snap = await getDoc(ref);
+    const exists = snap.exists();
+    if (exists) {
+      await setDoc(
+        ref,
+        {
+          barcode: normalizedPayload.barcode,
+          name: normalizedPayload.name,
+          nameLower: normalizedPayload.name.toLowerCase(),
+          ttl: normalizedPayload.ttl,
+          institution: normalizedPayload.institution,
+          category: normalizedPayload.category,
+          award: normalizedPayload.award,
+          certificateNumber: normalizedPayload.certificateNumber,
+          eventName: normalizedPayload.eventName,
+          organizer: normalizedPayload.organizer,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } else {
+      const batch = writeBatch(db);
+      batch.set(ref, {
+        eventId,
+        barcode: normalizedPayload.barcode,
+        name: normalizedPayload.name,
+        nameLower: normalizedPayload.name.toLowerCase(),
+        ttl: normalizedPayload.ttl,
+        institution: normalizedPayload.institution,
+        category: normalizedPayload.category,
+        award: normalizedPayload.award,
+        certificateNumber: normalizedPayload.certificateNumber,
+        eventName: normalizedPayload.eventName,
+        organizer: normalizedPayload.organizer,
+        isPrinted: false,
+        printCount: 0,
+        printedAt: null,
+        printedByUid: '',
+        printedByOfficerId: '',
+        printedByName: '',
+        isDownloaded: false,
+        downloadCount: 0,
+        downloadedAt: null,
+        isInPrintQueue: false,
+        printQueueStatus: 'none',
+        printQueuedAt: null,
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'events', eventId), {
+        totalParticipants: increment(1),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    }
+    const updatedSnap = await getDoc(ref);
+    if (updatedSnap.exists()) {
+      return mapParticipantDoc(updatedSnap.id, updatedSnap.data() as Record<string, unknown>);
+    }
+    return mapParticipantDoc(effectiveKey, { ...normalizedPayload, eventId });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `events/${eventId}/participants/${effectiveKey}`);
+  }
+}
+
 export async function deleteParticipantDoc(
   eventId: string,
   participant: Participant
@@ -1492,6 +1635,7 @@ export async function importParticipantsBatch(
     uniqueMap.set(key, {
       barcode: rawCode.slice(0, 80),
       name,
+      ttl: (row.ttl || '').trim().slice(0, 160),
       institution: row.institution.trim().slice(0, 160),
       category: row.category.trim().slice(0, 120),
       award: row.award.trim().slice(0, 120),
@@ -1513,6 +1657,7 @@ export async function importParticipantsBatch(
         barcodeKey: key,
         barcode: item.barcode,
         name: item.name,
+        ttl: item.ttl || '',
         institution: item.institution,
         category: item.category,
         award: item.award,
@@ -1570,6 +1715,7 @@ export async function importParticipantsBatch(
         barcode: item.barcode,
         name: item.name,
         nameLower: item.name.toLowerCase(),
+        ttl: item.ttl || '',
         institution: item.institution,
         category: item.category,
         award: item.award,

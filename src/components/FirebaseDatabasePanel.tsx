@@ -272,7 +272,7 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
       }
       if (validMembers.length === 0) {
         setErrorMsg(
-          'Tidak ada baris valid di file Excel/CSV. Pastikan kolom header memuat: No. Urut, NAMA ATLET, TEMPAT TANGGAL LAHIR, ALAMAT, PERGURUAN, No. Regestrasi (dan opsional Link Foto).'
+          'Tidak ada baris valid di file Excel/CSV. Pastikan kolom header memuat: No. Urut, NAMA ATLET, TEMPAT TANGGAL LAHIR, ALAMAT, PERGURUAN, No. Registrasi (dan opsional Link Foto).'
         );
         return;
       }
@@ -605,7 +605,7 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
                       Catatan:{' '}
                       {[
                         parsedBackup.skippedReasons.duplicateId > 0
-                          ? `${parsedBackup.skippedReasons.duplicateId} duplikat No. Regestrasi`
+                          ? `${parsedBackup.skippedReasons.duplicateId} duplikat No. Registrasi`
                           : '',
                         parsedBackup.skippedReasons.invalidOrMissing > 0
                           ? `${parsedBackup.skippedReasons.invalidOrMissing} tanpa ID/nama atau format salah`

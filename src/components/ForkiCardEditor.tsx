@@ -169,7 +169,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
     e.preventDefault();
     const trimmed = lookupInput.trim();
     if (!trimmed) {
-      setErrorMsg('Masukkan No. Regestrasi yang ingin dimuat.');
+      setErrorMsg('Masukkan No. Registrasi yang ingin dimuat.');
       return;
     }
     setErrorMsg(null);
@@ -264,7 +264,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
 
     if (!rows.length) {
       throw new Error(
-        'Tidak ada baris valid. Pastikan kolom header memuat: No. Urut, NAMA ATLET, TEMPAT, TANGGAL LAHIR, ALAMAT, PERGURUAN, No. Regestrasi (dan opsional Link Foto).'
+        'Tidak ada baris valid. Pastikan kolom header memuat: No. Urut, NAMA ATLET, TEMPAT, TANGGAL LAHIR, ALAMAT, PERGURUAN, No. Registrasi (dan opsional Link Foto).'
       );
     }
     setImportProgress({ done: 0, total: rows.length });
@@ -595,7 +595,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
                   htmlFor="card-draft-id"
                   className="block text-xs font-semibold text-slate-700"
                 >
-                  No. Regestrasi / ID
+                  No. Registrasi / ID
                 </label>
                 <input
                   id="card-draft-id"
@@ -884,14 +884,14 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
                 Salin tabel beserta baris header (<strong>No. Urut</strong>,{' '}
                 <strong>NAMA ATLET</strong>, <strong>TEMPAT, TANGGAL LAHIR</strong>,{' '}
                 <strong>ALAMAT</strong>, <strong>PERGURUAN</strong>,{' '}
-                <strong>No. Regestrasi</strong>, dan opsional <strong>Link Foto</strong>) dari Excel
+                <strong>No. Registrasi</strong>, dan opsional <strong>Link Foto</strong>) dari Excel
                 atau Google Sheets, lalu tempel di bawah ini.
               </p>
               <textarea
                 rows={9}
                 value={pasteText}
                 onChange={(e) => setPasteText(e.target.value)}
-                placeholder={'No. Urut\tNAMA ATLET\tTEMPAT, TANGGAL LAHIR\tALAMAT\tPERGURUAN\tNo. Regestrasi\tLink Foto\n1\tABID DAFFA PRADIPTA\tJEPARA, 16 MEI 2013\tSENDANG KALINYAMATAN JEPARA\tINKAI\tA.2026120001\thttps://drive.google.com/file/d/...'}
+                placeholder={'No. Urut\tNAMA ATLET\tTEMPAT, TANGGAL LAHIR\tALAMAT\tPERGURUAN\tNo. Registrasi\tLink Foto\n1\tABID DAFFA PRADIPTA\tJEPARA, 16 MEI 2013\tSENDANG KALINYAMATAN JEPARA\tINKAI\tA.2026120001\thttps://drive.google.com/file/d/...'}
                 className="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs text-slate-900 focus:border-[#1E3A5F] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/15"
               />
               {pasteError && (
