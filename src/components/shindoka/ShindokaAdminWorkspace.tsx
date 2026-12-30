@@ -1017,8 +1017,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                     <strong className="font-semibold">SKRIP_DATABASE_SUPABASE_SHINDOKA.txt</strong>{' '}
                     di Supabase SQL Editor, setelah itu login otomatis aktif dengan{' '}
                     <code className="font-mono font-semibold">admin</code> /{' '}
-                    <code className="font-mono font-semibold">admin123</code> (atau{' '}
-                    <code className="font-mono font-semibold">leptop.b480@gmail.com</code>).
+                    <code className="font-mono font-semibold">admin123</code>.
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
                     <a

@@ -167,7 +167,7 @@ export const SupabaseAdminModal: React.FC<SupabaseAdminModalProps> = ({
                 <p className="font-semibold text-slate-900">Cara pakai otomatis ala FORKI:</p>
                 <ol className="mt-1.5 list-decimal space-y-1 pl-4">
                   <li>Salin <strong>SQL Lengkap</strong> di bawah, tempel di Supabase → <strong>SQL Editor</strong> → klik <strong>RUN</strong>.</li>
-                  <li>Login langsung memakai <code className="font-mono font-semibold text-slate-900">admin</code> / <code className="font-mono font-semibold text-slate-900">admin123</code> (atau email <code className="font-mono font-semibold text-slate-900">leptop.b480@gmail.com</code> jika sudah dibuat di Authentication).</li>
+                  <li>Login langsung memakai <code className="font-mono font-semibold text-slate-900">admin</code> / <code className="font-mono font-semibold text-slate-900">admin123</code> (atau email Admin yang dibuat di Supabase Authentication).</li>
                 </ol>
               </div>
 
@@ -180,7 +180,7 @@ export const SupabaseAdminModal: React.FC<SupabaseAdminModalProps> = ({
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin atau leptop.b480@gmail.com"
+                  placeholder="admin atau email admin"
                   className="h-10 w-full rounded-lg border border-neutral-300 bg-white px-3.5 text-sm text-neutral-950 focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
                 />
               </div>
@@ -194,7 +194,7 @@ export const SupabaseAdminModal: React.FC<SupabaseAdminModalProps> = ({
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Masukkan password akun Supabase Auth"
+                  placeholder="Masukkan password admin"
                   className="h-10 w-full rounded-lg border border-neutral-300 bg-white px-3.5 text-sm text-neutral-950 focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
                 />
               </div>

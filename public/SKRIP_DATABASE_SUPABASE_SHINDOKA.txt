@@ -1,15 +1,15 @@
 -- =============================================================================
--- SHINDOKA — SKRIP SQL LENGKAP DATABASE SUPABASE (SIAP COPY-PASTE)
--- Proyek Supabase: https://uwavlgrcuxlomgqpdxdq.supabase.co
+-- SHINDOKA — SKRIP SQL LENGKAP DATABASE SUPABASE (SIAP PAKAI UNTUK SEMUA PROYEK)
 -- =============================================================================
--- CARA PAKAI:
+-- CARA PAKAI (PROYEK SUPABASE BARU / AKUN LAIN):
 -- 1. Blok semua isi file ini (Ctrl+A) lalu Salin (Ctrl+C).
 -- 2. Buka Supabase Dashboard -> SQL Editor -> New query.
 -- 3. Tempel (Ctrl+V) lalu klik RUN.
--- 4. Buka Authentication -> Users -> Add user untuk membuat akun Email & Password:
---    Email: leptop.b480@gmail.com (password bebas sesuai pilihan Anda).
---    Setelah itu login di aplikasi menggunakan akun leptop.b480@gmail.com untuk
---    menyimpan data ijazah, Template Sertifikat, dan Template KTA ke Supabase.
+-- 4. Ganti "supabaseUrl" dan "supabaseAnonKey" di file config.json dengan milik
+--    proyek Supabase tersebut.
+-- 5. Login di aplikasi dengan akun awal: admin / admin123 (tidak wajib membuat
+--    user di menu Authentication). Setelah masuk, segera ganti password dan
+--    tambah akun lain lewat menu "Akun Admin".
 -- =============================================================================
 
 
@@ -70,14 +70,15 @@ CREATE POLICY "ijazah_public_select"
   TO anon, authenticated
   USING (true);
 
--- Hanya Admin yang login via Supabase Auth (email leptop.b480@gmail.com) yang boleh menulis/mengubah
+-- Hanya Admin yang login via RPC (forki_ijazah_upsert_batch) atau Supabase Auth milik pemilik proyek yang boleh menulis/mengubah.
+-- Pengunjung publik (anon) hanya bisa membaca (SELECT).
 DROP POLICY IF EXISTS "ijazah_admin_insert" ON public.ijazah;
 CREATE POLICY "ijazah_admin_insert"
   ON public.ijazah
   FOR INSERT
   TO authenticated
   WITH CHECK (
-    lower(coalesce(auth.jwt() ->> 'email', '')) = 'leptop.b480@gmail.com'
+    auth.uid() IS NOT NULL
   );
 
 DROP POLICY IF EXISTS "ijazah_admin_update" ON public.ijazah;
@@ -86,10 +87,10 @@ CREATE POLICY "ijazah_admin_update"
   FOR UPDATE
   TO authenticated
   USING (
-    lower(coalesce(auth.jwt() ->> 'email', '')) = 'leptop.b480@gmail.com'
+    auth.uid() IS NOT NULL
   )
   WITH CHECK (
-    lower(coalesce(auth.jwt() ->> 'email', '')) = 'leptop.b480@gmail.com'
+    auth.uid() IS NOT NULL
   );
 
 DROP POLICY IF EXISTS "ijazah_admin_delete" ON public.ijazah;
@@ -98,7 +99,7 @@ CREATE POLICY "ijazah_admin_delete"
   FOR DELETE
   TO authenticated
   USING (
-    lower(coalesce(auth.jwt() ->> 'email', '')) = 'leptop.b480@gmail.com'
+    auth.uid() IS NOT NULL
   );
 
 -- >>> BAGIAN 2: TABEL PENDUKUNG SISTEM, TEMPLATE KTA & PORTAL (TANPA DATA DUMMY ANGGOTA)
@@ -216,25 +217,23 @@ DECLARE
   v_admin public.forki_admins;
   v_jwt_email TEXT;
 BEGIN
-  -- Jalur 1: Sesi Admin utama via Supabase Auth JWT (leptop.b480@gmail.com)
+  -- Jalur 1: Sesi Admin terautentikasi via Supabase Auth (opsional, untuk user yang ditambahkan pemilik proyek)
   IF auth.uid() IS NOT NULL THEN
-    v_jwt_email := lower(coalesce(auth.jwt() ->> 'email', ''));
-    IF v_jwt_email = 'leptop.b480@gmail.com' THEN
-      v_admin.id := auth.uid();
-      v_admin.username := v_jwt_email;
-      v_admin.display_name := 'Admin Utama SHINDOKA';
-      v_admin.password_hash := '';
-      v_admin.active := TRUE;
-      v_admin.is_root := TRUE;
-      v_admin.created_at := NOW();
-      v_admin.updated_at := NOW();
-      RETURN v_admin;
-    END IF;
+    v_jwt_email := lower(coalesce(auth.jwt() ->> 'email', 'admin@supabase.local'));
+    v_admin.id := auth.uid();
+    v_admin.username := v_jwt_email;
+    v_admin.display_name := 'Admin Utama SHINDOKA';
+    v_admin.password_hash := '';
+    v_admin.active := TRUE;
+    v_admin.is_root := TRUE;
+    v_admin.created_at := NOW();
+    v_admin.updated_at := NOW();
+    RETURN v_admin;
   END IF;
 
   -- Jalur 2: Sesi token RPC (forki_admin_login)
   IF p_token IS NULL OR char_length(trim(p_token)) < 16 THEN
-    RAISE EXCEPTION 'Sesi Admin tidak valid. Silakan masuk sebagai leptop.b480@gmail.com.' USING ERRCODE = '28000';
+    RAISE EXCEPTION 'Sesi Admin tidak valid. Silakan login kembali sebagai Admin.' USING ERRCODE = '28000';
   END IF;
 
   DELETE FROM public.forki_admin_sessions WHERE expires_at < NOW();
