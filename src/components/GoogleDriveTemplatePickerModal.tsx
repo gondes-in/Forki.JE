@@ -1,29 +1,39 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
+  FileSpreadsheet,
   FolderOpen,
   Image as ImageIcon,
   Loader2,
   LogOut,
   RefreshCw,
   Search,
+  UserCheck,
   X,
 } from 'lucide-react';
 import {
   connectGoogleDrive,
   disconnectGoogleDrive,
-  downloadDriveImageAsFile,
+  downloadDriveFileAsFile,
   DriveAuthExpiredError,
-  getCachedDriveSession,
-  listDriveImageFiles,
+  listDriveFiles,
   searchDriveFolders,
+  switchGoogleDriveAccount,
+  type DriveFileItem,
   type DriveFolderItem,
-  type DriveImageFileItem,
 } from '../lib/googleDriveService';
+import {
+  getDatabaseFileExtensionBadge,
+  type DriveFileCategory,
+} from '../lib/googleDriveUtils';
+import { useGoogleDriveSession } from '../lib/useGoogleDriveSession';
+import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface GoogleDriveTemplatePickerModalProps {
   targetLabel: string;
   initialFolderQuery?: string;
+  fileCategory?: DriveFileCategory;
+  title?: string;
   onSelectFile: (file: File) => Promise<void>;
   onClose: () => void;
 }
@@ -36,20 +46,37 @@ function formatFileSize(raw?: string): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function formatDriveModifiedDate(iso?: string): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
 export const GoogleDriveTemplatePickerModal: React.FC<GoogleDriveTemplatePickerModalProps> = ({
   targetLabel,
-  initialFolderQuery = 'forki jepara',
+  initialFolderQuery,
+  fileCategory = 'images',
+  title,
   onSelectFile,
   onClose,
 }) => {
-  const existing = getCachedDriveSession();
-  const [accessToken, setAccessToken] = useState<string | null>(existing?.accessToken || null);
-  const [driveEmail, setDriveEmail] = useState<string | null>(existing?.email || null);
+  const isDatabaseMode = fileCategory === 'database';
+  const effectiveFolderQuery =
+    initialFolderQuery !== undefined ? initialFolderQuery : isDatabaseMode ? '' : 'forki jepara';
+
+  const session = useGoogleDriveSession();
+  const accessToken = session?.accessToken || null;
+  const driveEmail = session?.email || null;
   const [signingIn, setSigningIn] = useState(false);
 
   const [folders, setFolders] = useState<DriveFolderItem[]>([]);
   const [selectedFolderId, setSelectedFolderId] = useState<string>('');
-  const [files, setFiles] = useState<DriveImageFileItem[]>([]);
+  const [files, setFiles] = useState<DriveFileItem[]>([]);
   const [searchText, setSearchText] = useState('');
   const [loading, setLoading] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -60,22 +87,19 @@ export const GoogleDriveTemplatePickerModal: React.FC<GoogleDriveTemplatePickerM
       setLoading(true);
       setErrorMsg(null);
       try {
-        const list = await listDriveImageFiles(token, {
+        const list = await listDriveFiles(token, {
           folderId: folderId || null,
           search,
+          category: fileCategory,
         });
         setFiles(list);
       } catch (err) {
-        if (err instanceof DriveAuthExpiredError) {
-          setAccessToken(null);
-          setDriveEmail(null);
-        }
         setErrorMsg(err instanceof Error ? err.message : 'Gagal memuat file dari Google Drive.');
       } finally {
         setLoading(false);
       }
     },
-    []
+    [fileCategory]
   );
 
   const initializeDriveBrowse = useCallback(
@@ -83,28 +107,29 @@ export const GoogleDriveTemplatePickerModal: React.FC<GoogleDriveTemplatePickerM
       setLoading(true);
       setErrorMsg(null);
       try {
-        const matchedFolders = await searchDriveFolders(token, initialFolderQuery);
+        const matchedFolders = await searchDriveFolders(token, effectiveFolderQuery);
         setFolders(matchedFolders);
-        const firstId = matchedFolders[0]?.id || '';
-        setSelectedFolderId(firstId);
-        await loadFiles(token, firstId, '');
+        // For images with a target folder query (like "forki jepara"), default into that folder if found;
+        // for database files, show all folders first so backups & spreadsheets appear right away.
+        const defaultFolderId =
+          !isDatabaseMode && effectiveFolderQuery ? matchedFolders[0]?.id || '' : '';
+        setSelectedFolderId(defaultFolderId);
+        await loadFiles(token, defaultFolderId, '');
       } catch (err) {
-        if (err instanceof DriveAuthExpiredError) {
-          setAccessToken(null);
-          setDriveEmail(null);
-        }
-        setErrorMsg(
-          err instanceof Error ? err.message : 'Gagal mencari folder di Google Drive.'
-        );
+        setErrorMsg(err instanceof Error ? err.message : 'Gagal mencari folder di Google Drive.');
         setLoading(false);
       }
     },
-    [initialFolderQuery, loadFiles]
+    [effectiveFolderQuery, isDatabaseMode, loadFiles]
   );
 
   useEffect(() => {
     if (accessToken) {
       void initializeDriveBrowse(accessToken);
+    } else {
+      setFolders([]);
+      setFiles([]);
+      setSelectedFolderId('');
     }
   }, [accessToken, initializeDriveBrowse]);
 
@@ -112,9 +137,7 @@ export const GoogleDriveTemplatePickerModal: React.FC<GoogleDriveTemplatePickerM
     setSigningIn(true);
     setErrorMsg(null);
     try {
-      const session = await connectGoogleDrive();
-      setAccessToken(session.accessToken);
-      setDriveEmail(session.email);
+      await connectGoogleDrive();
     } catch (err) {
       setErrorMsg(
         err instanceof Error
@@ -126,31 +149,51 @@ export const GoogleDriveTemplatePickerModal: React.FC<GoogleDriveTemplatePickerM
     }
   };
 
+  const handleSwitchAccount = async () => {
+    setSigningIn(true);
+    setErrorMsg(null);
+    try {
+      await switchGoogleDriveAccount();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Pergantian akun Google dibatalkan atau pop-up diblokir browser.'
+      );
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
   const handleDisconnect = async () => {
     await disconnectGoogleDrive();
-    setAccessToken(null);
-    setDriveEmail(null);
     setFolders([]);
     setFiles([]);
     setSelectedFolderId('');
   };
 
-  const handlePickFile = async (item: DriveImageFileItem) => {
+  const handlePickFile = async (item: DriveFileItem) => {
     if (!accessToken) return;
     setDownloadingId(item.id);
     setErrorMsg(null);
     try {
-      const file = await downloadDriveImageAsFile(accessToken, item);
+      const file = await downloadDriveFileAsFile(
+        accessToken,
+        item,
+        isDatabaseMode ? 'application/octet-stream' : 'image/jpeg'
+      );
       await onSelectFile(file);
       onClose();
     } catch (err) {
       if (err instanceof DriveAuthExpiredError) {
-        setAccessToken(null);
-        setDriveEmail(null);
+        setErrorMsg(err.message);
+      } else {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : 'Gagal mengunduh file dari Google Drive.'
+        );
       }
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Gagal mengunduh gambar dari Google Drive.'
-      );
     } finally {
       setDownloadingId(null);
     }
@@ -160,7 +203,7 @@ export const GoogleDriveTemplatePickerModal: React.FC<GoogleDriveTemplatePickerM
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Pilih Template dari Google Drive"
+      aria-label={title || 'Pilih File dari Google Drive'}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2.5 sm:p-4"
     >
       <div className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
@@ -168,7 +211,7 @@ export const GoogleDriveTemplatePickerModal: React.FC<GoogleDriveTemplatePickerM
         <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3.5 sm:px-6">
           <div className="min-w-0">
             <h2 className="text-sm font-bold text-slate-900 sm:text-base">
-              Pilih dari Google Drive
+              {title || (isDatabaseMode ? 'Ambil Data dari Google Drive' : 'Pilih dari Google Drive')}
             </h2>
             <p className="mt-0.5 truncate text-xs text-slate-500">
               Untuk: <span className="font-semibold text-[#1E3A5F]">{targetLabel}</span>
@@ -192,12 +235,12 @@ export const GoogleDriveTemplatePickerModal: React.FC<GoogleDriveTemplatePickerM
                 <FolderOpen className="h-7 w-7" aria-hidden="true" />
               </div>
               <h3 className="mt-4 text-base font-bold text-slate-900">
-                Hubungkan Google Drive
+                Hubungkan Akun Gmail / Google Drive
               </h3>
               <p className="mt-2 text-xs leading-relaxed text-slate-600">
-                Masuk dengan akun Google Anda untuk mencari dan mengambil gambar template langsung
-                dari folder <strong>{initialFolderQuery}</strong> di Google Drive (hanya izin baca,
-                tanpa mengubah file Anda).
+                {isDatabaseMode
+                  ? 'Masuk dengan akun Google Anda untuk memilih file backup (.JSON, .SQL), Excel (.xlsx), CSV, atau Google Sheets langsung dari Google Drive dengan izin.'
+                  : `Masuk dengan akun Google Anda untuk mencari dan mengambil gambar template langsung dari folder ${effectiveFolderQuery || 'Google Drive'} dengan izin.`}
               </p>
 
               {errorMsg && (
@@ -210,46 +253,12 @@ export const GoogleDriveTemplatePickerModal: React.FC<GoogleDriveTemplatePickerM
                 </div>
               )}
 
-              <button
-                type="button"
-                disabled={signingIn}
+              <GoogleSignInButton
                 onClick={() => void handleConnect()}
-                className="gsi-material-button mt-5"
-              >
-                <div className="gsi-material-button-state" />
-                <div className="gsi-material-button-content-wrapper">
-                  <div className="gsi-material-button-icon">
-                    <svg
-                      version="1.1"
-                      xmlns="http://www.w3.org/2000/svg"
-                      viewBox="0 0 48 48"
-                      style={{ display: 'block' }}
-                      aria-hidden="true"
-                    >
-                      <path
-                        fill="#EA4335"
-                        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                      />
-                      <path
-                        fill="#4285F4"
-                        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                      />
-                      <path fill="none" d="M0 0h48v48H0z" />
-                    </svg>
-                  </div>
-                  <span className="gsi-material-button-contents">
-                    {signingIn ? 'Menghubungkan…' : 'Sign in with Google'}
-                  </span>
-                </div>
-              </button>
+                disabled={signingIn}
+                label={signingIn ? 'Menghubungkan…' : 'Sign in with Google'}
+                className="mt-5"
+              />
             </div>
           ) : (
             <div className="space-y-4">
@@ -261,14 +270,26 @@ export const GoogleDriveTemplatePickerModal: React.FC<GoogleDriveTemplatePickerM
                     {driveEmail || 'Akun Google'}
                   </strong>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => void handleDisconnect()}
-                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-200 hover:text-slate-900"
-                >
-                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                  Ganti Akun
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={signingIn}
+                    onClick={() => void handleSwitchAccount()}
+                    className="inline-flex items-center gap-1 rounded bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1E3A5F] border border-slate-300 hover:bg-slate-100 disabled:opacity-60"
+                  >
+                    <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    Ganti Akun
+                  </button>
+                  <button
+                    type="button"
+                    disabled={signingIn}
+                    onClick={() => void handleDisconnect()}
+                    className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-200 hover:text-slate-900"
+                  >
+                    <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                    Putuskan
+                  </button>
+                </div>
               </div>
 
               {/* Filter bar */}
@@ -283,12 +304,12 @@ export const GoogleDriveTemplatePickerModal: React.FC<GoogleDriveTemplatePickerM
                   aria-label="Pilih folder Google Drive"
                   className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800 sm:w-56"
                 >
+                  <option value="">Semua Folder Drive</option>
                   {folders.map((f) => (
                     <option key={f.id} value={f.id}>
                       Folder: {f.name}
                     </option>
                   ))}
-                  <option value="">Semua Folder Drive</option>
                 </select>
 
                 <form
@@ -307,7 +328,11 @@ export const GoogleDriveTemplatePickerModal: React.FC<GoogleDriveTemplatePickerM
                       type="text"
                       value={searchText}
                       onChange={(e) => setSearchText(e.target.value)}
-                      placeholder="Cari nama file gambar…"
+                      placeholder={
+                        isDatabaseMode
+                          ? 'Cari file JSON / Excel / CSV / SQL…'
+                          : 'Cari nama file gambar…'
+                      }
                       className="h-10 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-xs text-slate-900 focus:border-[#1E3A5F] focus:outline-none"
                     />
                   </div>
@@ -341,25 +366,75 @@ export const GoogleDriveTemplatePickerModal: React.FC<GoogleDriveTemplatePickerM
               )}
 
               {loading ? (
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                <div className={isDatabaseMode ? 'space-y-2.5' : 'grid grid-cols-2 gap-3 sm:grid-cols-3'}>
                   {[1, 2, 3, 4, 5, 6].map((n) => (
                     <div
                       key={n}
-                      className="aspect-[16/10] animate-pulse rounded-xl border border-slate-200 bg-slate-100"
+                      className={
+                        isDatabaseMode
+                          ? 'h-14 animate-pulse rounded-xl border border-slate-200 bg-slate-100'
+                          : 'aspect-[16/10] animate-pulse rounded-xl border border-slate-200 bg-slate-100'
+                      }
                     />
                   ))}
                 </div>
               ) : files.length === 0 ? (
                 <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-10 text-center">
-                  <ImageIcon className="h-9 w-9 text-slate-300" aria-hidden="true" />
+                  {isDatabaseMode ? (
+                    <FileSpreadsheet className="h-9 w-9 text-slate-300" aria-hidden="true" />
+                  ) : (
+                    <ImageIcon className="h-9 w-9 text-slate-300" aria-hidden="true" />
+                  )}
                   <p className="mt-2 text-sm font-semibold text-slate-800">
-                    Tidak ada file gambar ditemukan
+                    {isDatabaseMode
+                      ? 'Tidak ada file backup atau spreadsheet ditemukan'
+                      : 'Tidak ada file gambar ditemukan'}
                   </p>
                   <p className="mt-1 max-w-sm text-xs text-slate-500">
-                    {folders.length === 0
-                      ? `Folder "${initialFolderQuery}" tidak ditemukan. Coba pilih "Semua Folder Drive" atau cari nama file langsung.`
-                      : 'Pastikan file contoh sertifikat di folder ini berformat gambar (JPG / PNG / WebP), atau pilih "Semua Folder Drive".'}
+                    {isDatabaseMode
+                      ? 'Pastikan file berformat .json, .sql, .xlsx, .xls, .csv, atau Google Sheets ada di akun Google Drive yang terhubung.'
+                      : folders.length === 0
+                        ? `Folder "${effectiveFolderQuery}" tidak ditemukan. Coba pilih "Semua Folder Drive" atau klik Ganti Akun.`
+                        : 'Pastikan file template di folder ini berformat gambar (JPG / PNG / WebP), atau pilih "Semua Folder Drive".'}
                   </p>
+                </div>
+              ) : isDatabaseMode ? (
+                <div className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white">
+                  {files.map((item) => {
+                    const isBusy = downloadingId === item.id;
+                    const badge = getDatabaseFileExtensionBadge(item.name, item.mimeType);
+                    const modified = formatDriveModifiedDate(item.modifiedTime);
+                    const size = formatFileSize(item.size);
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex flex-col justify-between gap-2.5 p-3 sm:flex-row sm:items-center"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span className="inline-flex h-9 w-12 shrink-0 items-center justify-center rounded-lg bg-[#1E3A5F]/10 font-mono text-[11px] font-bold text-[#1E3A5F]">
+                            {badge}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold text-slate-900" title={item.name}>
+                              {item.name}
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-slate-500">
+                              {[size, modified].filter(Boolean).join(' · ') || 'Google Drive File'}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={downloadingId !== null}
+                          onClick={() => void handlePickFile(item)}
+                          className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#7D0606] px-3.5 text-xs font-semibold text-white hover:bg-[#5C0404] disabled:opacity-60"
+                        >
+                          {isBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                          {isBusy ? 'Mengambil…' : 'Pakai File'}
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">

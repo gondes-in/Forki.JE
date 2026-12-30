@@ -16,6 +16,7 @@ import {
   DEFAULT_IJAZAH_QR_Y,
   getCertificateDimensions,
   getCertificateOrientationFromBg,
+  resolveAllCertificateFieldStyles,
 } from './certificateLayout';
 
 export {
@@ -422,204 +423,193 @@ export async function renderCertificateToCanvas(
   const drawDynamicParticipantText =
     (!isBuiltinIjazah || config.showBuiltinTextOnCustom) && !isDefaultIjazahSheet;
   const drawFullText = (!isImageBg || config.showBuiltinTextOnCustom) && !isDefaultIjazahSheet;
+  const fieldStyles = resolveAllCertificateFieldStyles(config);
+
+  const drawStyledField = (
+    text: string,
+    style: {
+      x: number;
+      y: number;
+      fontSize: number;
+      fontFamily: string;
+      fontWeight?: number;
+      color: string;
+      align?: 'left' | 'center' | 'right';
+      maxWidthPct?: number;
+    },
+    fallbackMaxWidthPct = 60
+  ) => {
+    if (!text) return;
+    const xPos = (canvasWidth * style.x) / 100;
+    const yPos = (canvasHeight * style.y) / 100;
+    const maxWidth = (canvasWidth * (style.maxWidthPct ?? fallbackMaxWidthPct)) / 100;
+    const minPx = Math.max(12, Math.round(style.fontSize * 0.55));
+    const weight = style.fontWeight ?? 700;
+    let px = style.fontSize;
+    ctx.font = `${weight} ${px}px ${style.fontFamily}`;
+    while (ctx.measureText(text).width > maxWidth && px > minPx) {
+      px -= 1;
+      ctx.font = `${weight} ${px}px ${style.fontFamily}`;
+    }
+    ctx.fillStyle = style.color;
+    ctx.textAlign = style.align ?? 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, xPos, yPos, maxWidth);
+  };
 
   if (isDefaultIjazahSheet) {
     const fields = buildIjazahFieldData(participant, config);
-    const drawFittedLeftText = (
-      text: string,
-      x: number,
-      y: number,
-      maxWidth: number,
-      startPx: number,
-      minPx: number,
-      weight: number | string,
-      family: string,
-      color: string
+
+    const erasePrintedInkPreserveWatermark = (
+      xPct: number,
+      yPct: number,
+      wPct: number,
+      hPct: number
     ) => {
-      if (!text) return;
-      let px = startPx;
-      ctx.font = `${weight} ${px}px ${family}`;
-      while (ctx.measureText(text).width > maxWidth && px > minPx) {
-        px -= 1;
-        ctx.font = `${weight} ${px}px ${family}`;
+      const boxX = Math.max(0, Math.floor((canvasWidth * xPct) / 100));
+      const boxY = Math.max(0, Math.floor((canvasHeight * yPct) / 100));
+      const boxW = Math.min(canvasWidth - boxX, Math.ceil((canvasWidth * wPct) / 100));
+      const boxH = Math.min(canvasHeight - boxY, Math.ceil((canvasHeight * hPct) / 100));
+      if (boxW <= 0 || boxH <= 0) return;
+
+      const pad = 10;
+      const sx = Math.max(0, boxX - pad);
+      const sy = Math.max(0, boxY - pad);
+      const ex = Math.min(canvasWidth, boxX + boxW + pad);
+      const ey = Math.min(canvasHeight, boxY + boxH + pad);
+      const sw = ex - sx;
+      const sh = ey - sy;
+
+      const imgData = ctx.getImageData(sx, sy, sw, sh);
+      const src = new Uint8ClampedArray(imgData.data);
+      const out = imgData.data;
+
+      const lumAt = (lx: number, ly: number) => {
+        const idx = (ly * sw + lx) * 4;
+        return (src[idx] + src[idx + 1] + src[idx + 2]) / 3;
+      };
+
+      const innerX0 = boxX - sx;
+      const innerY0 = boxY - sy;
+      const innerX1 = innerX0 + boxW;
+      const innerY1 = innerY0 + boxH;
+
+      const isInk = new Uint8Array(sw * sh);
+      for (let ly = innerY0; ly < innerY1; ly += 1) {
+        for (let lx = innerX0; lx < innerX1; lx += 1) {
+          const lum = lumAt(lx, ly);
+          if (lum < 218) {
+            isInk[ly * sw + lx] = 1;
+            continue;
+          }
+          if (lum < 236) {
+            let nearDark = false;
+            for (let dy = -1; dy <= 1 && !nearDark; dy += 1) {
+              for (let dx = -1; dx <= 1; dx += 1) {
+                const nx = lx + dx;
+                const ny = ly + dy;
+                if (nx >= 0 && nx < sw && ny >= 0 && ny < sh && lumAt(nx, ny) < 195) {
+                  nearDark = true;
+                  break;
+                }
+              }
+            }
+            if (nearDark) {
+              isInk[ly * sw + lx] = 1;
+            }
+          }
+        }
       }
-      ctx.fillStyle = color;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(text, x, y, maxWidth);
-    };
 
-    const drawFittedCenterText = (
-      text: string,
-      centerX: number,
-      y: number,
-      maxWidth: number,
-      startPx: number,
-      minPx: number,
-      weight: number | string,
-      family: string,
-      color: string
-    ) => {
-      if (!text) return;
-      let px = startPx;
-      ctx.font = `${weight} ${px}px ${family}`;
-      while (ctx.measureText(text).width > maxWidth && px > minPx) {
-        px -= 1;
-        ctx.font = `${weight} ${px}px ${family}`;
+      for (let ly = innerY0; ly < innerY1; ly += 1) {
+        for (let lx = innerX0; lx < innerX1; lx += 1) {
+          if (!isInk[ly * sw + lx]) continue;
+
+          let sumR = 0;
+          let sumG = 0;
+          let sumB = 0;
+          let count = 0;
+
+          for (let r = 1; r <= 14 && count === 0; r += 1) {
+            const minX = Math.max(0, lx - r);
+            const maxX = Math.min(sw - 1, lx + r);
+            const minY = Math.max(0, ly - r);
+            const maxY = Math.min(sh - 1, ly + r);
+
+            for (let ny = minY; ny <= maxY; ny += 1) {
+              for (let nx = minX; nx <= maxX; nx += 1) {
+                if (Math.abs(nx - lx) !== r && Math.abs(ny - ly) !== r) continue;
+                const nPos = ny * sw + nx;
+                if (isInk[nPos]) continue;
+                if (lumAt(nx, ny) >= 220) {
+                  const p = nPos * 4;
+                  sumR += src[p];
+                  sumG += src[p + 1];
+                  sumB += src[p + 2];
+                  count += 1;
+                }
+              }
+            }
+          }
+
+          const outIdx = (ly * sw + lx) * 4;
+          if (count > 0) {
+            out[outIdx] = Math.round(sumR / count);
+            out[outIdx + 1] = Math.round(sumG / count);
+            out[outIdx + 2] = Math.round(sumB / count);
+            out[outIdx + 3] = 255;
+          } else {
+            out[outIdx] = 255;
+            out[outIdx + 1] = 255;
+            out[outIdx + 2] = 255;
+            out[outIdx + 3] = 255;
+          }
+        }
       }
-      ctx.fillStyle = color;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(text, centerX, y, maxWidth);
+
+      ctx.putImageData(imgData, sx, sy);
     };
 
-    const maskRect = (xPct: number, yPct: number, wPct: number, hPct: number) => {
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(
-        (canvasWidth * xPct) / 100,
-        (canvasHeight * yPct) / 100,
-        (canvasWidth * wPct) / 100,
-        (canvasHeight * hPct) / 100
-      );
-    };
-
-    const drawLine = (x1Pct: number, x2Pct: number, yPct: number) => {
-      ctx.strokeStyle = '#9CA3AF';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo((canvasWidth * x1Pct) / 100, (canvasHeight * yPct) / 100);
-      ctx.lineTo((canvasWidth * x2Pct) / 100, (canvasHeight * yPct) / 100);
-      ctx.stroke();
-    };
-
-    // 1. Top Certificate Number — mask original left-aligned sample ("68 /071126-JPR/...") and draw centered below emblem
-    maskRect(14.5, 14.7, 38.5, 2.0);
-    if (config.showCertificateNumber && fields.certificateNumber) {
-      drawFittedCenterText(
-        fields.certificateNumber,
-        canvasWidth * 0.5,
-        canvasHeight * 0.168,
-        canvasWidth * 0.7,
-        28,
-        20,
-        800,
-        '"Roboto Slab", "Noto Serif", Georgia, serif',
-        '#111827'
-      );
+    // 1. Top Certificate Number
+    if (fieldStyles.certificateNumber.visible !== false && fields.certificateNumber) {
+      drawStyledField(fields.certificateNumber, fieldStyles.certificateNumber, 65);
     }
 
-    // 2. Biodata Row 1: Nama (colon at 37.06..37.46, value/line at y=56.65..58.63, x=39.05..86.26)
-    maskRect(38.4, 56.3, 48.8, 2.7);
-    drawLine(38.8, 86.3, 58.5);
-    drawFittedLeftText(
-      fields.name || 'NAMA PESERTA',
-      canvasWidth * 0.393,
-      canvasHeight * 0.575,
-      canvasWidth * 0.465,
-      34,
-      22,
-      800,
-      '"Roboto Slab", "Noto Serif", Georgia, serif',
-      '#111827'
-    );
-
-    // 3. Biodata Row 2: Tempat / tgl lahir (colon at 37.06..37.51, value/line at y=60.08..62.10, x=38.83..85.69)
-    maskRect(38.4, 59.8, 48.8, 2.7);
-    drawLine(38.8, 86.3, 62.0);
-    if (fields.ttl) {
-      drawFittedLeftText(
-        fields.ttl,
-        canvasWidth * 0.393,
-        canvasHeight * 0.610,
-        canvasWidth * 0.465,
-        32,
-        22,
-        800,
-        '"Roboto Slab", "Noto Serif", Georgia, serif',
-        '#111827'
-      );
+    // 2. Biodata Row 1: Nama
+    if (fieldStyles.name.visible !== false) {
+      drawStyledField(fields.name || 'NAMA PESERTA', fieldStyles.name, 48);
     }
 
-    // 4. Biodata Row 3: Pengcab (colon at ~37.0..37.5, value/line at y=63.31..65.24, x=38.8..85.18)
-    maskRect(38.4, 63.0, 48.8, 2.7);
-    drawLine(38.8, 86.3, 65.1);
-    if (config.showInstitution && fields.pengcab) {
-      drawFittedLeftText(
-        fields.pengcab,
-        canvasWidth * 0.393,
-        canvasHeight * 0.641,
-        canvasWidth * 0.465,
-        32,
-        22,
-        800,
-        '"Roboto Slab", "Noto Serif", Georgia, serif',
-        '#111827'
-      );
+    // 3. Biodata Row 2: Tempat / tgl lahir
+    if (fieldStyles.ttl.visible !== false && fields.ttl) {
+      drawStyledField(fields.ttl, fieldStyles.ttl, 46);
     }
 
-    // 5. Exam Date & Location ("Telah lulus ujian pada tanggal <examDate> di <examCity>" at y=68.55..70.00)
-    maskRect(46.0, 68.2, 40.4, 2.2);
-    drawLine(46.3, 63.5, 69.9);
-    drawFittedCenterText(
-      fields.examDate,
-      canvasWidth * 0.549,
-      canvasHeight * 0.691,
-      canvasWidth * 0.168,
-      25,
-      18,
-      600,
-      '"Noto Serif", Georgia, serif',
-      '#111827'
-    );
-    ctx.fillStyle = '#1F2937';
-    ctx.font = '500 27px "Noto Serif", Georgia, serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('di', canvasWidth * 0.649, canvasHeight * 0.691);
-    drawLine(66.3, 85.4, 69.9);
-    drawFittedCenterText(
-      fields.examCity,
-      canvasWidth * 0.758,
-      canvasHeight * 0.691,
-      canvasWidth * 0.186,
-      25,
-      18,
-      700,
-      '"Noto Serif", Georgia, serif',
-      '#111827'
-    );
-
-    // 6. Belt & Kyu Rank ("dan berhak menyandang <rank>" — label ends at 47.61, value at 48.92.., y=70.97..72.46)
-    maskRect(48.3, 70.7, 37.5, 2.2);
-    drawLine(48.6, 82.8, 72.3);
-    if ((config.showAward || fields.rank) && fields.rank) {
-      drawFittedLeftText(
-        fields.rank,
-        canvasWidth * 0.491,
-        canvasHeight * 0.715,
-        canvasWidth * 0.332,
-        27,
-        19,
-        700,
-        '"Noto Serif", Georgia, serif',
-        '#111827'
-      );
+    // 4. Biodata Row 3: Pengcab
+    if (fieldStyles.pengcab.visible !== false && fields.pengcab) {
+      drawStyledField(fields.pengcab, fieldStyles.pengcab, 46);
     }
 
-    // 7. Issued Place & Date ("Di keluarkan di <issuedAt>" — "Di keluarkan di" ends at ~59.2, value at 59.69..84.49, y=74.19..75.56)
-    maskRect(59.4, 73.9, 26.8, 2.1);
-    if (fields.issuedAt) {
-      drawFittedLeftText(
-        fields.issuedAt,
-        canvasWidth * 0.598,
-        canvasHeight * 0.749,
-        canvasWidth * 0.258,
-        26,
-        19,
-        500,
-        '"Noto Serif", Georgia, serif',
-        '#111827'
-      );
+    // 5. Exam Date & Location ("Telah lulus ujian pada tanggal ... di ...")
+    // Erase only the baked-in sample ink while preserving the repeating watermark, 'di', and underlines
+    erasePrintedInkPreserveWatermark(46.2, 68.55, 16.6, 1.43);
+    if (fieldStyles.examDate.visible !== false && fields.examDate) {
+      drawStyledField(fields.examDate, fieldStyles.examDate, 16);
+    }
+    erasePrintedInkPreserveWatermark(65.9, 68.55, 19.6, 1.43);
+    if (fieldStyles.examCity.visible !== false && fields.examCity) {
+      drawStyledField(fields.examCity, fieldStyles.examCity, 19);
+    }
+
+    // 6. Belt & Kyu Rank
+    if (fieldStyles.rank.visible !== false && fields.rank) {
+      drawStyledField(fields.rank, fieldStyles.rank, 38);
+    }
+
+    // 7. Issued Place & Date
+    erasePrintedInkPreserveWatermark(59.05, 74.05, 26.2, 1.7);
+    if (fieldStyles.issuedAt.visible !== false && fields.issuedAt) {
+      drawStyledField(fields.issuedAt, fieldStyles.issuedAt, 25.8);
     }
   }
 
@@ -643,33 +633,40 @@ export async function renderCertificateToCanvas(
   ctx.textBaseline = 'middle';
 
   if (drawDynamicParticipantText) {
+    const ijazahFields = buildIjazahFieldData(participant, config);
+    const certNumStyle = fieldStyles.certificateNumber;
+    const nameStyle = fieldStyles.name;
+    const ttlStyle = fieldStyles.ttl;
+    const pengcabStyle = fieldStyles.pengcab;
+    const rankStyle = fieldStyles.rank;
+
     if (drawFullText) {
       const headerTop = config.logoDataUrl ? 344 : 262;
       const effectiveOrganizer = participant.organizer?.trim() || config.organizer.trim();
       if (effectiveOrganizer) {
         ctx.fillStyle = palette.muted;
-        ctx.font = '600 30px "Plus Jakarta Sans", sans-serif';
+        ctx.font = `600 30px ${config.defaultFontFamily || '"Plus Jakarta Sans", sans-serif'}`;
         ctx.fillText(effectiveOrganizer.toUpperCase(), cx, headerTop);
       }
 
       ctx.fillStyle = palette.primary;
-      ctx.font = '700 84px "Playfair Display", Georgia, serif';
+      ctx.font = `700 84px ${config.defaultFontFamily || '"Playfair Display", Georgia, serif'}`;
       ctx.fillText(config.heading.trim() || 'SERTIFIKAT PENGHARGAAN', cx, headerTop + 98);
 
-      const certNumFontSize = config.certificateNumberFontSize ?? 28;
-      const certNumYPos =
-        config.certificateNumberY != null
-          ? (canvasHeight * config.certificateNumberY) / 100
-          : headerTop + 174;
-      if (config.showCertificateNumber && (participant.certificateNumber || participant.barcode)) {
-        ctx.fillStyle = palette.muted;
-        ctx.font = `500 ${certNumFontSize}px "JetBrains Mono", monospace`;
-        ctx.fillText(
-          participant.certificateNumber
-            ? `Nomor: ${participant.certificateNumber}`
-            : `Kode Peserta: ${participant.barcode}`,
-          cx,
-          certNumYPos
+      if (
+        certNumStyle.visible !== false &&
+        (participant.certificateNumber || participant.barcode)
+      ) {
+        const labelText = participant.certificateNumber
+          ? `Nomor: ${participant.certificateNumber}`
+          : `Kode Peserta: ${participant.barcode}`;
+        drawStyledField(
+          labelText,
+          {
+            ...certNumStyle,
+            color: config.fieldStyles?.certificateNumber?.color || palette.muted,
+          },
+          72
         );
       }
 
@@ -681,87 +678,120 @@ export async function renderCertificateToCanvas(
       ctx.stroke();
 
       ctx.fillStyle = palette.muted;
-      ctx.font = '500 34px "Plus Jakarta Sans", sans-serif';
+      ctx.font = `500 34px ${config.defaultFontFamily || '"Plus Jakarta Sans", sans-serif'}`;
       ctx.fillText(
         config.subtitle.trim() || 'Diberikan kepada',
         cx,
-        (canvasHeight * Math.max(25, config.nameY - 8)) / 100
+        (canvasHeight * Math.max(25, nameStyle.y - 8)) / 100
       );
     } else if (
-      config.showCertificateNumber &&
+      certNumStyle.visible !== false &&
       (participant.certificateNumber || participant.barcode)
     ) {
-      const certNumFontSize = config.certificateNumberFontSize ?? 32;
-      const certNumYPercent = config.certificateNumberY ?? Math.max(8, config.nameY - 12);
-      ctx.fillStyle = config.nameColor || '#0F172A';
-      ctx.font = `600 ${certNumFontSize}px "JetBrains Mono", monospace`;
-      ctx.fillText(
-        participant.certificateNumber
-          ? `Nomor: ${participant.certificateNumber}`
-          : `Kode Peserta: ${participant.barcode}`,
-        cx,
-        (canvasHeight * certNumYPercent) / 100
-      );
+      const labelText = participant.certificateNumber
+        ? `Nomor: ${participant.certificateNumber}`
+        : `Kode Peserta: ${participant.barcode}`;
+      drawStyledField(labelText, certNumStyle, 72);
     }
 
     // Participant Name
-    const nameYPos = (canvasHeight * config.nameY) / 100;
-    let effectiveFontSize = config.nameFontSize;
-    const maxNameWidth = canvasWidth - 360;
-    ctx.font = `700 ${effectiveFontSize}px "Playfair Display", Georgia, serif`;
-    while (
-      ctx.measureText(participant.name || 'Nama Peserta').width > maxNameWidth &&
-      effectiveFontSize > 44
-    ) {
-      effectiveFontSize -= 4;
-      ctx.font = `700 ${effectiveFontSize}px "Playfair Display", Georgia, serif`;
-    }
-    ctx.fillStyle = isImageBg ? config.nameColor : palette.nameDefault;
-    ctx.fillText(participant.name || 'Nama Peserta', cx, nameYPos);
+    if (nameStyle.visible !== false) {
+      const resolvedNameStyle = {
+        ...nameStyle,
+        color: isImageBg || config.fieldStyles?.name?.color ? nameStyle.color : palette.nameDefault,
+      };
+      drawStyledField(participant.name || 'Nama Peserta', resolvedNameStyle, 82);
 
-    if (!isImageBg) {
-      const measuredName = Math.min(
-        maxNameWidth,
-        ctx.measureText(participant.name || 'Nama Peserta').width + 120
+      if (!isImageBg) {
+        const nameXPos = (canvasWidth * resolvedNameStyle.x) / 100;
+        const nameYPos = (canvasHeight * resolvedNameStyle.y) / 100;
+        ctx.font = `${resolvedNameStyle.fontWeight ?? 700} ${resolvedNameStyle.fontSize}px ${resolvedNameStyle.fontFamily}`;
+        const measuredName = Math.min(
+          canvasWidth - 360,
+          ctx.measureText(participant.name || 'Nama Peserta').width + 120
+        );
+        ctx.strokeStyle = palette.rule;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(
+          nameXPos - Math.max(360, measuredName / 2),
+          nameYPos + resolvedNameStyle.fontSize * 0.62
+        );
+        ctx.lineTo(
+          nameXPos + Math.max(360, measuredName / 2),
+          nameYPos + resolvedNameStyle.fontSize * 0.62
+        );
+        ctx.stroke();
+      }
+    }
+
+    // Optional TTL on custom/builtin themes
+    if (ttlStyle.visible && participant.ttl) {
+      drawStyledField(participant.ttl, ttlStyle, 72);
+    }
+
+    // Institution / Pengcab
+    if (pengcabStyle.visible !== false && participant.institution) {
+      drawStyledField(
+        participant.institution,
+        {
+          ...pengcabStyle,
+          color:
+            isImageBg || config.fieldStyles?.pengcab?.color
+              ? pengcabStyle.color
+              : palette.muted,
+        },
+        76
       );
-      ctx.strokeStyle = palette.rule;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(cx - Math.max(360, measuredName / 2), nameYPos + effectiveFontSize * 0.62);
-      ctx.lineTo(cx + Math.max(360, measuredName / 2), nameYPos + effectiveFontSize * 0.62);
-      ctx.stroke();
     }
 
-    // Institution
-    if (config.showInstitution && participant.institution) {
-      const instYPos = (canvasHeight * config.institutionY) / 100;
-      ctx.fillStyle = isImageBg ? config.nameColor : palette.muted;
-      ctx.font = '600 36px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(participant.institution, cx, instYPos);
+    // Award & Category (Rank / Sabuk)
+    const detailYPos = (canvasHeight * rankStyle.y) / 100;
+    const rankXPos = (canvasWidth * rankStyle.x) / 100;
+    if (rankStyle.visible !== false && participant.award) {
+      drawStyledField(
+        participant.award,
+        {
+          ...rankStyle,
+          color:
+            isImageBg || config.fieldStyles?.rank?.color ? rankStyle.color : palette.primary,
+        },
+        78
+      );
     }
 
-    // Award & Category
-    const detailYPos = (canvasHeight * config.detailY) / 100;
-    if (config.showAward && participant.award) {
-      ctx.fillStyle = isImageBg ? config.nameColor : palette.primary;
-      ctx.font = '700 44px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(participant.award, cx, detailYPos);
+    // Optional extra Ijazah-style fields when enabled on custom templates
+    if (fieldStyles.examDate.visible && ijazahFields.examDate) {
+      drawStyledField(ijazahFields.examDate, fieldStyles.examDate, 50);
     }
+    if (fieldStyles.examCity.visible && ijazahFields.examCity) {
+      drawStyledField(ijazahFields.examCity, fieldStyles.examCity, 36);
+    }
+    if (fieldStyles.issuedAt.visible && ijazahFields.issuedAt) {
+      drawStyledField(ijazahFields.issuedAt, fieldStyles.issuedAt, 56);
+    }
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
 
     if (drawFullText) {
-      const descStart = config.showAward && participant.award ? detailYPos + 64 : detailYPos;
+      const descStart = rankStyle.visible !== false && participant.award ? detailYPos + 64 : detailYPos;
       const effectiveEventName = participant.eventName?.trim() || config.eventName.trim();
       const categoryText = participant.category ? ` pada cabang ${participant.category}` : '';
       const fullBody = `${config.bodyPrefix.trim()} ${effectiveEventName}${categoryText}`.trim();
       ctx.fillStyle = palette.muted;
-      ctx.font = '400 32px "Plus Jakarta Sans", sans-serif';
+      ctx.font = `400 32px ${config.defaultFontFamily || '"Plus Jakarta Sans", sans-serif'}`;
       drawWrappedText(ctx, fullBody, cx, descStart, Math.min(1720, canvasWidth - 320), 48);
-    } else if (participant.category) {
-      const catY = config.showAward && participant.award ? detailYPos + 54 : detailYPos;
-      ctx.fillStyle = config.nameColor || palette.muted;
-      ctx.font = '500 32px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(participant.category, cx, catY);
+    } else if (participant.category && rankStyle.visible !== false) {
+      const catY = participant.award ? detailYPos + 54 : detailYPos;
+      ctx.fillStyle = rankStyle.color || palette.muted;
+      ctx.textAlign = rankStyle.align ?? 'center';
+      ctx.font = `500 ${Math.max(18, Math.round(rankStyle.fontSize * 0.72))}px ${rankStyle.fontFamily}`;
+      ctx.fillText(participant.category, rankXPos, catY);
     }
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
 
     // Signatories
     if (drawFullText) {

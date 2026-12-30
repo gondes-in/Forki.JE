@@ -8,6 +8,170 @@ export const FORKI_CARD_TEMPLATE_URL = '/assets/forki-card-template-clean.jpg';
 export const FORKI_CARD_WIDTH = 1600;
 export const FORKI_CARD_HEIGHT = 1011;
 
+let cachedCleanCardTemplatePromise: Promise<string> | null = null;
+
+/**
+ * Menghasilkan gambar template depan KTA kosong (1600x1011) tanpa contoh data atlet bawaan,
+ * sehingga slot Foto, NAMA, ID, T.T.L, ALAMAT, PERGURUAN, dan MASA BERLAKU tampil bersih.
+ */
+export async function renderCleanMemberCardTemplateToPng(
+  frontTemplateUrl?: string | null
+): Promise<string> {
+  if (frontTemplateUrl) return frontTemplateUrl;
+  if (cachedCleanCardTemplatePromise) return cachedCleanCardTemplatePromise;
+
+  cachedCleanCardTemplatePromise = (async () => {
+    const width = FORKI_CARD_WIDTH;
+    const height = FORKI_CARD_HEIGHT;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return FORKI_CARD_TEMPLATE_URL;
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, height);
+
+    try {
+      const templateImg = await loadImage(FORKI_CARD_TEMPLATE_URL);
+      ctx.drawImage(templateImg, 0, 0, width, height);
+    } catch {
+      ctx.fillStyle = '#5C0404';
+      ctx.fillRect(0, 0, width, 240);
+      ctx.fillRect(0, 934, width, 77);
+    }
+
+    // Panel data merah marun polos (menutup contoh nama/ID/TTL/alamat/perguruan)
+    const panelX = 472;
+    const panelY = 402;
+    const panelW = 1055;
+    const panelH = 439;
+    const panelR = 44;
+    const panelGrad = ctx.createLinearGradient(panelX, 0, panelX + panelW, 0);
+    panelGrad.addColorStop(0, '#600100');
+    panelGrad.addColorStop(0.36, '#780001');
+    panelGrad.addColorStop(0.75, '#8E0000');
+    panelGrad.addColorStop(1, '#990100');
+
+    ctx.fillStyle = panelGrad;
+    ctx.beginPath();
+    ctx.moveTo(panelX, panelY);
+    ctx.lineTo(panelX + panelW - panelR, panelY);
+    ctx.quadraticCurveTo(panelX + panelW, panelY, panelX + panelW, panelY + panelR);
+    ctx.lineTo(panelX + panelW, panelY + panelH - panelR);
+    ctx.quadraticCurveTo(
+      panelX + panelW,
+      panelY + panelH,
+      panelX + panelW - panelR,
+      panelY + panelH
+    );
+    ctx.lineTo(panelX, panelY + panelH);
+    ctx.closePath();
+    ctx.fill();
+
+    // Bingkai foto kosong
+    const outerX = 38;
+    const outerY = 328;
+    const outerW = 444;
+    const outerH = 548;
+    const outerR = 56;
+    const border = 14;
+    ctx.fillStyle = '#7E0100';
+    ctx.beginPath();
+    ctx.roundRect(outerX, outerY, outerW, outerH, outerR);
+    ctx.fill();
+
+    const innerX = outerX + border;
+    const innerY = outerY + border;
+    const innerW = outerW - border * 2;
+    const innerH = outerH - border * 2;
+    const innerR = outerR - border;
+    ctx.fillStyle = '#F1F5F9';
+    ctx.beginPath();
+    ctx.roundRect(innerX, innerY, innerW, innerH, innerR);
+    ctx.fill();
+
+    const iconSize = 144;
+    const gap = 10;
+    const textH = 26;
+    const totalH = iconSize + gap + textH;
+    const topY = innerY + (innerH - totalH) / 2;
+    const scale = iconSize / 24;
+    const iconLeft = innerX + (innerW - iconSize) / 2;
+
+    ctx.save();
+    ctx.translate(iconLeft, topY);
+    ctx.scale(scale, scale);
+    ctx.strokeStyle = '#94A3B8';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.arc(12, 8, 5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(12, 21, 8, Math.PI, 0, false);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = '#64748B';
+    ctx.font = '700 25px "Plus Jakarta Sans", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText('FOTO ANGGOTA', innerX + innerW / 2, topY + iconSize + gap);
+
+    // Label kolom kosong tanpa contoh data
+    const labels = ['NAMA', 'ID', 'T.T.L', 'ALAMAT', 'PERGURUAN'];
+    const rowCentersY = [456, 533, 610, 687, 761];
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '700 35px "Plus Jakarta Sans", Arial, sans-serif';
+    labels.forEach((label, idx) => {
+      const cy = rowCentersY[idx];
+      ctx.fillText(label, 502, cy);
+      ctx.fillText(':', 768, cy);
+    });
+
+    // Strip footer MASA BERLAKU kosong
+    const footGrad = ctx.createLinearGradient(8, 0, 740, 0);
+    footGrad.addColorStop(0, '#4A0001');
+    footGrad.addColorStop(0.26, '#570000');
+    footGrad.addColorStop(0.6, '#5F0001');
+    footGrad.addColorStop(1, '#630100');
+    ctx.fillStyle = footGrad;
+    ctx.fillRect(8, 944, 730, 56);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '700 32px "Plus Jakarta Sans", Arial, sans-serif';
+    ctx.fillText('MASA BERLAKU  :', 20, 971);
+
+    return canvas.toDataURL('image/png');
+  })();
+
+  return cachedCleanCardTemplatePromise;
+}
+
+export function useCleanMemberCardTemplateUrl(frontTemplateUrl?: string | null): string {
+  const [resolved, setResolved] = useState<string>(frontTemplateUrl || '');
+
+  useEffect(() => {
+    if (frontTemplateUrl) {
+      setResolved(frontTemplateUrl);
+      return;
+    }
+    let cancelled = false;
+    void renderCleanMemberCardTemplateToPng(null).then((url) => {
+      if (!cancelled) setResolved(url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [frontTemplateUrl]);
+
+  return resolved || frontTemplateUrl || FORKI_CARD_TEMPLATE_URL;
+}
+
 interface ForkiMemberCardProps {
   member: ForkiMember;
   frontTemplateUrl?: string | null;

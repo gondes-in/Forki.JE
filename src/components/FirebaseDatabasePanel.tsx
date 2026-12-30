@@ -3,12 +3,14 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
+  CloudUpload,
   Copy,
   Database,
   Download,
   FileCode2,
   FileSpreadsheet,
   FileText,
+  FolderOpen,
   FolderPlus,
   Loader2,
   Shield,
@@ -41,7 +43,14 @@ import {
   buildSupabaseConfigJsonTemplate,
 } from '../lib/runtimeConfig';
 import { parseSpreadsheetFile } from '../lib/spreadsheetParser';
+import { useGoogleDriveSession } from '../lib/useGoogleDriveSession';
 import { triggerXlsxDownload } from '../lib/xlsxExporter';
+import { GoogleDriveAccountModal } from './GoogleDriveAccountModal';
+import { GoogleDriveTemplatePickerModal } from './GoogleDriveTemplatePickerModal';
+import {
+  GoogleDriveUploadConfirmModal,
+  type DriveUploadOption,
+} from './GoogleDriveUploadConfirmModal';
 
 interface FirebaseDatabasePanelProps {
   onStatusMessage: (msg: string) => void;
@@ -68,6 +77,10 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const driveSession = useGoogleDriveSession();
+  const [driveAccountModalOpen, setDriveAccountModalOpen] = useState(false);
+  const [driveImportPickerOpen, setDriveImportPickerOpen] = useState(false);
+  const [driveUploadModalOpen, setDriveUploadModalOpen] = useState(false);
 
   const activeEmail = auth?.currentUser?.email || (supabaseActive ? 'admin (Supabase)' : '-');
   const activeDbLabel = supabaseActive
@@ -104,15 +117,15 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
 
   const handleCopySql = async () => {
     try {
-      const resp = await fetch('./schema.sql', { cache: 'no-store' });
-      if (!resp.ok) throw new Error('File schema.sql tidak ditemukan.');
+      const resp = await fetch('./SKRIP_DATABASE_SUPABASE_SHINDOKA.txt', { cache: 'no-store' });
+      if (!resp.ok) throw new Error('File skrip SQL tidak ditemukan.');
       const sql = await resp.text();
       await navigator.clipboard.writeText(sql);
       setCopiedSql(true);
-      onStatusMessage('Skrip schema.sql berhasil disalin ke clipboard.');
+      onStatusMessage('Skrip SQL lengkap (.txt) berhasil disalin ke clipboard.');
       setTimeout(() => setCopiedSql(false), 2000);
     } catch {
-      setErrorMsg('Gagal menyalin schema.sql. Gunakan tombol Unduh schema.sql.');
+      setErrorMsg('Gagal menyalin skrip SQL. Gunakan tombol Unduh Skrip Lengkap (.txt).');
     }
   };
 
@@ -134,7 +147,7 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
 
   const handleCopyDbInfo = async () => {
     const info = [
-      `Aplikasi: FORKI JEPARA`,
+      `Aplikasi: SHINDOKA`,
       `Mode Backend: ${supabaseActive ? 'Supabase (SQL)' : 'Firebase Firestore'}`,
       `${supabaseActive ? 'Supabase URL' : 'Project ID'}: ${activeDbLabel}`,
       `Database: ${activeDbId}`,
@@ -227,9 +240,7 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
     }
   };
 
-  const handleSelectBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const processSelectedBackupFile = async (file: File) => {
     setErrorMsg(null);
     setSuccessMsg(null);
     setParsedBackup(null);
@@ -288,9 +299,58 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
       setErrorMsg(
         err instanceof Error ? err.message : 'Gagal membaca file backup JSON / CSV / Excel.'
       );
-    } finally {
-      e.target.value = '';
     }
+  };
+
+  const handleSelectBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await processSelectedBackupFile(file);
+  };
+
+  const buildDriveBackupOptions = (): DriveUploadOption[] => {
+    const dateStr = new Date().toISOString().slice(0, 10);
+    return [
+      {
+        id: 'json',
+        label: 'Backup (.JSON)',
+        filename: `ForkiJE_Backup_${dateStr}.json`,
+        mimeType: 'application/json',
+        buildBlob: async () => {
+          const members = await exportForkiDatabaseMembers({ includePhotos });
+          const payload = buildForkiBackupPayload(members, {
+            projectId: activeDbLabel,
+            databaseId: activeDbId,
+          });
+          return new Blob([JSON.stringify(payload, null, 2)], {
+            type: 'application/json;charset=utf-8',
+          });
+        },
+      },
+      {
+        id: 'xlsx',
+        label: 'Excel (.xlsx)',
+        filename: `ForkiJE_Anggota_${dateStr}.xlsx`,
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        buildBlob: async () => {
+          const bytes = await exportForkiMembersXlsx();
+          return new Blob([new Uint8Array(bytes)], {
+            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          });
+        },
+      },
+      {
+        id: 'csv',
+        label: 'CSV (.csv)',
+        filename: `ForkiJE_Anggota_${dateStr}.csv`,
+        mimeType: 'text/csv',
+        buildBlob: async () => {
+          const csv = await exportForkiMembersCsv();
+          return new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8' });
+        },
+      },
+    ];
   };
 
   const handleRunImport = async () => {
@@ -346,9 +406,9 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
             </h2>
           </div>
           <p className="mt-1 text-sm text-slate-600">
-            Unduh paket siap pakai lengkap dengan <code className="font-mono">schema.sql</code>,{' '}
-            <code className="font-mono">config.json</code>, dan panduan PDF agar siapa pun bisa
-            memasang FORKI JEPARA menggunakan akun Supabase &amp; Cloudflare Pages masing-masing.
+            Unduh paket siap pakai lengkap dengan <code className="font-mono">schema_shindoka_ijazah.sql</code>,{' '}
+            <code className="font-mono">schema.sql</code>, <code className="font-mono">config.json</code>, dan panduan PDF agar siapa pun bisa
+            memasang SHINDOKA menggunakan akun Supabase &amp; Vercel/Cloudflare Pages masing-masing.
           </p>
         </div>
 
@@ -441,30 +501,46 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
 
         <div className="flex flex-wrap gap-2 border-t border-[#1E3A5F]/15 pt-4">
           <a
-            href="./schema.sql"
-            download="schema.sql"
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3.5 text-xs font-semibold text-white hover:bg-[#162C49] whitespace-nowrap"
+            href="./SKRIP_DATABASE_SUPABASE_SHINDOKA.txt"
+            download="SKRIP_DATABASE_SUPABASE_SHINDOKA.txt"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#7D0606] px-3.5 text-xs font-semibold text-white hover:bg-[#5C0404] whitespace-nowrap"
           >
             <Database className="h-3.5 w-3.5" aria-hidden="true" />
-            Unduh schema.sql
+            Unduh Skrip SQL Lengkap (.txt)
           </a>
           <button
             type="button"
             onClick={() => void handleCopySql()}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3.5 text-xs font-semibold text-white hover:bg-[#162C49] whitespace-nowrap"
           >
             {copiedSql ? (
               <>
-                <Check className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                <Check className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
                 SQL Tersalin
               </>
             ) : (
               <>
                 <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                Salin schema.sql
+                Salin Semua SQL (.txt)
               </>
             )}
           </button>
+          <a
+            href="./schema_shindoka_ijazah.sql"
+            download="schema_shindoka_ijazah.sql"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+          >
+            <Database className="h-3.5 w-3.5 text-[#7D0606]" aria-hidden="true" />
+            Unduh schema_shindoka_ijazah.sql
+          </a>
+          <a
+            href="./schema.sql"
+            download="schema.sql"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+          >
+            <Database className="h-3.5 w-3.5 text-[#1E3A5F]" aria-hidden="true" />
+            Unduh schema.sql
+          </a>
           <button
             type="button"
             onClick={handleDownloadSupabaseConfig}
@@ -513,6 +589,29 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
         </p>
       </div>
 
+      {/* Google Drive Account Bar */}
+      <div className="flex flex-col justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 px-4 py-3 sm:flex-row sm:items-center">
+        <div className="min-w-0">
+          <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+            <FolderOpen className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
+            Integrasi Akun Gmail / Google Drive
+          </p>
+          <p className="mt-0.5 truncate text-xs text-slate-600">
+            {driveSession
+              ? `Terhubung sebagai ${driveSession.email || 'Akun Google'} · siap ambil data & unggah backup.`
+              : 'Belum terhubung. Login dengan akun Google agar mudah mengambil file data atau menyimpan backup ke Drive.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setDriveAccountModalOpen(true)}
+          className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3.5 text-xs font-semibold text-white hover:bg-[#162C49] whitespace-nowrap"
+        >
+          <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+          {driveSession ? 'Ganti Akun Google' : 'Login Google Drive'}
+        </button>
+      </div>
+
       {/* Backup & Import (JSON / CSV / Excel) */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="flex flex-col justify-between gap-4 rounded-lg border border-slate-200 p-4">
@@ -536,38 +635,49 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
             </label>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="space-y-2">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={() => void handleExportJson()}
+                className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
+              >
+                {exporting ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
+                )}
+                {exportProgress && exportProgress.total > 0
+                  ? `Foto ${exportProgress.done}/${exportProgress.total}…`
+                  : 'Backup (.JSON)'}
+              </button>
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={() => void handleExportXlsx()}
+                className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-emerald-700/30 bg-emerald-50 px-3 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-60 whitespace-nowrap"
+              >
+                <FileSpreadsheet className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                Excel (.xlsx)
+              </button>
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={() => void handleExportCsv()}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
+              >
+                CSV
+              </button>
+            </div>
             <button
               type="button"
               disabled={exporting}
-              onClick={() => void handleExportJson()}
-              className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
+              onClick={() => setDriveUploadModalOpen(true)}
+              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-[#1E3A5F]/30 bg-[#1E3A5F]/8 px-3.5 text-xs font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F]/15 disabled:opacity-60 whitespace-nowrap"
             >
-              {exporting ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <Download className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
-              )}
-              {exportProgress && exportProgress.total > 0
-                ? `Foto ${exportProgress.done}/${exportProgress.total}…`
-                : 'Backup (.JSON)'}
-            </button>
-            <button
-              type="button"
-              disabled={exporting}
-              onClick={() => void handleExportXlsx()}
-              className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-emerald-700/30 bg-emerald-50 px-3 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-60 whitespace-nowrap"
-            >
-              <FileSpreadsheet className="h-4 w-4 text-emerald-700" aria-hidden="true" />
-              Excel (.xlsx)
-            </button>
-            <button
-              type="button"
-              disabled={exporting}
-              onClick={() => void handleExportCsv()}
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
-            >
-              CSV
+              <CloudUpload className="h-4 w-4" aria-hidden="true" />
+              Simpan Backup ke Google Drive
             </button>
           </div>
         </div>
@@ -661,17 +771,26 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
               type="button"
               disabled={importing}
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
+              className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
             >
               <Upload className="h-4 w-4 text-[#7D0606]" aria-hidden="true" />
-              {parsedBackup ? 'Ganti File Impor' : 'Pilih JSON / SQL / Excel / CSV'}
+              {parsedBackup ? 'Ganti File Lokal' : 'Pilih JSON / SQL / Excel / CSV'}
+            </button>
+            <button
+              type="button"
+              disabled={importing}
+              onClick={() => setDriveImportPickerOpen(true)}
+              className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-[#1E3A5F]/30 bg-[#1E3A5F]/8 px-3.5 text-xs font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F]/15 disabled:opacity-60 whitespace-nowrap"
+            >
+              <FolderOpen className="h-4 w-4" aria-hidden="true" />
+              Ambil dari Google Drive
             </button>
             {parsedBackup && (
               <button
                 type="button"
                 disabled={importing}
                 onClick={() => void handleRunImport()}
-                className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg bg-[#7D0606] px-4 text-xs font-semibold text-white hover:bg-[#5C0404] disabled:opacity-60"
+                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#7D0606] px-4 text-xs font-semibold text-white hover:bg-[#5C0404] disabled:opacity-60"
               >
                 {importing && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                 Mulai Impor Data
@@ -701,6 +820,36 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
             Buat Ruang Acara Baru
           </button>
         </div>
+      )}
+      {driveAccountModalOpen && (
+        <GoogleDriveAccountModal
+          onClose={() => setDriveAccountModalOpen(false)}
+          onStatusMessage={(msg) => onStatusMessage(msg)}
+        />
+      )}
+
+      {driveImportPickerOpen && (
+        <GoogleDriveTemplatePickerModal
+          title="Ambil File Backup / Data dari Google Drive"
+          targetLabel="Impor Database Anggota (JSON / SQL / Excel / CSV / Sheets)"
+          fileCategory="database"
+          onSelectFile={processSelectedBackupFile}
+          onClose={() => setDriveImportPickerOpen(false)}
+        />
+      )}
+
+      {driveUploadModalOpen && (
+        <GoogleDriveUploadConfirmModal
+          title="Simpan Backup Database ke Google Drive?"
+          description="File cadangan data anggota akan diunggah ke folder Forki.JE pada akun Google Drive aktif Anda."
+          options={buildDriveBackupOptions()}
+          onSuccess={(uploaded) => {
+            const msg = `File "${uploaded.name}" berhasil disimpan ke Google Drive (${uploaded.folderName}).`;
+            setSuccessMsg(msg);
+            onStatusMessage(msg);
+          }}
+          onClose={() => setDriveUploadModalOpen(false)}
+        />
       )}
     </section>
   );

@@ -13,6 +13,12 @@ export const SmoothScrollProvider: React.FC<{ children: React.ReactNode }> = ({ 
       wheelMultiplier: 0.95,
       touchMultiplier: 1.4,
       prevent: (node) => {
+        if (
+          document.body?.dataset?.certDragging === 'true' ||
+          document.body?.dataset?.certScrollLock === 'true'
+        ) {
+          return true;
+        }
         if (!(node instanceof Element)) return false;
         return Boolean(
           node.closest(

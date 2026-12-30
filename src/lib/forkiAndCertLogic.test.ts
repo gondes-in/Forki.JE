@@ -19,7 +19,12 @@ import {
 import { buildCertificatesXlsxBytes } from './xlsxExporter';
 import { buildForkiRecapSummary } from './forkiReportSummary';
 import { computeQrLogoLayout, generateQrWithLogoDataUrl } from './qrWithLogo';
-import { buildBatchCertificatesPdfFilename } from './certificateRenderer';
+import { buildBatchCertificatesPdfFilename, DEFAULT_CERT_CONFIG } from './certificateRenderer';
+import {
+  CERT_FONT_OPTIONS,
+  resolveAllCertificateFieldStyles,
+  resolveCertificateFieldStyle,
+} from './certificateLayout';
 import type { ForkiMember, Participant } from '../types';
 
 test('parseForkiValidUntilDate parses Indonesian, numeric, and Month-Year formats', () => {
@@ -361,4 +366,55 @@ test('buildBatchCertificatesPdfFilename sanitizes event slug and embeds particip
     buildBatchCertificatesPdfFilename('', 0),
     'Semua_Sertifikat_FORKI_JEPARA_0_Peserta_A4.pdf'
   );
+});
+
+test('resolveCertificateFieldStyle & CERT_FONT_OPTIONS support free X/Y coordinates and font overrides across themes', () => {
+  assert.ok(CERT_FONT_OPTIONS.length >= 6);
+  const ijazahStyles = resolveAllCertificateFieldStyles(DEFAULT_CERT_CONFIG);
+  assert.equal(ijazahStyles.name.x, 39.2);
+  assert.equal(ijazahStyles.name.y, 58.1);
+  assert.equal(ijazahStyles.ttl.y, 61.2);
+  assert.equal(ijazahStyles.pengcab.y, 64.4);
+  assert.equal(ijazahStyles.ttl.visible, true);
+
+  const customIjazah = resolveCertificateFieldStyle(
+    {
+      ...DEFAULT_CERT_CONFIG,
+      defaultFontFamily: '"Montserrat", sans-serif',
+      fieldStyles: {
+        ttl: {
+          x: 42.5,
+          y: 63.0,
+          fontSize: 30,
+          fontFamily: '"Great Vibes", cursive',
+          fontWeight: 600,
+          color: '#7D0606',
+          align: 'center',
+          visible: true,
+        },
+      },
+    },
+    'ttl'
+  );
+  assert.equal(customIjazah.x, 42.5);
+  assert.equal(customIjazah.y, 63);
+  assert.equal(customIjazah.fontFamily, '"Great Vibes", cursive');
+  assert.equal(customIjazah.color, '#7D0606');
+  assert.equal(customIjazah.align, 'center');
+
+  const fallbackFontName = resolveCertificateFieldStyle(
+    {
+      ...DEFAULT_CERT_CONFIG,
+      defaultFontFamily: '"Montserrat", sans-serif',
+    },
+    'name'
+  );
+  assert.equal(fallbackFontName.fontFamily, '"Montserrat", sans-serif');
+
+  const klasikStyles = resolveAllCertificateFieldStyles({
+    ...DEFAULT_CERT_CONFIG,
+    theme: 'klasik',
+  });
+  assert.equal(klasikStyles.name.x, 50);
+  assert.equal(klasikStyles.name.align, 'center');
 });

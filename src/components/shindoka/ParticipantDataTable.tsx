@@ -1,0 +1,545 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  CheckSquare,
+  CloudDownload,
+  CloudUpload,
+  Download,
+  Edit3,
+  Eye,
+  FileSpreadsheet,
+  Search,
+  Square,
+  Upload,
+} from 'lucide-react';
+import type { ShindokaParticipant } from '../../types/shindoka';
+import {
+  downloadSampleShindokaExcel,
+  parseUploadedSpreadsheetFiles,
+} from '../../lib/shindokaSpreadsheet';
+
+interface ParticipantDataTableProps {
+  participants: ShindokaParticipant[];
+  onReplaceParticipants: (rows: ShindokaParticipant[], sourceInfo: string) => void;
+  onUpdateParticipant: (id: string, patch: Partial<ShindokaParticipant>) => void;
+  onToggleSelect: (id: string) => void;
+  onToggleSelectFiltered: (filteredIds: string[], selectAll: boolean) => void;
+  onSyncToSupabase: (rowsToSync: ShindokaParticipant[]) => Promise<void>;
+  onLoadFromSupabase: () => Promise<void>;
+  onPreviewParticipant: (participant: ShindokaParticipant) => void;
+  isAdminLoggedIn: boolean;
+  onOpenAdminLogin: () => void;
+  syncingSupabase: boolean;
+}
+
+const PAGE_SIZE = 25;
+
+export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
+  participants,
+  onReplaceParticipants,
+  onUpdateParticipant,
+  onToggleSelect,
+  onToggleSelectFiltered,
+  onSyncToSupabase,
+  onLoadFromSupabase,
+  onPreviewParticipant,
+  isAdminLoggedIn,
+  onOpenAdminLogin,
+  syncingSupabase,
+}) => {
+  const [search, setSearch] = useState('');
+  const [pengcabFilter, setPengcabFilter] = useState('');
+  const [sabukFilter, setSabukFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftFotoUrl, setDraftFotoUrl] = useState('');
+  const [draftPdfUrl, setDraftPdfUrl] = useState('');
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const pengcabOptions = useMemo(() => {
+    const set = new Set<string>();
+    participants.forEach((p) => {
+      if (p.pengcab) set.add(p.pengcab);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [participants]);
+
+  const sabukOptions = useMemo(() => {
+    const set = new Set<string>();
+    participants.forEach((p) => {
+      if (p.tingkatSabuk) set.add(p.tingkatSabuk);
+      else if (p.sabuk) set.add(p.sabuk);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [participants]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return participants.filter((p) => {
+      if (pengcabFilter && p.pengcab !== pengcabFilter) return false;
+      const sabukLabel = p.tingkatSabuk || p.sabuk;
+      if (sabukFilter && sabukLabel !== sabukFilter) return false;
+      if (!q) return true;
+      return (
+        p.nama.toLowerCase().includes(q) ||
+        p.nomorIjazah.toLowerCase().includes(q) ||
+        p.qrKey.toLowerCase().includes(q)
+      );
+    });
+  }, [participants, search, pengcabFilter, sabukFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageRows = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filtered.slice(start, start + PAGE_SIZE);
+  }, [filtered, safePage]);
+
+  const selectedParticipants = useMemo(
+    () => participants.filter((p) => p.selected),
+    [participants]
+  );
+
+  const allFilteredSelected =
+    filtered.length > 0 && filtered.every((p) => Boolean(p.selected));
+
+  const handleFilesSelected = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setUploadError(null);
+    setUploadStatus('Membaca seluruh sheet Excel / file CSV...');
+    try {
+      const result = await parseUploadedSpreadsheetFiles(Array.from(files));
+      if (result.participants.length === 0) {
+        setUploadError('Tidak ada baris peserta valid yang ditemukan pada file tersebut.');
+        setUploadStatus(null);
+        return;
+      }
+      const summary = `${result.participants.length} peserta dimuat dari ${result.sheetNames.length} sheet/file (${result.sheetNames.join(', ')})`;
+      onReplaceParticipants(result.participants, summary);
+      setUploadStatus(summary);
+      setPage(1);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Gagal membaca file Excel/CSV.');
+      setUploadStatus(null);
+    }
+  };
+
+  const openQuickEdit = (row: ShindokaParticipant) => {
+    setEditingId(row.id);
+    setDraftFotoUrl(row.fotoDriveUrl);
+    setDraftPdfUrl(row.pdfDriveUrl);
+  };
+
+  const saveQuickEdit = (id: string) => {
+    onUpdateParticipant(id, {
+      fotoDriveUrl: draftFotoUrl.trim(),
+      pdfDriveUrl: draftPdfUrl.trim(),
+    });
+    setEditingId(null);
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Panel Impor Excel & Multi-CSV */}
+      <div className="rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6">
+        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-bold text-neutral-950">
+              <FileSpreadsheet className="h-4 w-4 text-red-800" />
+              Impor Data Peserta Excel (.xlsx / .xls) &amp; Multi-CSV
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-neutral-600">
+              Seluruh sheet di dalam berkas Excel otomatis digabungkan menjadi satu tabel peserta, atau pilih beberapa berkas <code className="font-mono">.csv</code> sekaligus.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept=".xlsx,.xls,.xlsm,.csv"
+              className="hidden"
+              onChange={(e) => {
+                void handleFilesSelected(e.target.files);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0F1114] px-4 text-xs font-semibold text-white hover:bg-neutral-800 whitespace-nowrap"
+            >
+              <Upload className="h-4 w-4" />
+              Unggah Excel / CSV
+            </button>
+            <button
+              type="button"
+              onClick={downloadSampleShindokaExcel}
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-4 text-xs font-semibold text-neutral-800 hover:border-neutral-400 hover:bg-neutral-50 whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Contoh Format Excel
+            </button>
+          </div>
+        </div>
+
+        {uploadStatus && (
+          <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50/80 px-4 py-2.5 text-xs font-medium text-emerald-950">
+            {uploadStatus}
+          </div>
+        )}
+        {uploadError && (
+          <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-900">
+            {uploadError}
+          </div>
+        )}
+      </div>
+
+      {/* Filter, Sinkronisasi Supabase & Tabel */}
+      <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        <div className="flex flex-col gap-3 border-b border-neutral-200 p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-1 flex-wrap items-center gap-2.5">
+            <div className="relative min-w-[220px] flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Cari Nama, Nomor Ijazah, atau qr_key..."
+                className="h-10 w-full rounded-lg border border-neutral-300 bg-white pl-9 pr-3 text-xs text-neutral-950 focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
+              />
+            </div>
+
+            <select
+              value={pengcabFilter}
+              onChange={(e) => {
+                setPengcabFilter(e.target.value);
+                setPage(1);
+              }}
+              className="h-10 rounded-lg border border-neutral-300 bg-white px-3 text-xs font-medium text-neutral-800"
+            >
+              <option value="">Semua Pengcab</option>
+              {pengcabOptions.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={sabukFilter}
+              onChange={(e) => {
+                setSabukFilter(e.target.value);
+                setPage(1);
+              }}
+              className="h-10 rounded-lg border border-neutral-300 bg-white px-3 text-xs font-medium text-neutral-800"
+            >
+              <option value="">Semua Sabuk</option>
+              {sabukOptions.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void onLoadFromSupabase()}
+              disabled={syncingSupabase}
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3.5 text-xs font-semibold text-neutral-800 hover:border-neutral-400 hover:bg-neutral-50 disabled:opacity-50 whitespace-nowrap"
+            >
+              <CloudDownload className="h-3.5 w-3.5" />
+              Muat Supabase
+            </button>
+
+            {isAdminLoggedIn ? (
+              <button
+                type="button"
+                disabled={syncingSupabase || participants.length === 0}
+                onClick={() =>
+                  void onSyncToSupabase(
+                    selectedParticipants.length > 0 ? selectedParticipants : filtered
+                  )
+                }
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-red-800 px-4 text-xs font-semibold text-white hover:bg-red-900 disabled:opacity-50 whitespace-nowrap"
+              >
+                <CloudUpload className="h-3.5 w-3.5" />
+                {syncingSupabase
+                  ? 'Menyinkronkan...'
+                  : selectedParticipants.length > 0
+                    ? `Sinkronkan (${selectedParticipants.length})`
+                    : `Sinkronkan (${filtered.length})`}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenAdminLogin}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-red-800 px-4 text-xs font-semibold text-white hover:bg-red-900 whitespace-nowrap"
+              >
+                <CloudUpload className="h-3.5 w-3.5" />
+                Login Supabase untuk Sinkron
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Ringkasan Hitungan */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-100 bg-neutral-50/70 px-5 py-2.5 text-xs text-neutral-600">
+          <div className="flex flex-wrap items-center gap-2.5 tabular-nums">
+            <span>
+              Total: <strong className="font-semibold text-neutral-950">{participants.length}</strong>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              Ditampilkan: <strong className="font-semibold text-neutral-950">{filtered.length}</strong>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              Dicentang: <strong className="font-semibold text-red-800">{selectedParticipants.length}</strong>
+            </span>
+          </div>
+          {filtered.length > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                onToggleSelectFiltered(
+                  filtered.map((r) => r.id),
+                  !allFilteredSelected
+                )
+              }
+              className="text-xs font-semibold text-neutral-700 hover:text-neutral-950"
+            >
+              {allFilteredSelected ? 'Batal Centang Semua' : `Centang Semua (${filtered.length})`}
+            </button>
+          )}
+        </div>
+
+        {/* Tabel Responsif */}
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[960px] border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-neutral-200 bg-neutral-50/80 text-[11px] font-semibold tracking-wide text-neutral-500">
+                <th className="w-10 px-3 py-3 text-center">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onToggleSelectFiltered(
+                        filtered.map((r) => r.id),
+                        !allFilteredSelected
+                      )
+                    }
+                    aria-label="Pilih semua baris terfilter"
+                  >
+                    {allFilteredSelected ? (
+                      <CheckSquare className="h-4 w-4 text-red-800" />
+                    ) : (
+                      <Square className="h-4 w-4 text-neutral-400" />
+                    )}
+                  </button>
+                </th>
+                <th className="px-3 py-3">No</th>
+                <th className="px-3 py-3">Nomor Ijazah &amp; QR Key</th>
+                <th className="px-3 py-3">Nama Peserta</th>
+                <th className="px-3 py-3">Pengcab</th>
+                <th className="px-3 py-3">Tingkat Sabuk</th>
+                <th className="px-3 py-3">Tautan Google Drive</th>
+                <th className="px-3 py-3 text-right">Aksi</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-neutral-100">
+              {pageRows.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="px-4 py-12 text-center text-sm text-neutral-500">
+                    Belum ada data peserta. Unggah file Excel (.xlsx/.xls) atau CSV untuk memulai.
+                  </td>
+                </tr>
+              ) : (
+                pageRows.map((row) => {
+                  const isEditing = editingId === row.id;
+                  return (
+                    <React.Fragment key={row.id}>
+                      <tr className="hover:bg-neutral-50/80">
+                        <td className="px-3 py-2.5 text-center">
+                          <button
+                            type="button"
+                            onClick={() => onToggleSelect(row.id)}
+                            aria-label={`Centang ${row.nama}`}
+                          >
+                            {row.selected ? (
+                              <CheckSquare className="h-4 w-4 text-red-800" />
+                            ) : (
+                              <Square className="h-4 w-4 text-neutral-400" />
+                            )}
+                          </button>
+                        </td>
+                        <td className="px-3 py-2.5 font-mono tabular-nums text-neutral-600">
+                          {row.no}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <div className="font-mono text-[11px] font-semibold text-neutral-950">
+                            {row.nomorIjazah || '-'}
+                          </div>
+                          <div className="font-mono text-[10px] text-neutral-500">
+                            {row.qrKey}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <div className="font-semibold text-[#0F1114]">{row.nama}</div>
+                          <div className="text-[11px] text-neutral-500">{row.ttl || '-'}</div>
+                        </td>
+                        <td className="px-3 py-2.5 text-neutral-700">{row.pengcab || '-'}</td>
+                        <td className="px-3 py-2.5 font-semibold text-neutral-900">
+                          {row.tingkatSabuk || row.sabuk || '-'}
+                        </td>
+                        <td className="px-3 py-2.5 text-[11px]">
+                          <div className="flex flex-col gap-0.5">
+                            <span
+                              className={
+                                row.fotoDriveUrl
+                                  ? 'font-medium text-emerald-800'
+                                  : 'text-neutral-400'
+                              }
+                            >
+                              Foto: {row.fotoDriveUrl ? 'Terpasang' : 'Kosong'}
+                            </span>
+                            <span
+                              className={
+                                row.pdfDriveUrl
+                                  ? 'font-medium text-emerald-800'
+                                  : 'text-neutral-400'
+                              }
+                            >
+                              PDF:{' '}
+                              {row.pdfDriveUrl ? (
+                                <a
+                                  href={row.pdfDriveUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="underline hover:text-emerald-950"
+                                >
+                                  Terpasang
+                                </a>
+                              ) : (
+                                'Belum ada'
+                              )}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                isEditing ? setEditingId(null) : openQuickEdit(row)
+                              }
+                              className="inline-flex h-8 items-center gap-1 rounded-md border border-neutral-300 bg-white px-2.5 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-100"
+                            >
+                              <Edit3 className="h-3 w-3" />
+                              Link
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onPreviewParticipant(row)}
+                              className="inline-flex h-8 items-center gap-1 rounded-md bg-[#0F1114] px-3 text-[11px] font-semibold text-white hover:bg-neutral-800"
+                            >
+                              <Eye className="h-3 w-3" />
+                              Preview
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+
+                      {isEditing && (
+                        <tr className="bg-[#F8F8F6]">
+                          <td colSpan={8} className="px-4 py-3.5">
+                            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                              <div>
+                                <label className="mb-1 block text-[11px] font-semibold text-neutral-700">
+                                  Link Foto Google Drive (foto_drive_url)
+                                </label>
+                                <input
+                                  type="url"
+                                  value={draftFotoUrl}
+                                  onChange={(e) => setDraftFotoUrl(e.target.value)}
+                                  placeholder="https://drive.google.com/file/d/.../view"
+                                  className="h-9 w-full rounded-lg border border-neutral-300 bg-white px-3 font-mono text-xs text-neutral-950 focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
+                                />
+                              </div>
+                              <div>
+                                <label className="mb-1 block text-[11px] font-semibold text-neutral-700">
+                                  Link Sertifikat PDF Google Drive (pdf_drive_url)
+                                </label>
+                                <input
+                                  type="url"
+                                  value={draftPdfUrl}
+                                  onChange={(e) => setDraftPdfUrl(e.target.value)}
+                                  placeholder="https://drive.google.com/file/d/.../view"
+                                  className="h-9 w-full rounded-lg border border-neutral-300 bg-white px-3 font-mono text-xs text-neutral-950 focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
+                                />
+                              </div>
+                            </div>
+                            <div className="mt-3 flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setEditingId(null)}
+                                className="h-8 rounded-lg border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-700 hover:bg-neutral-50"
+                              >
+                                Batal
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => saveQuickEdit(row.id)}
+                                className="h-8 rounded-lg bg-red-800 px-3.5 text-xs font-semibold text-white hover:bg-red-900"
+                              >
+                                Simpan Link Baris
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Paginasi */}
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between border-t border-neutral-200 px-5 py-3 text-xs">
+            <span className="tabular-nums text-neutral-600">
+              Halaman {safePage} dari {totalPages}
+            </span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="h-8 rounded-lg border border-neutral-300 bg-white px-3 font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-40"
+              >
+                Sebelumnya
+              </button>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="h-8 rounded-lg border border-neutral-300 bg-white px-3 font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-40"
+              >
+                Berikutnya
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

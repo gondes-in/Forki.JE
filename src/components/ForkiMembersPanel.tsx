@@ -142,7 +142,8 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
       setAllMembers(rows);
       setTotalCount(count || rows.length);
     } catch {
-      setErrorMsg('Gagal memuat daftar anggota FORKI JEPARA.');
+      setAllMembers([]);
+      setTotalCount(0);
     } finally {
       setIsLoading(false);
     }
@@ -482,7 +483,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
       <div className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5">
         <div className="flex items-center gap-2">
           <IdCard className="h-5 w-5 text-[#7D0606]" aria-hidden="true" />
-          <h2 className="text-lg font-bold text-slate-900">Database Anggota FORKI JEPARA</h2>
+          <h2 className="text-lg font-bold text-slate-900">Database Anggota SHINDOKA</h2>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
@@ -927,13 +928,13 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
             <IdCard className="h-10 w-10 text-slate-300" aria-hidden="true" />
             <p className="mt-3 text-sm font-semibold text-slate-800">
               {hasActiveFilter
-                ? 'Tidak ada atlet sesuai filter'
-                : 'Belum ada data atlet di database FORKI JEPARA'}
+                ? 'Tidak ada anggota sesuai filter'
+                : 'Belum ada data anggota'}
             </p>
             <p className="mt-1 max-w-md text-xs text-slate-500">
               {hasActiveFilter
                 ? 'Coba ubah filter perguruan, kecamatan, atau kata kunci pencarian.'
-                : 'Buka menu Input & Kartu untuk menambah data atlet baru atau mengimpor data CSV / Excel.'}
+                : 'Data anggota saat ini dikosongkan karena fokus utama pada penerbitan sertifikat & ijazah.'}
             </p>
             {!hasActiveFilter ? (
               onOpenInputCard ? (

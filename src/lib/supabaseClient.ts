@@ -14,7 +14,12 @@ let activeConfig: RuntimeSupabaseConfig | null = null;
 // Session token is held strictly in JS memory (never persisted to localStorage/sessionStorage).
 let sessionToken: string | null = null;
 let currentAdmin: SupabaseAdminSessionUser | null = null;
+let externalAuthTokenProvider: (() => Promise<string | null>) | null = null;
 const listeners = new Set<SessionListener>();
+
+export function setExternalAuthTokenProvider(provider: (() => Promise<string | null>) | null): void {
+  externalAuthTokenProvider = provider;
+}
 
 function notifyListeners(): void {
   for (const listener of listeners) {
@@ -172,9 +177,20 @@ export async function callSupabaseRpc<T>(
     );
   }
   const url = `${baseUrl}/rest/v1/rpc/${encodeURIComponent(functionName)}`;
+  const headers = buildSupabaseRpcHeaders(activeConfig.supabaseAnonKey);
+  if (externalAuthTokenProvider) {
+    try {
+      const jwt = await externalAuthTokenProvider();
+      if (jwt) {
+        headers.Authorization = `Bearer ${jwt}`;
+      }
+    } catch {
+      // ignore token lookup errors and continue with default headers
+    }
+  }
   const response = await fetch(url, {
     method: 'POST',
-    headers: buildSupabaseRpcHeaders(activeConfig.supabaseAnonKey),
+    headers,
     body: JSON.stringify(params),
   });
 
@@ -275,4 +291,17 @@ export function requireSupabaseAdminToken(): string {
     throw new Error('Silakan masuk sebagai Admin terlebih dahulu.');
   }
   return sessionToken;
+}
+
+/**
+ * Returns the legacy RPC admin session token when available, or an empty string
+ * when a verified Supabase Auth JWT session is active (validated server-side via auth.jwt()).
+ */
+export async function resolveSupabaseAdminToken(): Promise<string> {
+  if (sessionToken) return sessionToken;
+  if (externalAuthTokenProvider) {
+    const jwt = await externalAuthTokenProvider().catch(() => null);
+    if (jwt) return '';
+  }
+  throw new Error('Silakan masuk terlebih dahulu menggunakan akun leptop.b480@gmail.com.');
 }

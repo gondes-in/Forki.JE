@@ -1,0 +1,15 @@
+<svg width="64" height="64" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <clipPath id="inner-shitoryu-clip">
+      <circle cx="100" cy="100" r="56" />
+    </clipPath>
+  </defs>
+  <circle cx="100" cy="100" r="95" fill="#FFFFFF" stroke="#D90B0B" stroke-width="8" />
+  <circle cx="100" cy="100" r="68" fill="#FFFFFF" stroke="#D90B0B" stroke-width="13" />
+  <g clip-path="url(#inner-shitoryu-clip)">
+    <rect x="74" y="40" width="13" height="120" fill="#D90B0B" />
+    <rect x="113" y="40" width="13" height="120" fill="#D90B0B" />
+    <rect x="40" y="93.5" width="37" height="13" fill="#D90B0B" />
+    <rect x="123" y="93.5" width="37" height="13" fill="#D90B0B" />
+  </g>
+</svg>

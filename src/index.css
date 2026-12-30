@@ -2,13 +2,13 @@
 
 @theme {
   --font-sans: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
-  --font-serif: "Archivo", system-ui, sans-serif;
-  --font-display: "Archivo", system-ui, sans-serif;
+  --font-serif: "Noto Serif", Georgia, serif;
+  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
   --font-brand: "Noto Serif", "Times New Roman", Times, Georgia, serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
-/* Official FORKI JEPARA metallic gold wordmark matched to the black & gold shield logo */
+/* Legacy FORKI metallic gold wordmark (tetap dijaga untuk kompatibilitas modul) */
 .forki-wordmark {
   background-image: linear-gradient(180deg, #b88200 0%, #8f6000 55%, #5e3d00 100%);
   -webkit-background-clip: text;
@@ -28,7 +28,7 @@
 @layer base {
   body {
     font-family: var(--font-sans);
-    background-color: #ffffff;
+    background-color: #f8f8f6;
     color: #0f1114;
   }
 

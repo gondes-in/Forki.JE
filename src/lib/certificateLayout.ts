@@ -1,4 +1,10 @@
-import type { CertificateConfig, CertificateThemeId, Participant } from '../types';
+import type {
+  CertificateConfig,
+  CertificateFieldKey,
+  CertificateFieldStyle,
+  CertificateThemeId,
+  Participant,
+} from '../types';
 
 export type CertificateOrientation = 'portrait' | 'landscape';
 
@@ -8,15 +14,426 @@ export const CERT_HEIGHT = 1754;
 export const CERT_PORTRAIT_WIDTH = 1754;
 export const CERT_PORTRAIT_HEIGHT = 2480;
 
-export const DEFAULT_CERTIFICATE_TEMPLATE_URL = '/assets/aistudio/Sertifikat_d541b38d.jpg';
+export const DEFAULT_CERTIFICATE_TEMPLATE_URL =
+  '/assets/aistudio/Ijazah_Karate_Shindoka_Jawa_Tengah_ed2b23cc.png';
 
-export const DEFAULT_IJAZAH_QR_X = 50;
+export const DEFAULT_IJAZAH_QR_X = 52.4;
 export const DEFAULT_IJAZAH_QR_Y = 85;
 export const DEFAULT_IJAZAH_QR_SIZE = 180;
 
 export const DEFAULT_LANDSCAPE_QR_X = 10;
 export const DEFAULT_LANDSCAPE_QR_Y = 82;
 export const DEFAULT_LANDSCAPE_QR_SIZE = 170;
+
+export interface CertFontOption {
+  id: string;
+  label: string;
+  family: string;
+  category: string;
+}
+
+export const CERT_FONT_OPTIONS: CertFontOption[] = [
+  {
+    id: 'roboto-slab',
+    label: 'Roboto Slab (Ijazah Resmi)',
+    family: '"Roboto Slab", "Noto Serif", Georgia, serif',
+    category: 'Serif Resmi',
+  },
+  {
+    id: 'noto-serif',
+    label: 'Noto Serif (Klasik Formal)',
+    family: '"Noto Serif", Georgia, serif',
+    category: 'Serif Resmi',
+  },
+  {
+    id: 'playfair',
+    label: 'Playfair Display (Elegan)',
+    family: '"Playfair Display", Georgia, serif',
+    category: 'Serif Elegan',
+  },
+  {
+    id: 'cormorant',
+    label: 'Cormorant Garamond (Sertifikat)',
+    family: '"Cormorant Garamond", Georgia, serif',
+    category: 'Serif Elegan',
+  },
+  {
+    id: 'jakarta-sans',
+    label: 'Plus Jakarta Sans (Modern)',
+    family: '"Plus Jakarta Sans", "IBM Plex Sans", sans-serif',
+    category: 'Sans Modern',
+  },
+  {
+    id: 'montserrat',
+    label: 'Montserrat (Tegas & Bersih)',
+    family: '"Montserrat", "Plus Jakarta Sans", sans-serif',
+    category: 'Sans Modern',
+  },
+  {
+    id: 'great-vibes',
+    label: 'Great Vibes (Kaligrafi)',
+    family: '"Great Vibes", "Playfair Display", cursive',
+    category: 'Kaligrafi',
+  },
+  {
+    id: 'jetbrains-mono',
+    label: 'JetBrains Mono (Nomor / Kode)',
+    family: '"JetBrains Mono", "IBM Plex Mono", monospace',
+    category: 'Monospace',
+  },
+  {
+    id: 'times-new-roman',
+    label: 'Times New Roman (Standar)',
+    family: '"Times New Roman", Times, serif',
+    category: 'Serif Standar',
+  },
+  {
+    id: 'arial',
+    label: 'Arial / Helvetica (Standar)',
+    family: 'Arial, Helvetica, sans-serif',
+    category: 'Sans Standar',
+  },
+];
+
+export const CERTIFICATE_FIELD_ORDER: CertificateFieldKey[] = [
+  'certificateNumber',
+  'name',
+  'ttl',
+  'pengcab',
+  'examDate',
+  'examCity',
+  'rank',
+  'issuedAt',
+];
+
+export const CERTIFICATE_FIELD_META: Record<
+  CertificateFieldKey,
+  { label: string; shortLabel: string }
+> = {
+  certificateNumber: { label: 'Nomor Ijazah / Sertifikat', shortLabel: 'Nomor' },
+  name: { label: 'Nama Peserta', shortLabel: 'Nama' },
+  ttl: { label: 'Tempat / Tanggal Lahir', shortLabel: 'TTL' },
+  pengcab: { label: 'Pengcab / Perguruan', shortLabel: 'Pengcab' },
+  examDate: { label: 'Tanggal Ujian', shortLabel: 'Tgl Ujian' },
+  examCity: { label: 'Kota / Lokasi Ujian', shortLabel: 'Kota Ujian' },
+  rank: { label: 'Sabuk & Kyu / Predikat', shortLabel: 'Sabuk / Kyu' },
+  issuedAt: { label: 'Dikeluarkan di / Tanggal Terbit', shortLabel: 'Dikeluarkan' },
+};
+
+export const DEFAULT_IJAZAH_FIELD_STYLES: Record<CertificateFieldKey, CertificateFieldStyle> = {
+  certificateNumber: {
+    x: 50,
+    y: 35,
+    fontSize: 24,
+    fontFamily: '"Roboto Slab", "Noto Serif", Georgia, serif',
+    fontWeight: 700,
+    color: '#111827',
+    align: 'center',
+    maxWidthPct: 65,
+    visible: true,
+  },
+  name: {
+    x: 39.2,
+    y: 58.1,
+    fontSize: 34,
+    fontFamily: '"Roboto Slab", "Noto Serif", Georgia, serif',
+    fontWeight: 800,
+    color: '#111827',
+    align: 'left',
+    maxWidthPct: 48,
+    visible: true,
+  },
+  ttl: {
+    x: 39.2,
+    y: 61.2,
+    fontSize: 32,
+    fontFamily: '"Roboto Slab", "Noto Serif", Georgia, serif',
+    fontWeight: 800,
+    color: '#111827',
+    align: 'left',
+    maxWidthPct: 46,
+    visible: true,
+  },
+  pengcab: {
+    x: 39.2,
+    y: 64.4,
+    fontSize: 32,
+    fontFamily: '"Roboto Slab", "Noto Serif", Georgia, serif',
+    fontWeight: 800,
+    color: '#111827',
+    align: 'left',
+    maxWidthPct: 46,
+    visible: true,
+  },
+  examDate: {
+    x: 54.5,
+    y: 69.2,
+    fontSize: 25,
+    fontFamily: '"Noto Serif", Georgia, serif',
+    fontWeight: 600,
+    color: '#111827',
+    align: 'center',
+    maxWidthPct: 16,
+    visible: true,
+  },
+  examCity: {
+    x: 75.7,
+    y: 69.2,
+    fontSize: 25,
+    fontFamily: '"Noto Serif", Georgia, serif',
+    fontWeight: 700,
+    color: '#111827',
+    align: 'center',
+    maxWidthPct: 19,
+    visible: true,
+  },
+  rank: {
+    x: 46.5,
+    y: 71.5,
+    fontSize: 27,
+    fontFamily: '"Noto Serif", Georgia, serif',
+    fontWeight: 700,
+    color: '#111827',
+    align: 'left',
+    maxWidthPct: 38,
+    visible: true,
+  },
+  issuedAt: {
+    x: 59.4,
+    y: 74.9,
+    fontSize: 26,
+    fontFamily: '"Noto Serif", Georgia, serif',
+    fontWeight: 600,
+    color: '#111827',
+    align: 'left',
+    maxWidthPct: 25.8,
+    visible: true,
+  },
+};
+
+export function getDefaultCertificateFieldStyle(
+  config: Pick<
+    CertificateConfig,
+    | 'theme'
+    | 'customBgDataUrl'
+    | 'showCertificateNumber'
+    | 'showInstitution'
+    | 'showAward'
+    | 'nameY'
+    | 'nameFontSize'
+    | 'nameColor'
+    | 'certificateNumberY'
+    | 'certificateNumberFontSize'
+    | 'institutionY'
+    | 'detailY'
+    | 'defaultFontFamily'
+  >,
+  fieldKey: CertificateFieldKey
+): CertificateFieldStyle {
+  const isBuiltinIjazahSheet = config.theme === 'ijazah' && !config.customBgDataUrl;
+  const fallbackFamily = config.defaultFontFamily?.trim() || '';
+
+  if (isBuiltinIjazahSheet) {
+    const base = DEFAULT_IJAZAH_FIELD_STYLES[fieldKey];
+    let visible = base.visible !== false;
+    if (fieldKey === 'certificateNumber') visible = config.showCertificateNumber;
+    if (fieldKey === 'pengcab') visible = config.showInstitution;
+    return {
+      ...base,
+      fontFamily: fallbackFamily || base.fontFamily,
+      visible,
+    };
+  }
+
+  const textColor = config.nameColor || '#0F172A';
+  const nameY = Number.isFinite(Number(config.nameY)) ? Number(config.nameY) : 57;
+  const instY = Number.isFinite(Number(config.institutionY)) ? Number(config.institutionY) : 64;
+  const detailY = Number.isFinite(Number(config.detailY)) ? Number(config.detailY) : 71;
+  const certY = Number.isFinite(Number(config.certificateNumberY))
+    ? Number(config.certificateNumberY)
+    : Math.max(8, nameY - 12);
+
+  switch (fieldKey) {
+    case 'certificateNumber':
+      return {
+        x: 50,
+        y: certY,
+        fontSize: config.certificateNumberFontSize ?? 32,
+        fontFamily: fallbackFamily || '"JetBrains Mono", "IBM Plex Mono", monospace',
+        fontWeight: 600,
+        color: textColor,
+        align: 'center',
+        maxWidthPct: 72,
+        visible: config.showCertificateNumber,
+      };
+    case 'name':
+      return {
+        x: 50,
+        y: nameY,
+        fontSize: config.nameFontSize || 56,
+        fontFamily: fallbackFamily || '"Playfair Display", Georgia, serif',
+        fontWeight: 700,
+        color: textColor,
+        align: 'center',
+        maxWidthPct: 82,
+        visible: true,
+      };
+    case 'ttl':
+      return {
+        x: 50,
+        y: Math.min(86, nameY + 6),
+        fontSize: 32,
+        fontFamily: fallbackFamily || '"Plus Jakarta Sans", "IBM Plex Sans", sans-serif',
+        fontWeight: 500,
+        color: textColor,
+        align: 'center',
+        maxWidthPct: 72,
+        visible: false,
+      };
+    case 'pengcab':
+      return {
+        x: 50,
+        y: instY,
+        fontSize: 36,
+        fontFamily: fallbackFamily || '"Plus Jakarta Sans", "IBM Plex Sans", sans-serif',
+        fontWeight: 600,
+        color: textColor,
+        align: 'center',
+        maxWidthPct: 76,
+        visible: config.showInstitution,
+      };
+    case 'rank':
+      return {
+        x: 50,
+        y: detailY,
+        fontSize: 44,
+        fontFamily: fallbackFamily || '"Plus Jakarta Sans", "IBM Plex Sans", sans-serif',
+        fontWeight: 700,
+        color: textColor,
+        align: 'center',
+        maxWidthPct: 78,
+        visible: config.showAward,
+      };
+    case 'examDate':
+      return {
+        x: 50,
+        y: 78,
+        fontSize: 28,
+        fontFamily: fallbackFamily || '"Plus Jakarta Sans", "IBM Plex Sans", sans-serif',
+        fontWeight: 500,
+        color: textColor,
+        align: 'center',
+        maxWidthPct: 50,
+        visible: false,
+      };
+    case 'examCity':
+      return {
+        x: 68,
+        y: 78,
+        fontSize: 28,
+        fontFamily: fallbackFamily || '"Plus Jakarta Sans", "IBM Plex Sans", sans-serif',
+        fontWeight: 600,
+        color: textColor,
+        align: 'center',
+        maxWidthPct: 30,
+        visible: false,
+      };
+    case 'issuedAt':
+      return {
+        x: 50,
+        y: 83,
+        fontSize: 28,
+        fontFamily: fallbackFamily || '"Plus Jakarta Sans", "IBM Plex Sans", sans-serif',
+        fontWeight: 500,
+        color: textColor,
+        align: 'center',
+        maxWidthPct: 56,
+        visible: false,
+      };
+  }
+}
+
+export function resolveCertificateFieldStyle(
+  config: Pick<
+    CertificateConfig,
+    | 'theme'
+    | 'customBgDataUrl'
+    | 'showCertificateNumber'
+    | 'showInstitution'
+    | 'showAward'
+    | 'nameY'
+    | 'nameFontSize'
+    | 'nameColor'
+    | 'certificateNumberY'
+    | 'certificateNumberFontSize'
+    | 'institutionY'
+    | 'detailY'
+    | 'defaultFontFamily'
+    | 'fieldStyles'
+  >,
+  fieldKey: CertificateFieldKey
+): CertificateFieldStyle {
+  const base = getDefaultCertificateFieldStyle(config, fieldKey);
+  const override = config.fieldStyles?.[fieldKey];
+  if (!override) return base;
+
+  const clampPct = (v: unknown, fallback: number, min = 0, max = 100) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+  };
+  const clampPx = (v: unknown, fallback: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(12, Math.min(200, Math.round(n))) : fallback;
+  };
+
+  let visible = override.visible ?? base.visible ?? true;
+  if (fieldKey === 'certificateNumber') {
+    visible = config.showCertificateNumber && override.visible !== false;
+  } else if (fieldKey === 'pengcab') {
+    visible = config.showInstitution && override.visible !== false;
+  } else if (fieldKey === 'rank' && !(config.theme === 'ijazah' && !config.customBgDataUrl)) {
+    visible = config.showAward && override.visible !== false;
+  }
+
+  return {
+    x: clampPct(override.x, base.x),
+    y: clampPct(override.y, base.y),
+    fontSize: clampPx(override.fontSize, base.fontSize),
+    fontFamily:
+      typeof override.fontFamily === 'string' && override.fontFamily.trim()
+        ? override.fontFamily.trim()
+        : base.fontFamily,
+    fontWeight:
+      Number.isFinite(Number(override.fontWeight)) && Number(override.fontWeight) >= 300
+        ? Number(override.fontWeight)
+        : base.fontWeight ?? 700,
+    color:
+      typeof override.color === 'string' && override.color.trim()
+        ? override.color.trim()
+        : base.color,
+    align:
+      override.align === 'left' || override.align === 'center' || override.align === 'right'
+        ? override.align
+        : base.align ?? 'left',
+    maxWidthPct: clampPct(override.maxWidthPct, base.maxWidthPct ?? 60, 10, 96),
+    visible,
+  };
+}
+
+export function resolveAllCertificateFieldStyles(
+  config: CertificateConfig
+): Record<CertificateFieldKey, CertificateFieldStyle> {
+  return {
+    certificateNumber: resolveCertificateFieldStyle(config, 'certificateNumber'),
+    name: resolveCertificateFieldStyle(config, 'name'),
+    ttl: resolveCertificateFieldStyle(config, 'ttl'),
+    pengcab: resolveCertificateFieldStyle(config, 'pengcab'),
+    examDate: resolveCertificateFieldStyle(config, 'examDate'),
+    examCity: resolveCertificateFieldStyle(config, 'examCity'),
+    rank: resolveCertificateFieldStyle(config, 'rank'),
+    issuedAt: resolveCertificateFieldStyle(config, 'issuedAt'),
+  };
+}
 
 export function getCertificateDimensions(orientation: CertificateOrientation): {
   width: number;
@@ -189,4 +606,69 @@ export function buildIjazahFieldData(
     rank,
     issuedAt,
   };
+}
+
+export function extractPersistableCertificateSettings(
+  config: CertificateConfig
+): Omit<
+  CertificateConfig,
+  'customBgDataUrl' | 'customBgBackDataUrl' | 'logoDataUrl' | 'signature1DataUrl' | 'signature2DataUrl'
+> {
+  const orderedFieldStyles: Partial<Record<CertificateFieldKey, CertificateFieldStyle>> = {};
+  let hasFieldStyles = false;
+
+  if (config.fieldStyles) {
+    for (const key of CERTIFICATE_FIELD_ORDER) {
+      const style = config.fieldStyles[key];
+      if (!style) continue;
+      orderedFieldStyles[key] = {
+        x: Math.round(Number(style.x) * 10) / 10,
+        y: Math.round(Number(style.y) * 10) / 10,
+        fontSize: Math.round(Number(style.fontSize)),
+        fontFamily: String(style.fontFamily || ''),
+        fontWeight: style.fontWeight ?? 700,
+        color: String(style.color || '#111827'),
+        align: style.align ?? 'left',
+        maxWidthPct: style.maxWidthPct,
+        visible: style.visible !== false,
+      };
+      hasFieldStyles = true;
+    }
+  }
+
+  return {
+    theme: config.theme,
+    eventName: String(config.eventName ?? ''),
+    organizer: String(config.organizer ?? ''),
+    heading: String(config.heading ?? ''),
+    subtitle: String(config.subtitle ?? ''),
+    bodyPrefix: String(config.bodyPrefix ?? ''),
+    cityAndDate: String(config.cityAndDate ?? ''),
+    signatory1Name: String(config.signatory1Name ?? ''),
+    signatory1Title: String(config.signatory1Title ?? ''),
+    signatory2Name: String(config.signatory2Name ?? ''),
+    signatory2Title: String(config.signatory2Title ?? ''),
+    showQrCode: Boolean(config.showQrCode),
+    showCertificateNumber: Boolean(config.showCertificateNumber),
+    showInstitution: Boolean(config.showInstitution),
+    showAward: Boolean(config.showAward),
+    showBuiltinTextOnCustom: Boolean(config.showBuiltinTextOnCustom),
+    nameY: Math.round(Number(config.nameY) * 10) / 10,
+    nameFontSize: Math.round(Number(config.nameFontSize)),
+    nameColor: String(config.nameColor ?? '#0F172A'),
+    certificateNumberY: Math.round(Number(config.certificateNumberY ?? 16) * 10) / 10,
+    certificateNumberFontSize: Math.round(Number(config.certificateNumberFontSize ?? 28)),
+    institutionY: Math.round(Number(config.institutionY) * 10) / 10,
+    detailY: Math.round(Number(config.detailY) * 10) / 10,
+    qrSize: Math.round(Number(config.qrSize)),
+    qrX: Math.round(Number(config.qrX) * 10) / 10,
+    qrY: Math.round(Number(config.qrY) * 10) / 10,
+    defaultFontFamily: config.defaultFontFamily?.trim() || undefined,
+    fieldStyles: hasFieldStyles ? orderedFieldStyles : undefined,
+    hasCustomBg: Boolean(config.hasCustomBg || config.customBgDataUrl),
+  };
+}
+
+export function serializeCertificateSettings(config: CertificateConfig): string {
+  return JSON.stringify(extractPersistableCertificateSettings(config));
 }

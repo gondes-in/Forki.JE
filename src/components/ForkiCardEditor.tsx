@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ClipboardPaste,
   FileSpreadsheet,
+  FolderOpen,
   Loader2,
   Plus,
   RotateCcw,
@@ -44,8 +45,13 @@ import { loadOrientedPhotoDataUrl } from '../lib/imageCompress';
 import { parseSpreadsheetFile } from '../lib/spreadsheetParser';
 import { triggerXlsxDownload } from '../lib/xlsxExporter';
 import { setForkiMemberPhotoCache } from './ForkiMemberAvatar';
-import { FORKI_CARD_TEMPLATE_URL, ForkiMemberCard } from './ForkiMemberCard';
+import {
+  FORKI_CARD_TEMPLATE_URL,
+  ForkiMemberCard,
+  useCleanMemberCardTemplateUrl,
+} from './ForkiMemberCard';
 import { ForkiPhotoCropModal } from './ForkiPhotoCropModal';
+import { GoogleDriveTemplatePickerModal } from './GoogleDriveTemplatePickerModal';
 
 interface ForkiCardEditorProps {
   isAdmin: boolean;
@@ -102,7 +108,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
   backTemplateUrl,
   onStatusMessage,
 }) => {
-  const [draft, setDraft] = useState<ForkiMemberInput>(DEFAULT_DRAFT);
+  const [draft, setDraft] = useState<ForkiMemberInput>(EMPTY_DRAFT);
   const [lookupInput, setLookupInput] = useState('');
   const [loadingLookup, setLoadingLookup] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -122,6 +128,8 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
   const [pasteText, setPasteText] = useState('');
   const [pasteError, setPasteError] = useState<string | null>(null);
   const [cardResetNonce, setCardResetNonce] = useState(0);
+  const cleanFrontTemplateUrl = useCleanMemberCardTemplateUrl(frontTemplateUrl);
+  const [driveImportOpen, setDriveImportOpen] = useState(false);
 
   const previewMember = useMemo<ForkiMember>(() => {
     const cleanId = draft.memberId.trim().toUpperCase() || 'A.2026120001';
@@ -215,7 +223,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
         draft.photoDataUrl ? draft.photoDataUrl : draft.removePhoto ? null : undefined
       );
       setSuccessMsg(
-        `Kartu anggota ${saved.name} (${saved.memberId}) berhasil disimpan ke database FORKI JEPARA.`
+        `Kartu anggota ${saved.name} (${saved.memberId}) berhasil disimpan ke database SHINDOKA.`
       );
     } catch (err) {
       let friendly = 'Gagal menyimpan data kartu anggota ke database.';
@@ -234,7 +242,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
   };
 
   const handleReset = () => {
-    setDraft({ ...DEFAULT_DRAFT });
+    setDraft({ ...EMPTY_DRAFT });
     setRawUploadedPhotoUrl(null);
     setCropSourceUrl(null);
     setLookupInput('');
@@ -243,7 +251,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
       photoInputRef.current.value = '';
     }
     setCardResetNonce((n) => n + 1);
-    const msg = 'Data formulir & pratinjau dikembalikan ke contoh awal.';
+    const msg = 'Formulir dikosongkan.';
     setSuccessMsg(msg);
     onStatusMessage?.(msg);
   };
@@ -276,10 +284,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
     onStatusMessage?.(msg);
   };
 
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const processImportFile = async (file: File) => {
     setImporting(true);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -293,6 +298,13 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
       setImporting(false);
       setImportProgress(null);
     }
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await processImportFile(file);
   };
 
   const handleImportPaste = async (e: React.FormEvent) => {
@@ -388,6 +400,16 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
                 <Upload className="h-3.5 w-3.5" aria-hidden="true" />
               )}
               {importProgress ? `${importProgress.done}/${importProgress.total}` : 'Impor CSV / Excel'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDriveImportOpen(true)}
+              disabled={importing}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#1E3A5F]/30 bg-[#1E3A5F]/8 px-3 text-xs font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F]/15 disabled:opacity-60 whitespace-nowrap"
+            >
+              <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              Ambil dari Drive
             </button>
 
             <button
@@ -831,8 +853,8 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
             </div>
             <div className="overflow-hidden rounded-xl border border-slate-300 bg-slate-100 shadow-sm">
               <img
-                src={frontTemplateUrl || FORKI_CARD_TEMPLATE_URL}
-                alt="Foto Template Aktif Kartu Anggota FORKI Kabupaten Jepara"
+                src={cleanFrontTemplateUrl || FORKI_CARD_TEMPLATE_URL}
+                alt="Foto Template Aktif Kartu Anggota SHINDOKA"
                 className="block h-auto w-full object-cover"
               />
             </div>
@@ -925,6 +947,16 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {driveImportOpen && (
+        <GoogleDriveTemplatePickerModal
+          title="Ambil Spreadsheet / CSV dari Google Drive"
+          targetLabel="Impor Massal Data Atlet FORKI JEPARA"
+          fileCategory="database"
+          onSelectFile={processImportFile}
+          onClose={() => setDriveImportOpen(false)}
+        />
       )}
     </div>
   );

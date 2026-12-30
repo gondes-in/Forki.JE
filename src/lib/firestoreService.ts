@@ -31,10 +31,17 @@ import {
   OperationType,
   PASSWORD_ADMIN_EMAILS,
 } from './firebase';
-import { callSupabaseRpc, getSupabaseSessionToken, requireSupabaseAdminToken } from './supabaseClient';
+import {
+  callSupabaseRpc,
+  getSupabaseSessionToken,
+  requireSupabaseAdminToken,
+  resolveSupabaseAdminToken,
+} from './supabaseClient';
 import type {
   AppConfigDoc,
   CertificateConfig,
+  CertificateFieldKey,
+  CertificateFieldStyle,
   CsvOfficerInput,
   CsvParticipantInput,
   EventDoc,
@@ -45,6 +52,7 @@ import type {
   PrintQueueStatus,
   TemplateAssetId,
 } from '../types';
+import { CERTIFICATE_FIELD_ORDER } from './certificateLayout';
 import { DEFAULT_CERT_CONFIG } from './certificateRenderer';
 import { buildCertificatesCsvText } from './certificateUtils';
 import { matchesParticipantSearch } from './listPagination';
@@ -220,7 +228,46 @@ function mapPrintQueueDoc(id: string, data: Record<string, unknown>): PrintQueue
   };
 }
 
+function sanitizeFieldStyles(
+  raw: unknown
+): Partial<Record<CertificateFieldKey, CertificateFieldStyle>> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const src = raw as Record<string, unknown>;
+  const out: Partial<Record<CertificateFieldKey, CertificateFieldStyle>> = {};
+  let count = 0;
+
+  for (const key of CERTIFICATE_FIELD_ORDER) {
+    const item = src[key];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const x = Number(obj.x);
+    const y = Number(obj.y);
+    const fontSize = Number(obj.fontSize);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    out[key] = {
+      x: Math.round(Math.max(0, Math.min(100, x)) * 10) / 10,
+      y: Math.round(Math.max(0, Math.min(100, y)) * 10) / 10,
+      fontSize: Number.isFinite(fontSize) ? Math.max(12, Math.min(200, Math.round(fontSize))) : 32,
+      fontFamily: String(obj.fontFamily || '"Roboto Slab", "Noto Serif", Georgia, serif').slice(0, 140),
+      fontWeight:
+        Number.isFinite(Number(obj.fontWeight)) && Number(obj.fontWeight) >= 300
+          ? Math.min(900, Math.round(Number(obj.fontWeight)))
+          : 700,
+      color: String(obj.color || '#111827').slice(0, 24),
+      align: obj.align === 'center' || obj.align === 'right' ? obj.align : 'left',
+      maxWidthPct: Number.isFinite(Number(obj.maxWidthPct))
+        ? Math.max(10, Math.min(96, Number(obj.maxWidthPct)))
+        : 60,
+      visible: obj.visible !== false,
+    };
+    count += 1;
+  }
+
+  return count > 0 ? out : undefined;
+}
+
 function settingsPayloadFromConfig(config: CertificateConfig) {
+  const cleanFieldStyles = sanitizeFieldStyles(config.fieldStyles);
   return {
     theme: config.theme,
     eventName: String(config.eventName || '').slice(0, 160),
@@ -248,6 +295,8 @@ function settingsPayloadFromConfig(config: CertificateConfig) {
     qrSize: Math.max(60, Math.min(400, Number(config.qrSize) || 180)),
     qrX: Math.max(0, Math.min(100, Number.isFinite(Number(config.qrX)) ? Number(config.qrX) : 50)),
     qrY: Math.max(0, Math.min(100, Number.isFinite(Number(config.qrY)) ? Number(config.qrY) : 84.5)),
+    defaultFontFamily: config.defaultFontFamily ? String(config.defaultFontFamily).slice(0, 140) : null,
+    fieldStyles: cleanFieldStyles ?? null,
     hasCustomBg: Boolean(config.hasCustomBg || config.customBgDataUrl),
     updatedAt: serverTimestamp(),
   };
@@ -1859,6 +1908,11 @@ export async function loadCertificateSettings(
         qrSize: Number(data.qrSize ?? DEFAULT_CERT_CONFIG.qrSize),
         qrX: Number(data.qrX ?? DEFAULT_CERT_CONFIG.qrX),
         qrY: Number(data.qrY ?? DEFAULT_CERT_CONFIG.qrY),
+        defaultFontFamily:
+          typeof data.defaultFontFamily === 'string' && data.defaultFontFamily.trim()
+            ? data.defaultFontFamily.trim()
+            : undefined,
+        fieldStyles: sanitizeFieldStyles(data.fieldStyles),
         hasCustomBg: Boolean(data.hasCustomBg),
       };
     } catch {
@@ -1902,6 +1956,11 @@ export async function loadCertificateSettings(
       qrSize: Number(data.qrSize ?? DEFAULT_CERT_CONFIG.qrSize),
       qrX: Number(data.qrX ?? DEFAULT_CERT_CONFIG.qrX),
       qrY: Number(data.qrY ?? DEFAULT_CERT_CONFIG.qrY),
+      defaultFontFamily:
+        typeof data.defaultFontFamily === 'string' && data.defaultFontFamily.trim()
+          ? data.defaultFontFamily.trim()
+          : undefined,
+      fieldStyles: sanitizeFieldStyles(data.fieldStyles),
       hasCustomBg: Boolean(data.hasCustomBg),
     };
   } catch (error) {
@@ -1914,7 +1973,7 @@ export async function saveCertificateSettings(
   config: CertificateConfig
 ): Promise<void> {
   if (isSupabaseMode()) {
-    const token = requireSupabaseAdminToken();
+    const token = await resolveSupabaseAdminToken();
     const { updatedAt: _unused, ...plainPayload } = settingsPayloadFromConfig(config);
     void _unused;
     await callSupabaseRpc('forki_save_certificate_settings', {
@@ -1963,7 +2022,7 @@ export async function saveTemplateAsset(
   dataUrl: string
 ): Promise<void> {
   if (isSupabaseMode()) {
-    const token = requireSupabaseAdminToken();
+    const token = await resolveSupabaseAdminToken();
     await callSupabaseRpc('forki_save_template_asset', {
       p_token: token,
       p_asset_id: assetId,
@@ -1990,7 +2049,7 @@ export async function deleteTemplateAsset(
   assetId: TemplateAssetId
 ): Promise<void> {
   if (isSupabaseMode()) {
-    const token = requireSupabaseAdminToken();
+    const token = await resolveSupabaseAdminToken();
     await callSupabaseRpc('forki_delete_template_asset', {
       p_token: token,
       p_asset_id: assetId,

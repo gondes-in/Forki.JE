@@ -1,6 +1,7 @@
 export type AppTab =
   | 'members'
   | 'member-input'
+  | 'template-member'
   | 'queue'
   | 'scan'
   | 'participants'
@@ -114,6 +115,30 @@ export interface PrintQueueItem {
 
 export type CertificateThemeId = 'ijazah' | 'klasik' | 'modern' | 'akademik' | 'custom';
 
+export type CertificateFieldKey =
+  | 'certificateNumber'
+  | 'name'
+  | 'ttl'
+  | 'pengcab'
+  | 'examDate'
+  | 'examCity'
+  | 'rank'
+  | 'issuedAt';
+
+export type CertificateFieldAlign = 'left' | 'center' | 'right';
+
+export interface CertificateFieldStyle {
+  x: number;
+  y: number;
+  fontSize: number;
+  fontFamily: string;
+  fontWeight?: number;
+  color: string;
+  align?: CertificateFieldAlign;
+  maxWidthPct?: number;
+  visible?: boolean;
+}
+
 export interface CertificateConfig {
   theme: CertificateThemeId;
   eventName: string;
@@ -147,6 +172,8 @@ export interface CertificateConfig {
   qrSize: number;
   qrX: number;
   qrY: number;
+  defaultFontFamily?: string;
+  fieldStyles?: Partial<Record<CertificateFieldKey, CertificateFieldStyle>>;
 }
 
 export type TemplateAssetId =

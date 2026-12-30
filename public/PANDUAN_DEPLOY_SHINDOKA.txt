@@ -1,0 +1,24 @@
+=============================================================================
+PANDUAN KONFIGURASI & DEPLOY APLIKASI SHINDOKA (GITHUB -> VERCEL)
+=============================================================================
+
+1. DATABASE SUPABASE
+   - Buka Supabase Dashboard -> SQL Editor -> New query.
+   - Jalankan skrip pada `public/schema_shindoka_ijazah.sql` untuk membuat tabel
+     `public.ijazah` dan kebijakan RLS (baca publik `?no=`, tulis khusus Admin).
+   - Buka Authentication -> Users -> Add user untuk membuat Email & Password Admin.
+
+2. GOOGLE DRIVE OAUTH (BROWSER)
+   - Di Google Cloud Console -> APIs & Services -> Credentials, buat OAuth Client ID
+     bertipe Web application dengan scope `https://www.googleapis.com/auth/drive.file`.
+   - Masukkan domain Vercel Anda pada Authorized JavaScript origins.
+
+3. VARIABEL ENVIRONMENT VERCEL / .env
+   - VITE_SUPABASE_URL=https://<project-id>.supabase.co
+   - VITE_SUPABASE_ANON_KEY=<anon-atau-publishable-key>
+   - VITE_GOOGLE_CLIENT_ID=<client-id>.apps.googleusercontent.com
+
+4. DEPLOY VERCEL
+   - Hubungkan repository GitHub SHINDOKA ke Vercel (Framework: Vite, Output: dist).
+   - Konfigurasi SPA sudah tersedia di `vercel.json`.
+=============================================================================
