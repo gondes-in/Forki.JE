@@ -55,6 +55,8 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
 
   const [nomorInput, setNomorInput] = useState('');
   const [namaInput, setNamaInput] = useState('');
+  const [pengcabInput, setPengcabInput] = useState('');
+  const [wilayahInput, setWilayahInput] = useState('');
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [nameMatches, setNameMatches] = useState<ShindokaParticipant[]>([]);
@@ -199,13 +201,23 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
 
     setSearching(true);
     try {
-      const rows = await searchIjazahByName(cleanName);
+      const rows = await searchIjazahByName(cleanName, {
+        pengcab: pengcabInput,
+        wilayah: wilayahInput,
+      });
       if (rows.length === 0) {
-        setSearchError(`Ijazah atas nama "${cleanName}" tidak ditemukan di database SHINDOKA.`);
+        const filterSummary = [pengcabInput.trim(), wilayahInput.trim()]
+          .filter(Boolean)
+          .join(', ');
+        setSearchError(
+          filterSummary
+            ? `Ijazah atas nama "${cleanName}" (${filterSummary}) tidak ditemukan di database SHINDOKA.`
+            : `Ijazah atas nama "${cleanName}" tidak ditemukan di database SHINDOKA.`
+        );
         return;
       }
       if (rows.length === 1) {
-        onOpenVerifyByNo(rows[0].qrKey);
+        onOpenVerifyByNo(rows[0].nomorIjazah || rows[0].qrKey);
         return;
       }
       setNameMatches(rows);
@@ -488,21 +500,61 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <div>
-                    <label
-                      htmlFor="public-nama-peserta"
-                      className="block text-xs font-medium text-neutral-700"
-                    >
-                      Nama Lengkap Pemegang Ijazah
-                    </label>
-                    <input
-                      id="public-nama-peserta"
-                      type="text"
-                      value={namaInput}
-                      onChange={(e) => setNamaInput(e.target.value)}
-                      placeholder="Ketik minimal 3 huruf nama lengkap..."
-                      className="mt-1.5 h-11 w-full rounded-md border border-neutral-300 bg-white px-3.5 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
-                    />
+                  <div className="space-y-3">
+                    <div>
+                      <label
+                        htmlFor="public-nama-peserta"
+                        className="block text-xs font-medium text-neutral-700"
+                      >
+                        Nama Lengkap Pemegang Ijazah
+                      </label>
+                      <input
+                        id="public-nama-peserta"
+                        type="text"
+                        value={namaInput}
+                        onChange={(e) => setNamaInput(e.target.value)}
+                        placeholder="Ketik minimal 3 huruf nama lengkap..."
+                        className="mt-1.5 h-11 w-full rounded-md border border-neutral-300 bg-white px-3.5 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor="public-pengcab-peserta"
+                          className="block text-xs font-medium text-neutral-700"
+                        >
+                          Perguruan / Pengcab{' '}
+                          <span className="font-normal text-neutral-400">(opsional)</span>
+                        </label>
+                        <input
+                          id="public-pengcab-peserta"
+                          type="text"
+                          value={pengcabInput}
+                          onChange={(e) => setPengcabInput(e.target.value)}
+                          placeholder="Contoh: SHINDOKA Kota Tegal"
+                          className="mt-1.5 h-11 w-full rounded-md border border-neutral-300 bg-white px-3.5 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="public-wilayah-peserta"
+                          className="block text-xs font-medium text-neutral-700"
+                        >
+                          Kecamatan / Kabupaten{' '}
+                          <span className="font-normal text-neutral-400">(opsional)</span>
+                        </label>
+                        <input
+                          id="public-wilayah-peserta"
+                          type="text"
+                          value={wilayahInput}
+                          onChange={(e) => setWilayahInput(e.target.value)}
+                          placeholder="Contoh: Jepara / Tegal"
+                          className="mt-1.5 h-11 w-full rounded-md border border-neutral-300 bg-white px-3.5 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
+                        />
+                      </div>
+                    </div>
                   </div>
                 )}
 
@@ -554,9 +606,9 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
                   <div className="max-h-60 divide-y divide-neutral-100 overflow-y-auto rounded-md border border-neutral-200">
                     {nameMatches.map((item) => (
                       <button
-                        key={item.qrKey}
+                        key={item.id || item.qrKey}
                         type="button"
-                        onClick={() => onOpenVerifyByNo(item.qrKey)}
+                        onClick={() => onOpenVerifyByNo(item.nomorIjazah || item.qrKey)}
                         className="flex w-full items-center justify-between gap-3 bg-white px-3.5 py-3 text-left hover:bg-neutral-50"
                       >
                         <div className="min-w-0">
@@ -564,7 +616,9 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
                             {item.nama}
                           </p>
                           <p className="mt-0.5 truncate text-xs text-neutral-500">
-                            {[item.tingkatSabuk, item.pengcab].filter(Boolean).join(' · ')}
+                            {[item.tingkatSabuk, item.pengcab, item.dikeluarkan || item.alamat]
+                              .filter(Boolean)
+                              .join(' · ')}
                           </p>
                         </div>
                         <span className="shrink-0 font-mono text-xs font-semibold text-neutral-900">

@@ -286,76 +286,213 @@ export async function signInUnifiedAdmin(
   throw new Error(rpcMsg || 'Username atau password Admin salah.');
 }
 
+function forkiCertRowToShindokaParticipant(
+  row: Record<string, unknown>
+): ShindokaParticipant {
+  const certificateNumber = normalizeCellText(row.certificateNumber);
+  const barcode = normalizeCellText(row.barcode);
+  const barcodeKey = normalizeCellText(row.barcodeKey);
+  const nomorIjazah = certificateNumber || barcode || barcodeKey;
+  const qrKey = normalizeQrKey(nomorIjazah || barcodeKey);
+  const sabuk = normalizeCellText(row.category);
+  const kyu = normalizeCellText(row.award);
+
+  return {
+    id: `forki_${qrKey || barcodeKey}`,
+    no: '',
+    nomorIjazah,
+    qrKey,
+    nama: normalizeCellText(row.name),
+    ttl: normalizeCellText(row.ttl),
+    alamat: '',
+    tanggalUjian: normalizeCellText(row.eventName),
+    pengcab: normalizeCellText(row.institution),
+    sabuk,
+    kyu,
+    tingkatSabuk: formatTingkatSabuk(sabuk, kyu),
+    dikeluarkan: normalizeCellText(row.organizer),
+    padaTanggal: '',
+    fotoDriveUrl: '',
+    pdfDriveUrl: '',
+    extraColumns: {},
+    selected: false,
+  };
+}
+
 /**
  * Mode Verifikasi Publik (?no=KODE):
- * Mengambil satu baris dari public.ijazah tanpa perlu login menggunakan qr_key yang sudah dinormalisasi.
+ * Mencari di public.ijazah dan otomatis fallback ke RPC forki_lookup_certificate_by_code
+ * (tabel public.forki_certificates) agar semua data sertifikat dari halaman Admin langsung ditemukan.
  */
 export async function fetchIjazahByQrKey(rawNoParam: string): Promise<ShindokaParticipant | null> {
+  const cleanRaw = normalizeCellText(rawNoParam);
+  const normalizedKey = normalizeQrKey(rawNoParam);
+  if (!cleanRaw && !normalizedKey) return null;
+
   const client = await getShindokaSupabaseClient();
-  if (!client) {
-    throw new Error(
+  let ijazahError: Error | null = null;
+  let rpcError: Error | null = null;
+
+  if (client) {
+    try {
+      const { data, error } = await client
+        .from('ijazah')
+        .select('*')
+        .eq('qr_key', normalizedKey)
+        .maybeSingle();
+
+      if (error) {
+        ijazahError = new Error(`Gagal memeriksa database ijazah: ${error.message}`);
+      } else if (data) {
+        return supabaseRowToParticipant(data as ShindokaSupabaseRow);
+      } else if (cleanRaw && cleanRaw !== normalizedKey) {
+        const { data: fallbackData, error: fallbackError } = await client
+          .from('ijazah')
+          .select('*')
+          .eq('nomor_ijazah', cleanRaw)
+          .maybeSingle();
+        if (!fallbackError && fallbackData) {
+          return supabaseRowToParticipant(fallbackData as ShindokaSupabaseRow);
+        }
+      }
+    } catch (err) {
+      ijazahError =
+        err instanceof Error ? err : new Error('Gagal memeriksa tabel ijazah.');
+    }
+  } else {
+    ijazahError = new Error(
       'Konfigurasi Supabase belum tersedia untuk verifikasi online. Periksa VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY.'
     );
   }
 
-  const normalizedKey = normalizeQrKey(rawNoParam);
-  if (!normalizedKey) return null;
+  if (isSupabaseConfigured()) {
+    try {
+      const rpcRow = await callSupabaseRpc<Record<string, unknown> | null>(
+        'forki_lookup_certificate_by_code',
+        { p_code: cleanRaw || normalizedKey }
+      );
+      if (rpcRow) {
+        return forkiCertRowToShindokaParticipant(rpcRow);
+      }
 
-  const { data, error } = await client
-    .from('ijazah')
-    .select('*')
-    .eq('qr_key', normalizedKey)
-    .maybeSingle();
-
-  if (error) {
-    throw new Error(`Gagal memeriksa database ijazah: ${error.message}`);
-  }
-
-  if (data) {
-    return supabaseRowToParticipant(data as ShindokaSupabaseRow);
-  }
-
-  // Fallback jika URL parameter awalnya cocok langsung dengan kolom nomor_ijazah
-  const cleanRaw = normalizeCellText(rawNoParam);
-  if (cleanRaw && cleanRaw !== normalizedKey) {
-    const { data: fallbackData, error: fallbackError } = await client
-      .from('ijazah')
-      .select('*')
-      .eq('nomor_ijazah', cleanRaw)
-      .maybeSingle();
-    if (!fallbackError && fallbackData) {
-      return supabaseRowToParticipant(fallbackData as ShindokaSupabaseRow);
+      if (normalizedKey && normalizedKey !== cleanRaw) {
+        const rpcFallback = await callSupabaseRpc<Record<string, unknown> | null>(
+          'forki_lookup_certificate_by_code',
+          { p_code: normalizedKey }
+        );
+        if (rpcFallback) {
+          return forkiCertRowToShindokaParticipant(rpcFallback);
+        }
+      }
+    } catch (err) {
+      rpcError =
+        err instanceof Error ? err : new Error('Gagal memeriksa database sertifikat.');
     }
+  }
+
+  if (ijazahError && (!isSupabaseConfigured() || rpcError)) {
+    throw rpcError || ijazahError;
   }
 
   return null;
 }
 
+export interface SearchIjazahOptions {
+  pengcab?: string;
+  wilayah?: string;
+}
+
 /**
- * Pencarian publik berdasarkan nama lengkap pada Laman Umum (tanpa perlu login).
+ * Pencarian publik berdasarkan nama lengkap (serta filter opsional Perguruan/Pengcab & Kecamatan/Kabupaten)
+ * pada Laman Umum. Menggabungkan hasil dari public.ijazah dan public.forki_certificates.
  */
-export async function searchIjazahByName(rawName: string): Promise<ShindokaParticipant[]> {
-  const client = await getShindokaSupabaseClient();
-  if (!client) {
-    throw new Error(
-      'Konfigurasi Supabase belum tersedia untuk pencarian online. Periksa VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY.'
-    );
-  }
+export async function searchIjazahByName(
+  rawName: string,
+  options?: SearchIjazahOptions
+): Promise<ShindokaParticipant[]> {
   const clean = normalizeCellText(rawName);
   if (clean.length < 3) return [];
 
-  const { data, error } = await client
-    .from('ijazah')
-    .select('*')
-    .ilike('nama', `%${clean}%`)
-    .order('updated_at', { ascending: false })
-    .limit(20);
+  const cleanPengcab = normalizeCellText(options?.pengcab);
+  const cleanWilayah = normalizeCellText(options?.wilayah);
 
-  if (error) {
-    throw new Error(`Gagal mencari data ijazah: ${error.message}`);
+  const client = await getShindokaSupabaseClient();
+  let ijazahError: Error | null = null;
+  let rpcError: Error | null = null;
+  const mergedMap = new Map<string, ShindokaParticipant>();
+
+  const addRecord = (item: ShindokaParticipant) => {
+    const key = normalizeQrKey(
+      item.qrKey || item.nomorIjazah || `${item.nama}-${item.pengcab}`
+    );
+    if (!key) return;
+    if (!mergedMap.has(key)) {
+      mergedMap.set(key, item);
+    }
+  };
+
+  if (client) {
+    try {
+      let query = client
+        .from('ijazah')
+        .select('*')
+        .ilike('nama', `%${clean}%`);
+      if (cleanPengcab) {
+        query = query.ilike('pengcab', `%${cleanPengcab}%`);
+      }
+      const { data, error } = await query
+        .order('updated_at', { ascending: false })
+        .limit(25);
+
+      if (error) {
+        ijazahError = new Error(`Gagal mencari data ijazah: ${error.message}`);
+      } else {
+        for (const row of (data || []) as ShindokaSupabaseRow[]) {
+          addRecord(supabaseRowToParticipant(row));
+        }
+      }
+    } catch (err) {
+      ijazahError =
+        err instanceof Error ? err : new Error('Gagal mencari data di tabel ijazah.');
+    }
+  } else {
+    ijazahError = new Error(
+      'Konfigurasi Supabase belum tersedia untuk pencarian online. Periksa VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY.'
+    );
   }
 
-  return ((data || []) as ShindokaSupabaseRow[]).map(supabaseRowToParticipant);
+  if (isSupabaseConfigured()) {
+    try {
+      const rpcRows = await callSupabaseRpc<Array<Record<string, unknown>>>(
+        'forki_lookup_certificates_by_name',
+        {
+          p_name: clean.toLowerCase(),
+          p_institution: cleanPengcab.toLowerCase(),
+        }
+      );
+      for (const row of rpcRows || []) {
+        addRecord(forkiCertRowToShindokaParticipant(row));
+      }
+    } catch (err) {
+      rpcError =
+        err instanceof Error ? err : new Error('Gagal mencari data di database sertifikat.');
+    }
+  }
+
+  if (mergedMap.size === 0 && ijazahError && (!isSupabaseConfigured() || rpcError)) {
+    throw rpcError || ijazahError;
+  }
+
+  let results = Array.from(mergedMap.values());
+  if (cleanWilayah) {
+    const wilayahLower = cleanWilayah.toLowerCase();
+    results = results.filter((item) => {
+      const haystack = `${item.pengcab} ${item.alamat} ${item.dikeluarkan}`.toLowerCase();
+      return haystack.includes(wilayahLower);
+    });
+  }
+
+  return results;
 }
 
 export async function fetchAllIjazahParticipants(): Promise<ShindokaParticipant[]> {

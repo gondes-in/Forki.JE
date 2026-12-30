@@ -124,7 +124,7 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
                   <span className="font-mono font-semibold text-neutral-950">
                     {normalizedKey || '-'}
                   </span>{' '}
-                  belum tersedia pada catatan <code className="font-mono">public.ijazah</code>.
+                  belum tersedia pada database ijazah resmi SHINDOKA.
                 </p>
               </div>
             </div>
