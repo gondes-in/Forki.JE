@@ -255,6 +255,9 @@ const HEADER_HINT_TOKENS = [
   'juara',
   'kategori',
   'event',
+  'kegiatan',
+  'kejuaraan',
+  'turnamen',
   'name',
   'birth',
 ];

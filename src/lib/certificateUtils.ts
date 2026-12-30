@@ -441,9 +441,15 @@ export function mapCertificateSpreadsheetRow(
 
   const explicitEventName = pick([
     'tanggalujianevent',
+    'eventkegiatan',
     'namaevent',
+    'namakegiatan',
+    'namakejuaraan',
     'event',
+    'kegiatan',
     'kejuaraan',
+    'turnamen',
+    'lomba',
     'acara',
     'eventname',
   ]);

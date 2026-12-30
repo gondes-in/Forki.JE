@@ -13,6 +13,7 @@ import {
   FileSpreadsheet,
   Folder,
   FolderOpen,
+  FolderPlus,
   Loader2,
   MapPin,
   Pencil,
@@ -40,6 +41,8 @@ import {
 import {
   buildCertificateSummary,
   EMPTY_EVENT_FOLDER_LABEL,
+  mergeCustomEventFolders,
+  normalizeCertificateEventLabel,
   type CertificateMemberContext,
 } from '../lib/certificateSummary';
 import {
@@ -171,8 +174,55 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   const [editError, setEditError] = useState<string | null>(null);
   const [driveOpen, setDriveOpen] = useState(false);
   const [copiedSchemaSql, setCopiedSchemaSql] = useState(false);
+  const [createFolderModalOpen, setCreateFolderModalOpen] = useState(false);
+  const [newFolderNameInput, setNewFolderNameInput] = useState('');
+  const [createFolderError, setCreateFolderError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const tableSectionRef = useRef<HTMLDivElement | null>(null);
+
+  const customFoldersStorageKey = `forki_cert_custom_event_folders_v1:${event.eventId || 'default'}`;
+
+  const readStoredCustomFolders = (storageKey: string): string[] => {
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return [
+        ...new Set(
+          parsed
+            .map((item) => normalizeCertificateEventLabel(typeof item === 'string' ? item : ''))
+            .filter((lbl) => lbl && lbl !== EMPTY_EVENT_FOLDER_LABEL)
+        ),
+      ];
+    } catch {
+      return [];
+    }
+  };
+
+  const [customFolders, setCustomFolders] = useState<string[]>(() =>
+    readStoredCustomFolders(customFoldersStorageKey)
+  );
+
+  useEffect(() => {
+    setCustomFolders(readStoredCustomFolders(customFoldersStorageKey));
+  }, [customFoldersStorageKey]);
+
+  const persistCustomFolders = (nextFolders: string[]) => {
+    const cleaned = [
+      ...new Set(
+        nextFolders
+          .map((item) => normalizeCertificateEventLabel(item))
+          .filter((lbl) => lbl && lbl !== EMPTY_EVENT_FOLDER_LABEL)
+      ),
+    ];
+    setCustomFolders(cleaned);
+    try {
+      window.localStorage.setItem(customFoldersStorageKey, JSON.stringify(cleaned));
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
 
   const recapSource = useMemo(
     () => (allCertificates.length > 0 ? allCertificates : items),
@@ -182,6 +232,19 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   const summary = useMemo(
     () => buildCertificateSummary(recapSource, members),
     [recapSource, members]
+  );
+
+  const folderDetails = useMemo(
+    () => mergeCustomEventFolders(summary.eventDetails, customFolders),
+    [summary.eventDetails, customFolders]
+  );
+
+  const activeFolder = useMemo(
+    () =>
+      selectedEvent !== 'ALL'
+        ? folderDetails.find((ev) => ev.label === selectedEvent) || null
+        : null,
+    [folderDetails, selectedEvent]
   );
 
   const namedRegionDetails = useMemo(
@@ -221,7 +284,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   }, [activeSearchQuery, filter, pageSize, isSearchActive, selectedEvent, selectedPerguruan, selectedRegion]);
 
   useEffect(() => {
-    if (selectedEvent !== 'ALL' && !summary.eventDetails.some((ev) => ev.label === selectedEvent)) {
+    if (selectedEvent !== 'ALL' && !folderDetails.some((ev) => ev.label === selectedEvent)) {
       setSelectedEvent('ALL');
     }
     if (selectedPerguruan !== 'ALL' && !summary.perguruanDetails.some((p) => p.label === selectedPerguruan)) {
@@ -230,7 +293,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
     if (selectedRegion !== 'ALL' && !summary.regionDetails.some((r) => r.label === selectedRegion)) {
       setSelectedRegion('ALL');
     }
-  }, [summary.eventDetails, summary.perguruanDetails, summary.regionDetails, selectedEvent, selectedPerguruan, selectedRegion]);
+  }, [folderDetails, summary.perguruanDetails, summary.regionDetails, selectedEvent, selectedPerguruan, selectedRegion]);
 
   const resolvedPreviewParticipant = useMemo(() => {
     if (!previewParticipant) return null;
@@ -262,6 +325,38 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
       cancelled = true;
     };
   }, [resolvedPreviewParticipant, certConfig]);
+
+  const openCreateFolderModal = () => {
+    setNewFolderNameInput('');
+    setCreateFolderError(null);
+    setCreateFolderModalOpen(true);
+  };
+
+  const handleCreateFolderSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const normalized = normalizeCertificateEventLabel(newFolderNameInput);
+    if (!newFolderNameInput.trim() || normalized === EMPTY_EVENT_FOLDER_LABEL) {
+      setCreateFolderError('Nama folder / event wajib diisi.');
+      return;
+    }
+    if (!customFolders.includes(normalized)) {
+      persistCustomFolders([...customFolders, normalized]);
+    }
+    setSelectedEvent(normalized);
+    setCrossPage(1);
+    setCreateFolderModalOpen(false);
+    setNewFolderNameInput('');
+    setCreateFolderError(null);
+    onStatusMessage?.(`Folder event "${normalized}" dibuat dan siap menerima data sertifikat.`);
+  };
+
+  const handleRemoveCustomFolder = (label: string) => {
+    persistCustomFolders(customFolders.filter((item) => item !== label));
+    if (selectedEvent === label) {
+      setSelectedEvent('ALL');
+    }
+    onStatusMessage?.(`Folder kosong "${label}" dihapus.`);
+  };
 
   const openCreateModal = () => {
     setEditingParticipant(null);
@@ -490,8 +585,18 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
           'Tidak ada baris sertifikat valid. Mendukung Format 9 Kolom Sertifikat (Nomor Sertifikat / Ijazah, Nama Peserta, Tempat / Tanggal Lahir, Pengcab / Instansi, Sabuk / Kategori, Kyu / Predikat, Tanggal Ujian / Event, Dikeluarkan / Penyelenggara, Kode / Barcode) maupun Format Ijazah / UKT.'
         );
       }
-      setImportProgress({ done: 0, total: mapped.length });
-      await onImportParticipants(mapped, (done, totalRows) => {
+      const targetActiveFolder =
+        selectedEvent !== 'ALL' && selectedEvent !== EMPTY_EVENT_FOLDER_LABEL
+          ? selectedEvent
+          : '';
+      const preparedRows = targetActiveFolder
+        ? mapped.map((row) => ({
+            ...row,
+            eventName: targetActiveFolder,
+          }))
+        : mapped;
+      setImportProgress({ done: 0, total: preparedRows.length });
+      await onImportParticipants(preparedRows, (done, totalRows) => {
         setImportProgress({ done, total: totalRows });
       });
     } catch (err) {
@@ -850,8 +955,8 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
         </section>
       )}
 
-      {/* Folder Event / Kegiatan (klik folder untuk membuka isi sertifikat per-event) */}
-      {summary.eventDetails.length > 0 && viewMode === 'all' && (
+      {/* Folder Event / Kegiatan (klik folder untuk membuka isi sertifikat per-event, atau buat folder baru) */}
+      {(folderDetails.length > 0 || isAdmin) && viewMode === 'all' && (
         <section
           className="rounded-xl border border-slate-200 bg-white p-5"
           aria-label="Folder Event Sertifikat"
@@ -861,70 +966,90 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
               <FolderOpen className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">
-                  Folder Event / Kegiatan ({summary.eventDetails.length})
+                  Folder Event / Kegiatan ({folderDetails.length})
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Klik folder event untuk membuka daftar sertifikat khusus kegiatan tersebut.
+                  Klik folder event untuk membuka isinya, buat folder baru, atau impor data baru agar nama event terbaca otomatis.
                 </p>
               </div>
             </div>
-            {selectedEvent !== 'ALL' && (
-              <button
-                type="button"
-                onClick={() => setSelectedEvent('ALL')}
-                className="text-xs font-semibold text-[#1E3A5F] hover:underline"
-              >
-                Semua Event ({summary.total.toLocaleString('id-ID')})
-              </button>
-            )}
-          </div>
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-            {summary.eventDetails.map((ev) => {
-              const pct = summary.total > 0 ? Math.round((ev.count / summary.total) * 100) : 0;
-              const active = selectedEvent === ev.label;
-              const FolderIcon = active ? FolderOpen : Folder;
-              return (
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedEvent !== 'ALL' && (
                 <button
-                  key={ev.label}
                   type="button"
-                  onClick={() =>
-                    setSelectedEvent((prev) => (prev === ev.label ? 'ALL' : ev.label))
-                  }
-                  className={`rounded-lg border p-3 text-left transition-colors ${
-                    active
-                      ? 'border-[#1E3A5F] bg-[#1E3A5F]/5 ring-1 ring-[#1E3A5F]/30'
-                      : 'border-slate-200 bg-slate-50/60 hover:border-slate-300 hover:bg-slate-50'
-                  }`}
+                  onClick={() => setSelectedEvent('ALL')}
+                  className="text-xs font-semibold text-[#1E3A5F] hover:underline"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <FolderIcon
-                        className={`h-4 w-4 shrink-0 ${
-                          active ? 'text-[#1E3A5F]' : 'text-amber-600'
-                        }`}
-                        aria-hidden="true"
-                      />
-                      <span className="truncate text-xs font-bold text-slate-900">
-                        {ev.label}
-                      </span>
-                    </span>
-                    <span className="shrink-0 font-mono text-xs font-bold text-[#1E3A5F] tabular-nums">
-                      {ev.count.toLocaleString('id-ID')} ({pct}%)
-                    </span>
-                  </div>
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                    <div
-                      className="h-full rounded-full bg-[#1E3A5F]"
-                      style={{ width: `${Math.max(4, pct)}%` }}
-                    />
-                  </div>
-                  <p className="mt-1.5 truncate text-[11px] text-slate-500 tabular-nums">
-                    {ev.printed} cetak · {ev.pending} belum · {ev.withTtl} TTL
-                  </p>
+                  Semua Event ({summary.total.toLocaleString('id-ID')})
                 </button>
-              );
-            })}
+              )}
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={openCreateFolderModal}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#1E3A5F]/30 bg-white px-3 text-xs font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F] hover:text-white whitespace-nowrap"
+                >
+                  <FolderPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                  Tambah Folder
+                </button>
+              )}
+            </div>
           </div>
+          {folderDetails.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/70 px-4 py-5 text-center text-xs text-slate-500">
+              Belum ada folder event. Klik <span className="font-semibold text-[#1E3A5F]">Tambah Folder</span> atau impor Excel/CSV yang memiliki kolom Event / Tanggal Ujian untuk membentuk folder otomatis.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {folderDetails.map((ev) => {
+                const pct = summary.total > 0 ? Math.round((ev.count / summary.total) * 100) : 0;
+                const active = selectedEvent === ev.label;
+                const FolderIcon = active ? FolderOpen : Folder;
+                return (
+                  <button
+                    key={ev.label}
+                    type="button"
+                    onClick={() =>
+                      setSelectedEvent((prev) => (prev === ev.label ? 'ALL' : ev.label))
+                    }
+                    className={`rounded-lg border p-3 text-left transition-colors ${
+                      active
+                        ? 'border-[#1E3A5F] bg-[#1E3A5F]/5 ring-1 ring-[#1E3A5F]/30'
+                        : 'border-slate-200 bg-slate-50/60 hover:border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <FolderIcon
+                          className={`h-4 w-4 shrink-0 ${
+                            active ? 'text-[#1E3A5F]' : 'text-amber-600'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate text-xs font-bold text-slate-900">
+                          {ev.label}
+                        </span>
+                      </span>
+                      <span className="shrink-0 font-mono text-xs font-bold text-[#1E3A5F] tabular-nums">
+                        {ev.count === 0 ? 'Kosong (0)' : `${ev.count.toLocaleString('id-ID')} (${pct}%)`}
+                      </span>
+                    </div>
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                      <div
+                        className="h-full rounded-full bg-[#1E3A5F]"
+                        style={{ width: ev.count === 0 ? '0%' : `${Math.max(4, pct)}%` }}
+                      />
+                    </div>
+                    <p className="mt-1.5 truncate text-[11px] text-slate-500 tabular-nums">
+                      {ev.count === 0
+                        ? 'Folder siap diisi — klik untuk Tambah atau Impor'
+                        : `${ev.printed} cetak · ${ev.pending} belum · ${ev.withTtl} TTL`}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </section>
       )}
 
@@ -974,7 +1099,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
               viewMode === 'event' ? 'text-white/80' : 'text-slate-500'
             }`}
           >
-            ({summary.eventDetails.length})
+            ({folderDetails.length})
           </span>
         </button>
 
@@ -1024,57 +1149,82 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
       </div>
 
       {/* Interactive Event Folder Cards */}
-      {viewMode === 'event' && summary.eventDetails.length > 0 && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {summary.eventDetails.map((group) => {
-            const active = selectedEvent === group.label;
-            const pct = summary.total ? Math.round((group.count / summary.total) * 100) : 0;
-            const FolderIcon = active ? FolderOpen : Folder;
-            const perguruanText = group.perguruanBreakdown
-              .slice(0, 3)
-              .map((p) => `${p.label} (${p.count})`)
-              .join(', ');
-            return (
+      {viewMode === 'event' && (
+        <div className="space-y-3">
+          {isAdmin && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3">
+              <p className="text-xs text-slate-600">
+                Kelola folder kegiatan sertifikat atau buat folder baru sebelum mengimpor data.
+              </p>
               <button
-                key={group.label}
                 type="button"
-                onClick={() =>
-                  setSelectedEvent((prev) => (prev === group.label ? 'ALL' : group.label))
-                }
-                className={`rounded-xl border p-4 text-left transition-all ${
-                  active
-                    ? 'border-[#1E3A5F] bg-[#1E3A5F]/5 ring-1 ring-[#1E3A5F]/30'
-                    : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
-                }`}
+                onClick={openCreateFolderModal}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3 text-xs font-semibold text-white hover:bg-[#162C49] whitespace-nowrap"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <FolderIcon
-                      className={`h-4 w-4 shrink-0 ${
-                        active ? 'text-[#1E3A5F]' : 'text-amber-600'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <p className="truncate text-xs font-bold tracking-wide text-slate-900">
-                      {group.label}
-                    </p>
-                  </div>
-                  <span className="shrink-0 font-mono text-sm font-bold text-[#1E3A5F] tabular-nums">
-                    {group.count}
-                  </span>
-                </div>
-                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                  <div
-                    className="h-full rounded-full bg-[#1E3A5F]"
-                    style={{ width: `${Math.max(6, pct)}%` }}
-                  />
-                </div>
-                <p className="mt-1.5 truncate text-[11px] text-slate-500" title={perguruanText}>
-                  {group.withTtl} TTL · {perguruanText || `${pct}% dari total`}
-                </p>
+                <FolderPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                Tambah Folder
               </button>
-            );
-          })}
+            </div>
+          )}
+          {folderDetails.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 bg-white px-5 py-8 text-center text-xs text-slate-500">
+              Belum ada folder event. Klik <span className="font-semibold text-[#1E3A5F]">Tambah Folder</span> atau impor file Excel/CSV dengan kolom Event untuk membentuk folder otomatis.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {folderDetails.map((group) => {
+                const active = selectedEvent === group.label;
+                const pct = summary.total ? Math.round((group.count / summary.total) * 100) : 0;
+                const FolderIcon = active ? FolderOpen : Folder;
+                const perguruanText = group.perguruanBreakdown
+                  .slice(0, 3)
+                  .map((p) => `${p.label} (${p.count})`)
+                  .join(', ');
+                return (
+                  <button
+                    key={group.label}
+                    type="button"
+                    onClick={() =>
+                      setSelectedEvent((prev) => (prev === group.label ? 'ALL' : group.label))
+                    }
+                    className={`rounded-xl border p-4 text-left transition-all ${
+                      active
+                        ? 'border-[#1E3A5F] bg-[#1E3A5F]/5 ring-1 ring-[#1E3A5F]/30'
+                        : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <FolderIcon
+                          className={`h-4 w-4 shrink-0 ${
+                            active ? 'text-[#1E3A5F]' : 'text-amber-600'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <p className="truncate text-xs font-bold tracking-wide text-slate-900">
+                          {group.label}
+                        </p>
+                      </div>
+                      <span className="shrink-0 font-mono text-sm font-bold text-[#1E3A5F] tabular-nums">
+                        {group.count}
+                      </span>
+                    </div>
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                      <div
+                        className="h-full rounded-full bg-[#1E3A5F]"
+                        style={{ width: group.count === 0 ? '0%' : `${Math.max(6, pct)}%` }}
+                      />
+                    </div>
+                    <p className="mt-1.5 truncate text-[11px] text-slate-500" title={perguruanText}>
+                      {group.count === 0
+                        ? 'Folder kosong · siap diisi'
+                        : `${group.withTtl} TTL · ${perguruanText || `${pct}% dari total`}`}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -1163,6 +1313,86 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
         </div>
       )}
 
+      {/* Active Folder Action Bar */}
+      {selectedEvent !== 'ALL' && (
+        <div
+          data-testid="active-event-folder-bar"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#1E3A5F]/25 bg-[#1E3A5F]/5 px-4 py-3"
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <FolderOpen className="h-5 w-5 shrink-0 text-[#1E3A5F]" aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="truncate text-xs font-bold text-slate-900 sm:text-sm">
+                Folder Aktif: {selectedEvent}{' '}
+                <span className="font-mono font-semibold text-[#1E3A5F] tabular-nums">
+                  ({(activeFolder?.count ?? 0).toLocaleString('id-ID')} sertifikat)
+                </span>
+              </p>
+              <p className="text-[11px] text-slate-600">
+                {selectedEvent === EMPTY_EVENT_FOLDER_LABEL
+                  ? 'Menampilkan sertifikat yang belum memiliki nama event.'
+                  : 'Tambah manual atau impor Excel/Drive saat folder ini aktif akan otomatis dimasukkan ke folder ini.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {isAdmin && onSaveParticipant && selectedEvent !== EMPTY_EVENT_FOLDER_LABEL && (
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3 text-xs font-semibold text-white hover:bg-[#162C49]"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                Tambah ke Folder
+              </button>
+            )}
+            {isAdmin && onImportParticipants && selectedEvent !== EMPTY_EVENT_FOLDER_LABEL && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={importing}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#1E3A5F]/30 bg-white px-3 text-xs font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F]/10 disabled:opacity-60"
+                >
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                  Impor ke Folder
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDriveOpen(true)}
+                  disabled={importing}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                  Drive ke Folder
+                </button>
+              </>
+            )}
+            {isAdmin &&
+              activeFolder &&
+              activeFolder.count === 0 &&
+              selectedEvent !== EMPTY_EVENT_FOLDER_LABEL && (
+                <button
+                  type="button"
+                  onClick={() => handleRemoveCustomFolder(selectedEvent)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-600 hover:text-white"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Hapus Folder
+                </button>
+              )}
+            <button
+              type="button"
+              onClick={() => setSelectedEvent('ALL')}
+              className="inline-flex h-8 items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              Tutup Folder
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Search & Cross-Filter Toolbar */}
       <div
         ref={tableSectionRef}
@@ -1218,7 +1448,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
             className="h-10 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 focus:border-[#1E3A5F] focus:outline-none"
           >
             <option value="ALL">Semua Event</option>
-            {summary.eventDetails.map((g) => (
+            {folderDetails.map((g) => (
               <option key={g.label} value={g.label}>
                 {g.label} ({g.count})
               </option>
@@ -1323,10 +1553,37 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
         ) : displayedRows.length === 0 ? (
           <div className="px-6 py-12 text-center">
             <p className="text-sm font-medium text-slate-700">
-              {total === 0
-                ? 'Belum ada data sertifikat di acara ini.'
-                : 'Tidak ada data sertifikat yang cocok dengan pencarian atau filter.'}
+              {selectedEvent !== 'ALL'
+                ? `Folder event "${selectedEvent}" belum memiliki data sertifikat.`
+                : total === 0
+                  ? 'Belum ada data sertifikat di acara ini.'
+                  : 'Tidak ada data sertifikat yang cocok dengan pencarian atau filter.'}
             </p>
+            {selectedEvent !== 'ALL' && selectedEvent !== EMPTY_EVENT_FOLDER_LABEL && isAdmin && (
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                {onSaveParticipant && (
+                  <button
+                    type="button"
+                    onClick={openCreateModal}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-4 text-xs font-semibold text-white hover:bg-[#162C49]"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    Tambah ke Folder
+                  </button>
+                )}
+                {onImportParticipants && (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={importing}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#1E3A5F]/30 bg-white px-4 text-xs font-semibold text-[#1E3A5F] hover:bg-slate-50 disabled:opacity-60"
+                  >
+                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                    Impor Excel ke Folder
+                  </button>
+                )}
+              </div>
+            )}
             {hasAnyActiveFilter && total > 0 && (
               <button
                 type="button"
@@ -1988,11 +2245,22 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                   </label>
                   <input
                     type="text"
+                    list="forki-cert-event-folders"
                     value={editForm.eventName || ''}
                     onChange={(e) => setEditForm((f) => ({ ...f, eventName: e.target.value }))}
                     placeholder="Contoh: UKT 8 November 2026"
                     className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
                   />
+                  <datalist id="forki-cert-event-folders">
+                    {folderDetails
+                      .filter((ev) => ev.label !== EMPTY_EVENT_FOLDER_LABEL)
+                      .map((ev) => (
+                        <option key={ev.label} value={ev.label} />
+                      ))}
+                  </datalist>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Pilih folder event yang ada atau ketik nama event baru untuk membentuk folder otomatis.
+                  </p>
                 </div>
 
                 <div className="sm:col-span-2">
@@ -2027,6 +2295,85 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                 >
                   {savingEdit && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   {savingEdit ? 'Menyimpan…' : 'Simpan Perubahan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Create Event Folder Modal */}
+      {createFolderModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Buat Folder Event Baru"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white p-4 shadow-2xl sm:p-6">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3">
+              <div className="flex items-center gap-2">
+                <FolderPlus className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
+                <h3 className="text-sm font-bold text-slate-900 sm:text-base">
+                  Buat Folder Event Baru
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreateFolderModalOpen(false)}
+                aria-label="Tutup form folder event"
+                className="shrink-0 rounded-md p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateFolderSubmit} className="mt-4 space-y-3.5">
+              {createFolderError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                  {createFolderError}
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="new-event-folder-name"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Nama Folder / Event / Kegiatan <span className="text-red-600">*</span>
+                </label>
+                <input
+                  id="new-event-folder-name"
+                  type="text"
+                  autoFocus
+                  required
+                  value={newFolderNameInput}
+                  onChange={(e) => {
+                    setNewFolderNameInput(e.target.value);
+                    if (createFolderError) setCreateFolderError(null);
+                  }}
+                  placeholder="Contoh: KEJUARAAN BUPATI JEPARA 2026"
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
+                />
+                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
+                  Setelah dibuat, folder langsung terbuka sehingga data baru atau impor Excel/Drive masuk ke folder ini.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setCreateFolderModalOpen(false)}
+                  className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-4 text-xs font-semibold text-white hover:bg-[#162C49]"
+                >
+                  <FolderPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                  Buat Folder
                 </button>
               </div>
             </form>

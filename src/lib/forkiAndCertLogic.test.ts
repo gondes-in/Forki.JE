@@ -19,7 +19,9 @@ import {
 } from './certificateUtils';
 import {
   buildCertificateSummary,
+  EMPTY_EVENT_FOLDER_LABEL,
   extractCertificateKabupaten,
+  mergeCustomEventFolders,
 } from './certificateSummary';
 import { buildCertificatesXlsxBytes } from './xlsxExporter';
 import { buildForkiRecapSummary } from './forkiReportSummary';
@@ -801,6 +803,96 @@ test('buildCertificateSummary groups certificates cleanly into normalized event 
   assert.equal(summary.eventDetails[0].withTtl, 2);
   assert.equal(summary.eventDetails[1].label, 'UKT 25 OKTOBER 2026');
   assert.equal(summary.eventDetails[1].count, 1);
+});
+
+test('mergeCustomEventFolders retains empty user folders and deduplicates existing populated ones', () => {
+  const populated = buildCertificateSummary(
+    [
+      {
+        barcodeKey: 'E1',
+        eventId: 'acara-utama',
+        barcode: 'E1',
+        certificateNumber: 'E1',
+        name: 'SITI AMINAH',
+        nameLower: 'siti aminah',
+        institution: 'SHINDOKA',
+        category: 'Biru',
+        award: 'Kyu 6',
+        eventName: 'Kejuaraan Bupati Jepara 2026',
+        isPrinted: false,
+        printCount: 0,
+        printedAt: '',
+        printedAtDate: null,
+        printedByUid: '',
+        printedByOfficerId: '',
+        printedByName: '',
+        printedBy: '',
+        isDownloaded: false,
+        downloadCount: 0,
+        downloadedAt: '',
+        downloadedAtDate: null,
+        isInPrintQueue: false,
+        printQueueStatus: 'none',
+        printQueuedAt: '',
+        printQueuedAtDate: null,
+      },
+      {
+        barcodeKey: 'E2',
+        eventId: 'acara-utama',
+        barcode: 'E2',
+        certificateNumber: 'E2',
+        name: 'BUDI',
+        nameLower: 'budi',
+        institution: 'SHINDOKA',
+        category: 'Kuning',
+        award: 'Kyu 8',
+        eventName: '',
+        isPrinted: false,
+        printCount: 0,
+        printedAt: '',
+        printedAtDate: null,
+        printedByUid: '',
+        printedByOfficerId: '',
+        printedByName: '',
+        printedBy: '',
+        isDownloaded: false,
+        downloadCount: 0,
+        downloadedAt: '',
+        downloadedAtDate: null,
+        isInPrintQueue: false,
+        printQueueStatus: 'none',
+        printQueuedAt: '',
+        printQueuedAtDate: null,
+      },
+    ],
+    []
+  ).eventDetails;
+
+  const merged = mergeCustomEventFolders(populated, [
+    '  kejuaraan bupati jepara 2026 ',
+    'Folder UKT Desember 2026',
+    '',
+    EMPTY_EVENT_FOLDER_LABEL,
+  ]);
+
+  assert.equal(merged.length, 3);
+  assert.equal(merged[0].label, 'FOLDER UKT DESEMBER 2026');
+  assert.equal(merged[0].count, 0);
+  assert.equal(merged[1].label, 'KEJUARAAN BUPATI JEPARA 2026');
+  assert.equal(merged[1].count, 1);
+  assert.equal(merged[2].label, EMPTY_EVENT_FOLDER_LABEL);
+});
+
+test('mapCertificateSpreadsheetRow reads Kegiatan and Turnamen columns as eventName', () => {
+  const mapped = mapCertificateSpreadsheetRow({
+    'No. Sertifikat': '09/KGT/2026',
+    Nama: 'BAGUS PRATAMA',
+    'Tempat Tanggal Lahir': 'Jepara, 12 Maret 2012',
+    'Nama Kegiatan': 'Piala FORKI Jepara 2026',
+  });
+  assert.ok(mapped);
+  assert.equal(mapped.eventName, 'Piala FORKI Jepara 2026');
+  assert.equal(mapped.ttl, 'Jepara, 12 Maret 2012');
 });
 
 

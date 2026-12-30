@@ -182,6 +182,40 @@ export function normalizeCertificateEventLabel(raw?: string | null): string {
   return cleaned || EMPTY_EVENT_FOLDER_LABEL;
 }
 
+export function mergeCustomEventFolders(
+  eventDetails: readonly CertificateEventDetail[],
+  customFolderNames: readonly string[]
+): CertificateEventDetail[] {
+  const byLabel = new Map<string, CertificateEventDetail>();
+  for (const item of eventDetails) {
+    byLabel.set(item.label, item);
+  }
+  for (const rawName of customFolderNames) {
+    const label = normalizeCertificateEventLabel(rawName);
+    if (!label || label === EMPTY_EVENT_FOLDER_LABEL) continue;
+    if (!byLabel.has(label)) {
+      byLabel.set(label, {
+        label,
+        count: 0,
+        printed: 0,
+        pending: 0,
+        downloaded: 0,
+        withTtl: 0,
+        perguruanBreakdown: [],
+        items: [],
+      });
+    }
+  }
+  return [...byLabel.values()].sort((a, b) => {
+    const aEmpty = a.label === EMPTY_EVENT_FOLDER_LABEL ? 1 : 0;
+    const bEmpty = b.label === EMPTY_EVENT_FOLDER_LABEL ? 1 : 0;
+    if (aEmpty !== bEmpty) return aEmpty - bEmpty;
+    if (a.count === 0 && b.count > 0) return -1; // newly created custom empty folders stay visible at top/left
+    if (b.count === 0 && a.count > 0) return 1;
+    return b.count - a.count || a.label.localeCompare(b.label);
+  });
+}
+
 export interface CertificateMemberContext {
   matchedMember: ForkiMember | null;
   ttl: string;
