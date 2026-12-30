@@ -513,3 +513,23 @@ export function buildCertificatesCsvText(participants: Participant[]): string {
   }
   return `\uFEFF${lines.join('\r\n')}`;
 }
+
+export function extractCleanCodeFromUrl(raw?: string | null): string {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return '';
+  try {
+    const fullUrl = trimmed.includes('://')
+      ? trimmed
+      : `https://dummy.local${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
+    const urlObj = new URL(fullUrl);
+    const codeVal =
+      urlObj.searchParams.get('no') ||
+      urlObj.searchParams.get('code') ||
+      urlObj.searchParams.get('cert') ||
+      urlObj.searchParams.get('barcode');
+    if (codeVal) return codeVal.trim();
+  } catch {
+    // ignore parse errors
+  }
+  return trimmed;
+}

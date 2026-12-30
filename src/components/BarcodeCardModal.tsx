@@ -58,7 +58,7 @@ export const BarcodeCardModal: React.FC<BarcodeCardModalProps> = ({
         const code = resolveCertificateBarcodeValue(p);
         const qrPayload =
           typeof window !== 'undefined' && window.location?.origin
-            ? `${window.location.origin}/?portal=1&code=${encodeURIComponent(code)}`
+            ? `${window.location.origin}/?portal=1&no=${encodeURIComponent(code)}`
             : code;
         try {
           const qrUrl = await generateQrWithLogoDataUrl(qrPayload, {
@@ -219,7 +219,7 @@ export const PrintableCardsSheet: React.FC<{
         const code = resolveCertificateBarcodeValue(p);
         const qrPayload =
           typeof window !== 'undefined' && window.location?.origin
-            ? `${window.location.origin}/?portal=1&code=${encodeURIComponent(code)}`
+            ? `${window.location.origin}/?portal=1&no=${encodeURIComponent(code)}`
             : code;
         try {
           const qrUrl = await generateQrWithLogoDataUrl(qrPayload, {

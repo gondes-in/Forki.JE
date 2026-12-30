@@ -94,6 +94,7 @@ import {
   buildMemberTtlMap,
   enrichParticipantWithMemberTtl,
   enrichParticipantsWithMemberTtl,
+  extractCleanCodeFromUrl,
 } from './lib/certificateUtils';
 import { fetchAllForkiMembers } from './lib/forkiMemberService';
 import {
@@ -245,7 +246,8 @@ function formatAuthError(err: unknown): string {
 function getInitialPortalCode(): string {
   try {
     const params = new URLSearchParams(window.location.search);
-    return params.get('code') || params.get('cert') || params.get('barcode') || '';
+    const raw = params.get('code') || params.get('cert') || params.get('barcode') || '';
+    return extractCleanCodeFromUrl(raw);
   } catch {
     return '';
   }

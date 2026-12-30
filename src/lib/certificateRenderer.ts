@@ -904,7 +904,7 @@ export async function renderCertificateToCanvas(
       const rawCode = resolveCertificateBarcodeValue(participant);
       const payload =
         typeof window !== 'undefined' && window.location?.origin
-          ? `${window.location.origin}/?portal=1&code=${encodeURIComponent(rawCode)}`
+          ? `${window.location.origin}/?portal=1&no=${encodeURIComponent(rawCode)}`
           : rawCode;
       const qrDataUrl = await generateQrWithLogoDataUrl(payload, {
         width: 420,

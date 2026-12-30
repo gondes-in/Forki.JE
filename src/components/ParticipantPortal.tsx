@@ -21,6 +21,7 @@ import {
   buildMemberTtlMap,
   enrichParticipantWithMemberTtl,
   enrichParticipantsWithMemberTtl,
+  extractCleanCodeFromUrl,
   normalizePersonNameKey,
   resolveCertificateBarcodeValue,
 } from '../lib/certificateUtils';
@@ -458,8 +459,12 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
   useEffect(() => {
     if (didAutoRunRef.current) return;
     didAutoRunRef.current = true;
-    if (initialCode && initialEventId) {
-      void handleLookup(initialCode, initialEventId);
+    const cleanedCode = extractCleanCodeFromUrl(initialCode);
+    if (cleanedCode) {
+      setPortalService('certificate');
+      setCertSearchMode('code');
+      setCodeInput(cleanedCode);
+      void handleLookup(cleanedCode, initialEventId || 'acara-utama');
     } else if (autoStartCamera) {
       void startCamera();
     }
