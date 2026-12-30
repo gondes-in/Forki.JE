@@ -901,7 +901,11 @@ export async function renderCertificateToCanvas(
   // QR Verification Code ONLY (clean QR box centered between Left TTD & Right TTD — no certificate number text below)
   if (config.showQrCode && (participant.barcode || participant.certificateNumber)) {
     try {
-      const payload = resolveCertificateBarcodeValue(participant);
+      const rawCode = resolveCertificateBarcodeValue(participant);
+      const payload =
+        typeof window !== 'undefined' && window.location?.origin
+          ? `${window.location.origin}/?portal=1&code=${encodeURIComponent(rawCode)}`
+          : rawCode;
       const qrDataUrl = await generateQrWithLogoDataUrl(payload, {
         width: 420,
         margin: 1,

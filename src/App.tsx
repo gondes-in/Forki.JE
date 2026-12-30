@@ -242,9 +242,22 @@ function formatAuthError(err: unknown): string {
   return err instanceof Error ? err.message : 'Gagal masuk dengan akun Google.';
 }
 
+function getInitialPortalCode(): string {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('code') || params.get('cert') || params.get('barcode') || '';
+  } catch {
+    return '';
+  }
+}
+
 function isInitialPortalMode(): boolean {
   try {
-    return new URLSearchParams(window.location.search).get('portal') === '1';
+    const params = new URLSearchParams(window.location.search);
+    return (
+      params.get('portal') === '1' ||
+      Boolean(params.get('code') || params.get('cert') || params.get('barcode'))
+    );
   } catch {
     return false;
   }
@@ -253,7 +266,7 @@ function isInitialPortalMode(): boolean {
 function MainApp() {
   // Public participant portal toggle (no login required)
   const [portalMode, setPortalMode] = useState<boolean>(() => isInitialPortalMode());
-  const [portalInitialCode, setPortalInitialCode] = useState<string>('');
+  const [portalInitialCode, setPortalInitialCode] = useState<string>(() => getInitialPortalCode());
   const [portalAutoCamera, setPortalAutoCamera] = useState<boolean>(false);
 
   // Auth state

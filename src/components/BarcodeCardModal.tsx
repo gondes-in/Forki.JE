@@ -56,8 +56,12 @@ export const BarcodeCardModal: React.FC<BarcodeCardModalProps> = ({
       const next: Record<string, CardAssets> = {};
       for (const p of participants.slice(0, 60)) {
         const code = resolveCertificateBarcodeValue(p);
+        const qrPayload =
+          typeof window !== 'undefined' && window.location?.origin
+            ? `${window.location.origin}/?portal=1&code=${encodeURIComponent(code)}`
+            : code;
         try {
-          const qrUrl = await generateQrWithLogoDataUrl(code, {
+          const qrUrl = await generateQrWithLogoDataUrl(qrPayload, {
             width: 360,
             margin: 1,
             darkColor: '#0F172A',
@@ -213,8 +217,12 @@ export const PrintableCardsSheet: React.FC<{
       const next: Record<string, CardAssets> = {};
       for (const p of participants.slice(0, 60)) {
         const code = resolveCertificateBarcodeValue(p);
+        const qrPayload =
+          typeof window !== 'undefined' && window.location?.origin
+            ? `${window.location.origin}/?portal=1&code=${encodeURIComponent(code)}`
+            : code;
         try {
-          const qrUrl = await generateQrWithLogoDataUrl(code, {
+          const qrUrl = await generateQrWithLogoDataUrl(qrPayload, {
             width: 280,
             margin: 1,
             darkColor: '#0F172A',

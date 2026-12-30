@@ -1544,7 +1544,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
 
       {/* Data Grid */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        {isLoading ? (
+        {isLoading && displayedRows.length === 0 ? (
           <div className="space-y-3 p-5">
             {[0, 1, 2, 3, 4, 5].map((i) => (
               <div key={i} className="h-10 animate-pulse rounded-md bg-slate-100" />
