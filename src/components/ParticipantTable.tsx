@@ -11,6 +11,7 @@ import {
   Eye,
   FileDown,
   FileSpreadsheet,
+  Folder,
   FolderOpen,
   Loader2,
   MapPin,
@@ -38,6 +39,7 @@ import {
 } from '../lib/certificateRenderer';
 import {
   buildCertificateSummary,
+  EMPTY_EVENT_FOLDER_LABEL,
   type CertificateMemberContext,
 } from '../lib/certificateSummary';
 import {
@@ -148,7 +150,8 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
 }) => {
   const [queryText, setQueryText] = useState('');
   const [searchPage, setSearchPage] = useState(1);
-  const [viewMode, setViewMode] = useState<'all' | 'perguruan' | 'region'>('all');
+  const [viewMode, setViewMode] = useState<'all' | 'event' | 'perguruan' | 'region'>('all');
+  const [selectedEvent, setSelectedEvent] = useState<string>('ALL');
   const [selectedPerguruan, setSelectedPerguruan] = useState<string>('ALL');
   const [selectedRegion, setSelectedRegion] = useState<string>('ALL');
   const [crossPage, setCrossPage] = useState(1);
@@ -196,7 +199,8 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   const downloaded = Math.max(downloadedCount, event.downloadedCount, summary.downloaded);
   const ttlPct = summary.total > 0 ? Math.round((summary.withTtl / summary.total) * 100) : 0;
 
-  const hasCrossFilter = selectedPerguruan !== 'ALL' || selectedRegion !== 'ALL';
+  const hasCrossFilter =
+    selectedEvent !== 'ALL' || selectedPerguruan !== 'ALL' || selectedRegion !== 'ALL';
   const hasAnyActiveFilter =
     hasCrossFilter || filter !== 'all' || isSearchActive || queryText.trim().length > 0;
 
@@ -214,16 +218,19 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   useEffect(() => {
     setSearchPage(1);
     setCrossPage(1);
-  }, [activeSearchQuery, filter, pageSize, isSearchActive, selectedPerguruan, selectedRegion]);
+  }, [activeSearchQuery, filter, pageSize, isSearchActive, selectedEvent, selectedPerguruan, selectedRegion]);
 
   useEffect(() => {
+    if (selectedEvent !== 'ALL' && !summary.eventDetails.some((ev) => ev.label === selectedEvent)) {
+      setSelectedEvent('ALL');
+    }
     if (selectedPerguruan !== 'ALL' && !summary.perguruanDetails.some((p) => p.label === selectedPerguruan)) {
       setSelectedPerguruan('ALL');
     }
     if (selectedRegion !== 'ALL' && !summary.regionDetails.some((r) => r.label === selectedRegion)) {
       setSelectedRegion('ALL');
     }
-  }, [summary.perguruanDetails, summary.regionDetails, selectedPerguruan, selectedRegion]);
+  }, [summary.eventDetails, summary.perguruanDetails, summary.regionDetails, selectedEvent, selectedPerguruan, selectedRegion]);
 
   const resolvedPreviewParticipant = useMemo(() => {
     if (!previewParticipant) return null;
@@ -258,9 +265,13 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
 
   const openCreateModal = () => {
     setEditingParticipant(null);
+    const defaultFolderEvent =
+      selectedEvent !== 'ALL' && selectedEvent !== EMPTY_EVENT_FOLDER_LABEL
+        ? selectedEvent
+        : certConfig.eventName || '';
     setEditForm({
       ...EMPTY_CERT_FORM,
-      eventName: certConfig.eventName || '',
+      eventName: defaultFolderEvent,
       organizer: certConfig.cityAndDate || '',
     });
     setEditError(null);
@@ -339,6 +350,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
       if (filter === 'queue' && p.printQueueStatus !== 'waiting') return false;
 
       const ctx = summary.contextByKey.get(p.barcodeKey);
+      if (selectedEvent !== 'ALL' && ctx?.eventLabel !== selectedEvent) return false;
       if (selectedPerguruan !== 'ALL' && ctx?.perguruan !== selectedPerguruan) return false;
       if (selectedRegion !== 'ALL' && ctx?.regionLabel !== selectedRegion) return false;
 
@@ -352,6 +364,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
     hasCrossFilter,
     recapSource,
     filter,
+    selectedEvent,
     selectedPerguruan,
     selectedRegion,
     summary.contextByKey,
@@ -449,6 +462,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
 
   const handleResetAllFilters = () => {
     setQueryText('');
+    setSelectedEvent('ALL');
     setSelectedPerguruan('ALL');
     setSelectedRegion('ALL');
     setSearchPage(1);
@@ -836,7 +850,85 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
         </section>
       )}
 
-      {/* Breakdown Switcher: Semua Sertifikat / Per Perguruan / Per Kecamatan & Kabupaten */}
+      {/* Folder Event / Kegiatan (klik folder untuk membuka isi sertifikat per-event) */}
+      {summary.eventDetails.length > 0 && viewMode === 'all' && (
+        <section
+          className="rounded-xl border border-slate-200 bg-white p-5"
+          aria-label="Folder Event Sertifikat"
+        >
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <FolderOpen className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Folder Event / Kegiatan ({summary.eventDetails.length})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Klik folder event untuk membuka daftar sertifikat khusus kegiatan tersebut.
+                </p>
+              </div>
+            </div>
+            {selectedEvent !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setSelectedEvent('ALL')}
+                className="text-xs font-semibold text-[#1E3A5F] hover:underline"
+              >
+                Semua Event ({summary.total.toLocaleString('id-ID')})
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {summary.eventDetails.map((ev) => {
+              const pct = summary.total > 0 ? Math.round((ev.count / summary.total) * 100) : 0;
+              const active = selectedEvent === ev.label;
+              const FolderIcon = active ? FolderOpen : Folder;
+              return (
+                <button
+                  key={ev.label}
+                  type="button"
+                  onClick={() =>
+                    setSelectedEvent((prev) => (prev === ev.label ? 'ALL' : ev.label))
+                  }
+                  className={`rounded-lg border p-3 text-left transition-colors ${
+                    active
+                      ? 'border-[#1E3A5F] bg-[#1E3A5F]/5 ring-1 ring-[#1E3A5F]/30'
+                      : 'border-slate-200 bg-slate-50/60 hover:border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <FolderIcon
+                        className={`h-4 w-4 shrink-0 ${
+                          active ? 'text-[#1E3A5F]' : 'text-amber-600'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate text-xs font-bold text-slate-900">
+                        {ev.label}
+                      </span>
+                    </span>
+                    <span className="shrink-0 font-mono text-xs font-bold text-[#1E3A5F] tabular-nums">
+                      {ev.count.toLocaleString('id-ID')} ({pct}%)
+                    </span>
+                  </div>
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className="h-full rounded-full bg-[#1E3A5F]"
+                      style={{ width: `${Math.max(4, pct)}%` }}
+                    />
+                  </div>
+                  <p className="mt-1.5 truncate text-[11px] text-slate-500 tabular-nums">
+                    {ev.printed} cetak · {ev.pending} belum · {ev.withTtl} TTL
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Breakdown Switcher: Semua Sertifikat / Folder Event / Per Perguruan / Per Kecamatan & Kabupaten */}
       <div
         className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1.5"
         role="tablist"
@@ -861,6 +953,28 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
             }`}
           >
             ({summary.total})
+          </span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={viewMode === 'event'}
+          onClick={() => setViewMode('event')}
+          className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+            viewMode === 'event'
+              ? 'bg-[#14171A] text-white'
+              : 'text-slate-600 hover:bg-slate-200/70 hover:text-[#14171A]'
+          }`}
+        >
+          <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+          Folder Event
+          <span
+            className={`font-mono text-[11px] tabular-nums ${
+              viewMode === 'event' ? 'text-white/80' : 'text-slate-500'
+            }`}
+          >
+            ({summary.eventDetails.length})
           </span>
         </button>
 
@@ -908,6 +1022,61 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
           </span>
         </button>
       </div>
+
+      {/* Interactive Event Folder Cards */}
+      {viewMode === 'event' && summary.eventDetails.length > 0 && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {summary.eventDetails.map((group) => {
+            const active = selectedEvent === group.label;
+            const pct = summary.total ? Math.round((group.count / summary.total) * 100) : 0;
+            const FolderIcon = active ? FolderOpen : Folder;
+            const perguruanText = group.perguruanBreakdown
+              .slice(0, 3)
+              .map((p) => `${p.label} (${p.count})`)
+              .join(', ');
+            return (
+              <button
+                key={group.label}
+                type="button"
+                onClick={() =>
+                  setSelectedEvent((prev) => (prev === group.label ? 'ALL' : group.label))
+                }
+                className={`rounded-xl border p-4 text-left transition-all ${
+                  active
+                    ? 'border-[#1E3A5F] bg-[#1E3A5F]/5 ring-1 ring-[#1E3A5F]/30'
+                    : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <FolderIcon
+                      className={`h-4 w-4 shrink-0 ${
+                        active ? 'text-[#1E3A5F]' : 'text-amber-600'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <p className="truncate text-xs font-bold tracking-wide text-slate-900">
+                      {group.label}
+                    </p>
+                  </div>
+                  <span className="shrink-0 font-mono text-sm font-bold text-[#1E3A5F] tabular-nums">
+                    {group.count}
+                  </span>
+                </div>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    className="h-full rounded-full bg-[#1E3A5F]"
+                    style={{ width: `${Math.max(6, pct)}%` }}
+                  />
+                </div>
+                <p className="mt-1.5 truncate text-[11px] text-slate-500" title={perguruanText}>
+                  {group.withTtl} TTL · {perguruanText || `${pct}% dari total`}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Interactive Perguruan Breakdown Cards */}
       {viewMode === 'perguruan' && summary.perguruanDetails.length > 0 && (
@@ -1043,6 +1212,20 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
 
         <div className="flex flex-wrap items-center gap-2">
           <select
+            value={selectedEvent}
+            onChange={(e) => setSelectedEvent(e.target.value)}
+            aria-label="Filter folder event sertifikat"
+            className="h-10 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 focus:border-[#1E3A5F] focus:outline-none"
+          >
+            <option value="ALL">Semua Event</option>
+            {summary.eventDetails.map((g) => (
+              <option key={g.label} value={g.label}>
+                {g.label} ({g.count})
+              </option>
+            ))}
+          </select>
+
+          <select
             value={selectedPerguruan}
             onChange={(e) => setSelectedPerguruan(e.target.value)}
             aria-label="Filter asal perguruan sertifikat"
@@ -1097,21 +1280,27 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
 
       {!isLoading && (hasCrossFilter || isSearchActive) && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#1E3A5F]/20 bg-[#1E3A5F]/5 px-3.5 py-2 text-xs text-slate-700">
-          <p>
-            Menampilkan{' '}
-            <strong className="font-mono text-slate-900 tabular-nums">
-              {(hasCrossFilter ? crossFilteredItems.length : filteredSearchItems.length).toLocaleString(
-                'id-ID'
-              )}
-            </strong>{' '}
-            dari{' '}
-            <strong className="font-mono text-slate-900 tabular-nums">
-              {total.toLocaleString('id-ID')}
-            </strong>{' '}
-            sertifikat
-            {selectedPerguruan !== 'ALL' ? ` · Perguruan: ${selectedPerguruan}` : ''}
-            {selectedRegion !== 'ALL' ? ` · Daerah: ${selectedRegion}` : ''}
-            {activeSearchQuery ? ` · Kata kunci: "${activeSearchQuery}"` : ''}
+          <p className="flex flex-wrap items-center gap-1.5">
+            {selectedEvent !== 'ALL' && (
+              <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#1E3A5F]" aria-hidden="true" />
+            )}
+            <span>
+              Menampilkan{' '}
+              <strong className="font-mono text-slate-900 tabular-nums">
+                {(hasCrossFilter ? crossFilteredItems.length : filteredSearchItems.length).toLocaleString(
+                  'id-ID'
+                )}
+              </strong>{' '}
+              dari{' '}
+              <strong className="font-mono text-slate-900 tabular-nums">
+                {total.toLocaleString('id-ID')}
+              </strong>{' '}
+              sertifikat
+              {selectedEvent !== 'ALL' ? ` · Folder Event: ${selectedEvent}` : ''}
+              {selectedPerguruan !== 'ALL' ? ` · Perguruan: ${selectedPerguruan}` : ''}
+              {selectedRegion !== 'ALL' ? ` · Daerah: ${selectedRegion}` : ''}
+              {activeSearchQuery ? ` · Kata kunci: "${activeSearchQuery}"` : ''}
+            </span>
           </p>
           <button
             type="button"

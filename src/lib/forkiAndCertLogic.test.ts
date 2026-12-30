@@ -678,5 +678,131 @@ test('navState persists active tab/sub-tab across refresh and respects role boun
   assert.equal(readSavedNavState(mockStorage), null);
 });
 
+test('matrixToSpreadsheetRows handles SHINDOKA Kota Tegal single-cell merged banner + UKT headers', () => {
+  const matrix: string[][] = [
+    ['SHINDOKA KOTA TEGAL'],
+    ['No', 'Nomor Ijazah', 'Nama', 'Tempat Tanggal Lahir', 'Alamat', 'Tanggal Ujian', 'Pengcab'],
+    [
+      '1',
+      '292 /151126-KTGL/SHINDOKA-JTG/XII/26',
+      'JIHAN ZULFIA',
+      'Tegal, 15 Mei 2014',
+      'SHINDOKA KOTA TEGAL',
+      '15 NOVEMBER 2026',
+      'SHINDOKA',
+    ],
+  ];
+
+  const rows = matrixToSpreadsheetRows(matrix);
+  assert.equal(rows.length, 1);
+  const mapped = mapCertificateSpreadsheetRow(rows[0]);
+  assert.ok(mapped);
+  assert.equal(mapped.name, 'JIHAN ZULFIA');
+  assert.equal(mapped.ttl, 'Tegal, 15 Mei 2014');
+  assert.equal(mapped.certificateNumber, '292 /151126-KTGL/SHINDOKA-JTG/XII/26');
+  assert.equal(mapped.eventName, 'UKT 15 NOVEMBER 2026');
+});
+
+test('buildCertificateSummary groups certificates cleanly into normalized event folders', () => {
+  const certs: Participant[] = [
+    {
+      barcodeKey: 'A1',
+      eventId: 'acara-utama',
+      barcode: '292/KTGL',
+      name: 'JIHAN ZULFIA',
+      nameLower: 'jihan zulfia',
+      ttl: 'Tegal, 15 Mei 2014',
+      institution: 'SHINDOKA KOTA TEGAL',
+      category: 'KUNING',
+      award: 'Kyu 8',
+      certificateNumber: '292/KTGL',
+      eventName: 'UKT 15 NOVEMBER 2026',
+      isPrinted: true,
+      printCount: 1,
+      printedAt: '',
+      printedAtDate: null,
+      printedByUid: '',
+      printedByOfficerId: '',
+      printedByName: '',
+      printedBy: '',
+      isDownloaded: false,
+      downloadCount: 0,
+      downloadedAt: '',
+      downloadedAtDate: null,
+      isInPrintQueue: false,
+      printQueueStatus: 'none',
+      printQueuedAt: '',
+      printQueuedAtDate: null,
+    },
+    {
+      barcodeKey: 'A2',
+      eventId: 'acara-utama',
+      barcode: '001/SKH',
+      name: 'ABDULLAH FAWAZ',
+      nameLower: 'abdullah fawaz',
+      ttl: '',
+      institution: 'SHINDOKA SUKOHARJO',
+      category: 'Kuning',
+      award: 'Kyu 8',
+      certificateNumber: '001/SKH',
+      eventName: 'UKT 25 Oktober 2026',
+      isPrinted: false,
+      printCount: 0,
+      printedAt: '',
+      printedAtDate: null,
+      printedByUid: '',
+      printedByOfficerId: '',
+      printedByName: '',
+      printedBy: '',
+      isDownloaded: false,
+      downloadCount: 0,
+      downloadedAt: '',
+      downloadedAtDate: null,
+      isInPrintQueue: false,
+      printQueueStatus: 'none',
+      printQueuedAt: '',
+      printQueuedAtDate: null,
+    },
+    {
+      barcodeKey: 'A3',
+      eventId: 'acara-utama',
+      barcode: '293/KTGL',
+      name: 'NURAINI ESTININGTYAS',
+      nameLower: 'nuraini estiningtyas',
+      ttl: 'Tegal, 01 November 2010',
+      institution: 'SHINDOKA KOTA TEGAL',
+      category: 'KUNING',
+      award: 'Kyu 8',
+      certificateNumber: '293/KTGL',
+      eventName: 'ukt 15 november 2026',
+      isPrinted: false,
+      printCount: 0,
+      printedAt: '',
+      printedAtDate: null,
+      printedByUid: '',
+      printedByOfficerId: '',
+      printedByName: '',
+      printedBy: '',
+      isDownloaded: false,
+      downloadCount: 0,
+      downloadedAt: '',
+      downloadedAtDate: null,
+      isInPrintQueue: false,
+      printQueueStatus: 'none',
+      printQueuedAt: '',
+      printQueuedAtDate: null,
+    },
+  ];
+
+  const summary = buildCertificateSummary(certs, []);
+  assert.equal(summary.eventDetails.length, 2);
+  assert.equal(summary.eventDetails[0].label, 'UKT 15 NOVEMBER 2026');
+  assert.equal(summary.eventDetails[0].count, 2);
+  assert.equal(summary.eventDetails[0].withTtl, 2);
+  assert.equal(summary.eventDetails[1].label, 'UKT 25 OKTOBER 2026');
+  assert.equal(summary.eventDetails[1].count, 1);
+});
+
+
 
 

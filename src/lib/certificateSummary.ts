@@ -171,17 +171,29 @@ export function extractCertificateKabupaten(
   return '';
 }
 
+export const EMPTY_EVENT_FOLDER_LABEL = 'UMUM / TANPA EVENT';
+
+export function normalizeCertificateEventLabel(raw?: string | null): string {
+  const cleaned = String(raw ?? '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+  return cleaned || EMPTY_EVENT_FOLDER_LABEL;
+}
+
 export interface CertificateMemberContext {
   matchedMember: ForkiMember | null;
   ttl: string;
   perguruan: string;
+  eventLabel: string;
   kecamatan: string;
   kabupaten: string;
   regionLabel: string;
 }
 
 export function resolveCertificateMemberContext(
-  cert: Pick<Participant, 'name' | 'nameLower' | 'ttl' | 'institution' | 'organizer'>,
+  cert: Pick<Participant, 'name' | 'nameLower' | 'ttl' | 'institution' | 'organizer' | 'eventName'>,
   memberIndex: MemberLookupIndex
 ): CertificateMemberContext {
   const member = findMemberForCertificate(cert, memberIndex);
@@ -190,6 +202,7 @@ export function resolveCertificateMemberContext(
   const rawInst = (cert.institution || '').trim().toUpperCase();
   const memberPerguruan = (member?.perguruan || '').trim().toUpperCase();
   const perguruan = rawInst || memberPerguruan || 'BELUM DIISI';
+  const eventLabel = normalizeCertificateEventLabel(cert.eventName);
 
   const memberKec = member?.address ? extractKecamatan(member.address) : '';
   const hasSpecificKec = Boolean(
@@ -221,6 +234,7 @@ export function resolveCertificateMemberContext(
     matchedMember: member,
     ttl,
     perguruan,
+    eventLabel,
     kecamatan,
     kabupaten,
     regionLabel,
@@ -247,6 +261,17 @@ export interface CertificateRegionDetail {
   items: Participant[];
 }
 
+export interface CertificateEventDetail {
+  label: string;
+  count: number;
+  printed: number;
+  pending: number;
+  downloaded: number;
+  withTtl: number;
+  perguruanBreakdown: Array<{ label: string; count: number }>;
+  items: Participant[];
+}
+
 export interface CertificateSummary {
   total: number;
   printed: number;
@@ -256,6 +281,7 @@ export interface CertificateSummary {
   withTtl: number;
   perguruanDetails: CertificatePerguruanDetail[];
   regionDetails: CertificateRegionDetail[];
+  eventDetails: CertificateEventDetail[];
   contextByKey: Map<string, CertificateMemberContext>;
 }
 
@@ -280,6 +306,20 @@ export function buildCertificateSummary(
       printed: number;
       pending: number;
       downloaded: number;
+      items: Participant[];
+      perguruans: Map<string, number>;
+    }
+  >();
+
+  const eventMap = new Map<
+    string,
+    {
+      label: string;
+      count: number;
+      printed: number;
+      pending: number;
+      downloaded: number;
+      withTtl: number;
       items: Participant[];
       perguruans: Map<string, number>;
     }
@@ -327,6 +367,25 @@ export function buildCertificateSummary(
     rEntry.items.push(cert);
     rEntry.perguruans.set(ctx.perguruan, (rEntry.perguruans.get(ctx.perguruan) || 0) + 1);
     regionMap.set(ctx.regionLabel, rEntry);
+
+    const eEntry = eventMap.get(ctx.eventLabel) || {
+      label: ctx.eventLabel,
+      count: 0,
+      printed: 0,
+      pending: 0,
+      downloaded: 0,
+      withTtl: 0,
+      items: [],
+      perguruans: new Map<string, number>(),
+    };
+    eEntry.count += 1;
+    if (cert.isPrinted) eEntry.printed += 1;
+    else eEntry.pending += 1;
+    if (cert.isDownloaded) eEntry.downloaded += 1;
+    if (ctx.ttl) eEntry.withTtl += 1;
+    eEntry.items.push(cert);
+    eEntry.perguruans.set(ctx.perguruan, (eEntry.perguruans.get(ctx.perguruan) || 0) + 1);
+    eventMap.set(ctx.eventLabel, eEntry);
   }
 
   const perguruanDetails = [...perguruanMap.values()].sort(
@@ -352,6 +411,26 @@ export function buildCertificateSummary(
       return b.count - a.count || a.label.localeCompare(b.label);
     });
 
+  const eventDetails: CertificateEventDetail[] = [...eventMap.values()]
+    .map((e) => ({
+      label: e.label,
+      count: e.count,
+      printed: e.printed,
+      pending: e.pending,
+      downloaded: e.downloaded,
+      withTtl: e.withTtl,
+      items: e.items,
+      perguruanBreakdown: [...e.perguruans.entries()]
+        .map(([label, count]) => ({ label, count }))
+        .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)),
+    }))
+    .sort((a, b) => {
+      const aEmpty = a.label === EMPTY_EVENT_FOLDER_LABEL ? 1 : 0;
+      const bEmpty = b.label === EMPTY_EVENT_FOLDER_LABEL ? 1 : 0;
+      if (aEmpty !== bEmpty) return aEmpty - bEmpty;
+      return b.count - a.count || a.label.localeCompare(b.label);
+    });
+
   return {
     total: certs.length,
     printed,
@@ -361,6 +440,7 @@ export function buildCertificateSummary(
     withTtl,
     perguruanDetails,
     regionDetails,
+    eventDetails,
     contextByKey,
   };
 }
