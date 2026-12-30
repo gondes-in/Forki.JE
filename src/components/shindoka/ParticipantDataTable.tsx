@@ -29,6 +29,7 @@ interface ParticipantDataTableProps {
   isAdminLoggedIn: boolean;
   onOpenAdminLogin: () => void;
   syncingSupabase: boolean;
+  compactMode?: boolean;
 }
 
 const PAGE_SIZE = 25;
@@ -45,6 +46,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
   isAdminLoggedIn,
   onOpenAdminLogin,
   syncingSupabase,
+  compactMode = false,
 }) => {
   const [search, setSearch] = useState('');
   const [pengcabFilter, setPengcabFilter] = useState('');
@@ -155,7 +157,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
             <input
               ref={fileInputRef}
               type="file"
@@ -170,7 +172,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0F1114] px-4 text-xs font-semibold text-white hover:bg-neutral-800 whitespace-nowrap"
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#0F1114] px-4 text-xs font-semibold text-white hover:bg-neutral-800 whitespace-nowrap sm:h-10 sm:min-h-0"
             >
               <Upload className="h-4 w-4" />
               Unggah Excel / CSV
@@ -178,7 +180,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
             <button
               type="button"
               onClick={downloadSampleShindokaExcel}
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-4 text-xs font-semibold text-neutral-800 hover:border-neutral-400 hover:bg-neutral-50 whitespace-nowrap"
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-4 text-xs font-semibold text-neutral-800 hover:border-neutral-400 hover:bg-neutral-50 whitespace-nowrap sm:h-10 sm:min-h-0"
             >
               <Download className="h-3.5 w-3.5" />
               Contoh Format Excel
@@ -249,12 +251,12 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
             </select>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
             <button
               type="button"
               onClick={() => void onLoadFromSupabase()}
               disabled={syncingSupabase}
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3.5 text-xs font-semibold text-neutral-800 hover:border-neutral-400 hover:bg-neutral-50 disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3.5 text-xs font-semibold text-neutral-800 hover:border-neutral-400 hover:bg-neutral-50 disabled:opacity-50 whitespace-nowrap sm:h-10 sm:min-h-0"
             >
               <CloudDownload className="h-3.5 w-3.5" />
               Muat Supabase
@@ -269,7 +271,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                     selectedParticipants.length > 0 ? selectedParticipants : filtered
                   )
                 }
-                className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-red-800 px-4 text-xs font-semibold text-white hover:bg-red-900 disabled:opacity-50 whitespace-nowrap"
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-red-800 px-4 text-xs font-semibold text-white hover:bg-red-900 disabled:opacity-50 whitespace-nowrap sm:h-10 sm:min-h-0"
               >
                 <CloudUpload className="h-3.5 w-3.5" />
                 {syncingSupabase
@@ -282,7 +284,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
               <button
                 type="button"
                 onClick={onOpenAdminLogin}
-                className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-red-800 px-4 text-xs font-semibold text-white hover:bg-red-900 whitespace-nowrap"
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-red-800 px-4 text-xs font-semibold text-white hover:bg-red-900 whitespace-nowrap sm:h-10 sm:min-h-0"
               >
                 <CloudUpload className="h-3.5 w-3.5" />
                 Login Supabase untuk Sinkron
@@ -322,8 +324,143 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
           )}
         </div>
 
-        {/* Tabel Responsif */}
-        <div className="overflow-x-auto">
+        {/* Tampilan Kartu Ringkas khusus HP */}
+        <div className={compactMode ? 'divide-y divide-neutral-100' : 'divide-y divide-neutral-100 md:hidden'}>
+          {pageRows.length === 0 ? (
+            <div className="px-4 py-10 text-center text-sm text-neutral-500">
+              Belum ada data peserta. Unggah file Excel (.xlsx/.xls) atau CSV untuk memulai.
+            </div>
+          ) : (
+            pageRows.map((row) => {
+              const isEditing = editingId === row.id;
+              return (
+                <div key={row.id} className="space-y-3 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => onToggleSelect(row.id)}
+                        aria-label={`Centang ${row.nama}`}
+                        className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-neutral-200 bg-white"
+                      >
+                        {row.selected ? (
+                          <CheckSquare className="h-4 w-4 text-red-800" />
+                        ) : (
+                          <Square className="h-4 w-4 text-neutral-400" />
+                        )}
+                      </button>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-[#0F1114]">
+                          {row.nama}
+                        </p>
+                        <p className="mt-0.5 truncate font-mono text-[11px] font-semibold text-neutral-700">
+                          {row.nomorIjazah || row.qrKey}
+                        </p>
+                        <p className="mt-0.5 text-xs text-neutral-500">
+                          {[row.tingkatSabuk || row.sabuk, row.pengcab]
+                            .filter(Boolean)
+                            .join(' · ') || '-'}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-neutral-400">
+                      #{row.no}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                    <span className={row.fotoDriveUrl ? 'font-medium text-emerald-800' : 'text-neutral-400'}>
+                      Foto: {row.fotoDriveUrl ? 'Terpasang' : 'Kosong'}
+                    </span>
+                    <span aria-hidden="true" className="text-neutral-300">·</span>
+                    <span className={row.pdfDriveUrl ? 'font-medium text-emerald-800' : 'text-neutral-400'}>
+                      PDF:{' '}
+                      {row.pdfDriveUrl ? (
+                        <a
+                          href={row.pdfDriveUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="underline hover:text-emerald-950"
+                        >
+                          Terpasang
+                        </a>
+                      ) : (
+                        'Belum ada'
+                      )}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => (isEditing ? setEditingId(null) : openQuickEdit(row))}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-800 hover:bg-neutral-50"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      Link Drive
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onPreviewParticipant(row)}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-[#0F1114] px-3 text-xs font-semibold text-white hover:bg-neutral-800"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      Preview
+                    </button>
+                  </div>
+
+                  {isEditing && (
+                    <div className="space-y-3 rounded-xl border border-neutral-200 bg-[#F8F8F6] p-3">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-neutral-700">
+                          Link Foto Google Drive
+                        </label>
+                        <input
+                          type="url"
+                          value={draftFotoUrl}
+                          onChange={(e) => setDraftFotoUrl(e.target.value)}
+                          placeholder="https://drive.google.com/file/d/.../view"
+                          className="h-10 w-full rounded-lg border border-neutral-300 bg-white px-3 font-mono text-xs text-neutral-950"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-neutral-700">
+                          Link Sertifikat PDF Drive
+                        </label>
+                        <input
+                          type="url"
+                          value={draftPdfUrl}
+                          onChange={(e) => setDraftPdfUrl(e.target.value)}
+                          placeholder="https://drive.google.com/file/d/.../view"
+                          className="h-10 w-full rounded-lg border border-neutral-300 bg-white px-3 font-mono text-xs text-neutral-950"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingId(null)}
+                          className="min-h-[40px] rounded-lg border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-700"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => saveQuickEdit(row.id)}
+                          className="min-h-[40px] rounded-lg bg-red-800 px-3 text-xs font-semibold text-white hover:bg-red-900"
+                        >
+                          Simpan Link
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Tabel Responsif untuk Tablet, Laptop & Komputer */}
+        <div className={compactMode ? 'hidden' : 'hidden overflow-x-auto md:block'}>
           <table className="w-full min-w-[960px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-neutral-200 bg-neutral-50/80 text-[11px] font-semibold tracking-wide text-neutral-500">
@@ -515,16 +652,16 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
 
         {/* Paginasi */}
         {totalPages > 1 && (
-          <div className="flex items-center justify-between border-t border-neutral-200 px-5 py-3 text-xs">
+          <div className="flex flex-col gap-2 border-t border-neutral-200 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between sm:px-5">
             <span className="tabular-nums text-neutral-600">
               Halaman {safePage} dari {totalPages}
             </span>
-            <div className="flex gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:flex">
               <button
                 type="button"
                 disabled={safePage <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="h-8 rounded-lg border border-neutral-300 bg-white px-3 font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-40"
+                className="min-h-[40px] rounded-lg border border-neutral-300 bg-white px-3 font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-40 sm:h-8 sm:min-h-0"
               >
                 Sebelumnya
               </button>
@@ -532,7 +669,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                 type="button"
                 disabled={safePage >= totalPages}
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                className="h-8 rounded-lg border border-neutral-300 bg-white px-3 font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-40"
+                className="min-h-[40px] rounded-lg border border-neutral-300 bg-white px-3 font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-40 sm:h-8 sm:min-h-0"
               >
                 Berikutnya
               </button>

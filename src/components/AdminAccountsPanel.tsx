@@ -69,8 +69,13 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
     try {
       const list = await listRegisteredAdmins();
       setAdmins(list);
-    } catch {
-      setAdminError('Gagal memuat daftar akun Admin tambahan.');
+      setAdminError(null);
+    } catch (err) {
+      setAdminError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Gagal memuat daftar akun Admin tambahan.'
+      );
     } finally {
       setLoadingAdmins(false);
     }
@@ -184,7 +189,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
         </div>
         <p className="mt-1 text-sm text-slate-600">
           Ganti password akun Admin Anda sendiri atau tambahkan akun Admin baru untuk mengelola
-          FORKI JEPARA tanpa membagikan password utama.
+          SHINDOKA Jawa Tengah tanpa membagikan password utama.
         </p>
       </div>
 
@@ -210,8 +215,18 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
 
           {!isPasswordAccount ? (
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-600">
-              Anda masuk menggunakan akun <strong>Google</strong>. Untuk mengganti password akun
-              Google, silakan lakukan langsung melalui pengaturan keamanan Akun Google Anda.
+              {isSupabaseMode() ? (
+                <>
+                  Anda masuk menggunakan akun eksternal (Supabase Auth). Penggantian password akun
+                  ini dilakukan langsung melalui menu <strong>Authentication → Users</strong> di
+                  dashboard Supabase.
+                </>
+              ) : (
+                <>
+                  Anda masuk menggunakan akun <strong>Google</strong>. Untuk mengganti password akun
+                  Google, silakan lakukan langsung melalui pengaturan keamanan Akun Google Anda.
+                </>
+              )}
             </div>
           ) : (
             <form onSubmit={(e) => void handleChangePassword(e)} className="space-y-3">
@@ -317,7 +332,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
               <button
                 type="submit"
                 disabled={changingPwd}
-                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#1E3A5F] px-4 text-xs font-semibold text-white hover:bg-[#162C49] disabled:opacity-60"
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#1E3A5F] px-4 text-xs font-semibold text-white hover:bg-[#162C49] disabled:opacity-60 sm:h-10 sm:min-h-0"
               >
                 {changingPwd && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                 Simpan Password Baru
@@ -341,13 +356,13 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
                   Cukup isi <strong>ID Admin / username</strong> singkat (contoh:{' '}
                   <span className="font-mono">admin2</span> atau{' '}
                   <span className="font-mono">budi</span>) tanpa perlu email. Admin baru langsung
-                  bisa masuk lewat tab <strong>Admin</strong>.
+                  bisa masuk lewat halaman <strong>Masuk Admin</strong>.
                 </>
               ) : (
                 <>
                   Cukup ketik ID singkat tanpa email (contoh:{' '}
                   <span className="font-mono">admin2</span>) — atau email lengkap bila perlu.
-                  Login tetap memakai ID tersebut di tab <strong>Admin</strong>.
+                  Login tetap memakai ID tersebut di halaman <strong>Masuk Admin</strong>.
                 </>
               )}
             </p>
@@ -451,7 +466,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
               <button
                 type="submit"
                 disabled={creatingAdmin}
-                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#7D0606] px-4 text-xs font-semibold text-white hover:bg-[#5C0404] disabled:opacity-60"
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#7D0606] px-4 text-xs font-semibold text-white hover:bg-[#5C0404] disabled:opacity-60 sm:h-10 sm:min-h-0"
               >
                 {creatingAdmin ? (
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -462,7 +477,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
               </button>
               <p className="text-[11px] leading-relaxed text-slate-500">
                 Pembuatan akun tidak akan mengeluarkan sesi login Anda saat ini. Admin baru bisa
-                langsung masuk lewat tab <strong>Admin</strong> dan mengganti password sendiri.
+                langsung masuk lewat halaman <strong>Masuk Admin</strong> dan mengganti password sendiri.
               </p>
             </form>
           )}

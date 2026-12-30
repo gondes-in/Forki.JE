@@ -19,7 +19,7 @@ import {
   isSupabaseMode,
   OperationType,
 } from './firebase';
-import { callSupabaseRpc, requireSupabaseAdminToken } from './supabaseClient';
+import { callSupabaseRpc, resolveSupabaseAdminToken } from './supabaseClient';
 
 export const ADMINS_COLLECTION = 'admins';
 
@@ -70,7 +70,7 @@ export async function isActiveRegisteredAdmin(uid?: string | null): Promise<bool
 
 export async function listRegisteredAdmins(): Promise<RegisteredAdminAccount[]> {
   if (isSupabaseMode()) {
-    const token = requireSupabaseAdminToken();
+    const token = await resolveSupabaseAdminToken();
     const rows = await callSupabaseRpc<Array<Record<string, unknown>>>('forki_admin_list', {
       p_token: token,
     });
@@ -99,7 +99,7 @@ export async function createRegisteredAdminAccount(input: {
   }
 
   if (isSupabaseMode()) {
-    const token = requireSupabaseAdminToken();
+    const token = await resolveSupabaseAdminToken();
     const created = await callSupabaseRpc<Record<string, unknown>>('forki_admin_create', {
       p_token: token,
       p_username: input.usernameOrEmail.trim().toLowerCase(),
@@ -143,7 +143,7 @@ export async function createRegisteredAdminAccount(input: {
 
 export async function toggleRegisteredAdminActive(uid: string, active: boolean): Promise<void> {
   if (isSupabaseMode()) {
-    const token = requireSupabaseAdminToken();
+    const token = await resolveSupabaseAdminToken();
     await callSupabaseRpc('forki_admin_toggle', {
       p_token: token,
       p_admin_id: uid,
@@ -165,7 +165,7 @@ export async function toggleRegisteredAdminActive(uid: string, active: boolean):
 
 export async function deleteRegisteredAdminRecord(uid: string): Promise<void> {
   if (isSupabaseMode()) {
-    const token = requireSupabaseAdminToken();
+    const token = await resolveSupabaseAdminToken();
     await callSupabaseRpc('forki_admin_delete', {
       p_token: token,
       p_admin_id: uid,

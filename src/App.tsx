@@ -17,10 +17,11 @@ import {
   upsertIjazahParticipants,
 } from './lib/shindokaSupabase';
 import {
-  signOutTempAdmin,
-  subscribeTempAdmin,
-  type TempAdminUser,
-} from './lib/shindokaTempAuth';
+  subscribeSupabaseAdmin,
+  supabaseAdminLogout,
+  type SupabaseAdminSessionUser,
+} from './lib/supabaseClient';
+import { signOutTempAdmin } from './lib/shindokaTempAuth';
 import { formatTingkatSabuk, normalizeQrKey } from './lib/shindokaNormalizer';
 import { PublicPortalLanding } from './components/shindoka/PublicPortalLanding';
 import { PublicVerificationView } from './components/shindoka/PublicVerificationView';
@@ -67,7 +68,7 @@ export function App() {
 
   const [supabaseConfigured, setSupabaseConfigured] = useState(false);
   const [adminUser, setAdminUser] = useState<User | null>(null);
-  const [tempAdmin, setTempAdmin] = useState<TempAdminUser | null>(null);
+  const [rpcAdmin, setRpcAdmin] = useState<SupabaseAdminSessionUser | null>(null);
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [syncingSupabase, setSyncingSupabase] = useState(false);
   const [bannerMessage, setBannerMessage] = useState<{
@@ -101,22 +102,22 @@ export function App() {
       unsubSupabase = fn;
     });
 
-    const unsubTemp = subscribeTempAdmin((temp) => {
-      setTempAdmin(temp);
-      if (temp) {
+    const unsubRpc = subscribeSupabaseAdmin((admin) => {
+      setRpcAdmin(admin);
+      if (admin) {
         setSurfaceMode('admin');
       }
     });
 
     return () => {
       unsubSupabase?.();
-      unsubTemp();
+      unsubRpc();
     };
   }, []);
 
-  const hasStudioAccess = Boolean(adminUser || tempAdmin);
+  const hasStudioAccess = Boolean(adminUser || rpcAdmin);
   const activeAdminLabel =
-    adminUser?.email || (tempAdmin ? `Sementara (${tempAdmin.username})` : null);
+    rpcAdmin?.displayName || rpcAdmin?.email || adminUser?.email || null;
 
   const handleChangeLayout = (next: ShindokaLayoutConfig) => {
     setLayout(next);
@@ -234,7 +235,7 @@ export function App() {
 
   const handleFullAdminLogout = () => {
     signOutTempAdmin();
-    void signOutSupabaseAdmin().finally(() => {
+    void Promise.allSettled([supabaseAdminLogout(), signOutSupabaseAdmin()]).finally(() => {
       setSurfaceMode('umum');
     });
   };
@@ -287,8 +288,8 @@ export function App() {
 
       <ShindokaAdminWorkspace
         supabaseUser={adminUser}
-        tempAdmin={tempAdmin}
-        onOpenPublicLanding={() => setSurfaceMode('umum')}
+        supabaseRpcAdmin={rpcAdmin}
+        tempAdmin={null}
         onOpenSupabaseLoginModal={() => setAdminModalOpen(true)}
         onOpenVerifyRoute={openVerifyRoute}
         onLogout={handleFullAdminLogout}
@@ -315,6 +316,7 @@ export function App() {
         open={adminModalOpen}
         onClose={() => setAdminModalOpen(false)}
         user={adminUser}
+        rpcAdmin={rpcAdmin}
         supabaseConfigured={supabaseConfigured}
       />
     </>

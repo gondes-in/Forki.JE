@@ -8,7 +8,6 @@ import {
   CloudUpload,
   CreditCard,
   FileSpreadsheet,
-  Globe,
   IdCard,
   KeyRound,
   Layers,
@@ -23,6 +22,7 @@ import {
   ScanLine,
   Settings,
   ShieldCheck,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -48,6 +48,7 @@ import {
   checkSupabaseDatabaseReady,
   type SupabaseSchemaStatus,
 } from '../../lib/shindokaSupabase';
+import type { SupabaseAdminSessionUser } from '../../lib/supabaseClient';
 import {
   deleteOfficerAccount,
   deleteParticipantDoc,
@@ -111,12 +112,13 @@ export type ShindokaUnifiedTab =
   | AppTab
   | 'ijazah-data'
   | 'ijazah-editor'
-  | 'ijazah-drive';
+  | 'ijazah-drive'
+  | 'admin-accounts';
 
 interface ShindokaAdminWorkspaceProps {
   supabaseUser: SupabaseUser | null;
+  supabaseRpcAdmin?: SupabaseAdminSessionUser | null;
   tempAdmin: TempAdminUser | null;
-  onOpenPublicLanding: () => void;
   onOpenSupabaseLoginModal: () => void;
   onOpenVerifyRoute: (qrKey: string) => void;
   onLogout: () => void;
@@ -144,8 +146,8 @@ const DEFAULT_EVENT_SLUG = 'acara-utama';
 
 export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
   supabaseUser,
+  supabaseRpcAdmin = null,
   tempAdmin,
-  onOpenPublicLanding,
   onOpenSupabaseLoginModal,
   onOpenVerifyRoute,
   onLogout,
@@ -168,11 +170,44 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
   onChangeVerifyBaseUrl,
 }) => {
   const [activeTab, setActiveTab] = useState<ShindokaUnifiedTab>('ijazah-data');
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1280
+  );
+  const [isCoarsePointer, setIsCoarsePointer] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(pointer: coarse)').matches
+      : false
+  );
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sidebarPinned, setSidebarPinned] = useState(false);
+  const [sidebarPinned, setSidebarPinned] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    const coarse =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches;
+    return !coarse && window.innerWidth >= 1280;
+  });
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [schemaStatus, setSchemaStatus] = useState<SupabaseSchemaStatus | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
+
+  useEffect(() => {
+    const handleResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', handleResize);
+    const mq =
+      typeof window.matchMedia === 'function' ? window.matchMedia('(pointer: coarse)') : null;
+    const handlePointerChange = (e: MediaQueryListEvent) => setIsCoarsePointer(e.matches);
+    mq?.addEventListener?.('change', handlePointerChange);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      mq?.removeEventListener?.('change', handlePointerChange);
+    };
+  }, []);
+
+  const isCompactLayout = viewportWidth < 768;
+  const isTouchDevice = isCoarsePointer || viewportWidth < 1024;
+  const isDesktopWide = viewportWidth >= 1024 && !isCoarsePointer;
+  const canHoverSidebar = !isTouchDevice && viewportWidth >= 1024;
+  const effectivePinned = sidebarPinned && isDesktopWide;
 
   // State layanan anggota & sertifikat FORKI -> SHINDOKA
   const [eventId] = useState(DEFAULT_EVENT_SLUG);
@@ -248,23 +283,35 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
   const hoverCloseTimerRef = useRef<number | null>(null);
   const isAdmin = true;
 
+  const hasCloudAdmin = Boolean(supabaseUser || supabaseRpcAdmin);
+
   const activeEmail =
+    supabaseRpcAdmin?.email ||
     supabaseUser?.email ||
     auth?.currentUser?.email ||
     (tempAdmin ? `${tempAdmin.username}@shindoka.local` : 'admin@shindoka.id');
 
   const currentMemberDoc: MemberDoc = useMemo(
     () => ({
-      uid: supabaseUser?.id || auth?.currentUser?.uid || tempAdmin?.username || 'admin',
+      uid:
+        supabaseRpcAdmin?.uid ||
+        supabaseUser?.id ||
+        auth?.currentUser?.uid ||
+        tempAdmin?.username ||
+        'admin',
       officerId: 'ADMIN01',
-      displayName: supabaseUser?.email || tempAdmin?.username || 'Admin SHINDOKA',
+      displayName:
+        supabaseRpcAdmin?.displayName ||
+        supabaseUser?.email ||
+        tempAdmin?.username ||
+        'Admin SHINDOKA',
       email: activeEmail,
       role: 'admin',
       active: true,
       createdAt: null,
       updatedAt: null,
     }),
-    [supabaseUser, tempAdmin, activeEmail]
+    [supabaseRpcAdmin, supabaseUser, tempAdmin, activeEmail]
   );
 
   const fallbackFirebaseUser = useMemo(
@@ -371,7 +418,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
       }
 
       const hasCloudAuth =
-        (isSupabaseMode() && Boolean(supabaseUser)) ||
+        (isSupabaseMode() && hasCloudAdmin) ||
         (!isSupabaseMode() && Boolean(auth?.currentUser));
 
       if (hasCloudAuth) {
@@ -388,11 +435,11 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
       setSavedCertSnapshot(serializeCertificateSettings(certConfig));
       setStatusBanner(
         label === 'sertifikat'
-          ? 'Setingan template sertifikat disimpan di browser ini. Hubungkan Supabase Auth untuk sinkronisasi cloud.'
-          : 'Setingan template kartu anggota disimpan di browser ini. Hubungkan Supabase Auth untuk sinkronisasi cloud.'
+          ? 'Setingan template sertifikat disimpan di browser ini. Masuk sebagai Admin Supabase untuk sinkronisasi cloud.'
+          : 'Setingan template kartu anggota disimpan di browser ini. Masuk sebagai Admin Supabase untuk sinkronisasi cloud.'
       );
     },
-    [certConfig, eventId, supabaseUser]
+    [certConfig, eventId, hasCloudAdmin]
   );
 
   const handleSaveTemplateUpdates = useCallback(
@@ -402,7 +449,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
     ) => {
       const assetEntries = Object.entries(pendingAssets) as Array<[TemplateAssetId, string | null]>;
       const hasCloudAuth =
-        (isSupabaseMode() && Boolean(supabaseUser)) ||
+        (isSupabaseMode() && hasCloudAdmin) ||
         (!isSupabaseMode() && Boolean(auth?.currentUser));
 
       let localQuotaFailed = false;
@@ -456,18 +503,18 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
 
       if (localQuotaFailed && assetEntries.length > 0) {
         throw new Error(
-          'Ukuran gambar melebihi kapasitas penyimpanan browser. Hubungkan akun Supabase Auth agar desain baru tersimpan ke cloud.'
+          'Ukuran gambar melebihi kapasitas penyimpanan browser. Masuk sebagai Admin Supabase agar desain baru tersimpan ke cloud.'
         );
       }
 
       setSavedCertSnapshot(serializeCertificateSettings(certConfig));
       setStatusBanner(
         options.label === 'kartu anggota'
-          ? 'Pembaruan desain Template KTA disimpan di browser ini. Hubungkan Supabase Auth untuk sinkronisasi cloud.'
-          : 'Pembaruan Template Sertifikat disimpan di browser ini. Hubungkan Supabase Auth untuk sinkronisasi cloud.'
+          ? 'Pembaruan desain Template KTA disimpan di browser ini. Masuk sebagai Admin Supabase untuk sinkronisasi cloud.'
+          : 'Pembaruan Template Sertifikat disimpan di browser ini. Masuk sebagai Admin Supabase untuk sinkronisasi cloud.'
       );
     },
-    [certConfig, eventId, supabaseUser]
+    [certConfig, eventId, hasCloudAdmin]
   );
 
   const loadParticipantsList = useCallback(
@@ -580,12 +627,13 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
 
   const handleSelectMenu = (tab: ShindokaUnifiedTab) => {
     setActiveTab(tab);
-    if (!sidebarPinned) {
+    if (!effectivePinned) {
       setSidebarOpen(false);
     }
   };
 
   const openHoverSidebar = () => {
+    if (!canHoverSidebar) return;
     if (hoverCloseTimerRef.current !== null) {
       window.clearTimeout(hoverCloseTimerRef.current);
       hoverCloseTimerRef.current = null;
@@ -594,7 +642,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
   };
 
   const scheduleCloseSidebar = () => {
-    if (sidebarPinned) return;
+    if (!canHoverSidebar || effectivePinned) return;
     if (hoverCloseTimerRef.current !== null) {
       window.clearTimeout(hoverCloseTimerRef.current);
     }
@@ -654,6 +702,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
     {
       title: 'Pengaturan & Tim',
       items: [
+        { id: 'admin-accounts', label: 'Akun Admin', icon: <UserPlus className="h-4 w-4" /> },
         { id: 'officers', label: 'Tim & Data CSV', icon: <CreditCard className="h-4 w-4" /> },
         { id: 'settings', label: 'Pengaturan & Database', icon: <Settings className="h-4 w-4" /> },
       ],
@@ -671,6 +720,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
     scan: 'Pindai QR atau cari nama peserta untuk verifikasi dan cetak cepat.',
     participants: 'Kelola basis data peserta sertifikat beserta ekspor Excel/CSV dan PDF.',
     template: 'Pilih tema Ijazah/Sertifikat, atur posisi teks & QR Code, logo, tanda tangan, serta gambar depan & belakang.',
+    'admin-accounts': 'Tambah akun admin baru, atur status aktif/nonaktif, dan ganti password akun Anda.',
     officers: 'Atur akun panitia, QR portal, dan impor peserta dari berkas CSV/Excel.',
     settings: 'Konfigurasi koneksi database, akun admin, dan pengaturan utama portal.',
   };
@@ -686,37 +736,54 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
   return (
     <div className="min-h-dvh bg-[#F8FAFC] text-slate-900">
       <div className="no-print flex min-h-dvh flex-col">
-        {/* Top Bar Admin — selaras gaya FORKI */}
+        {/* Top Bar Admin — adaptif HP, tablet, laptop, & komputer */}
         <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
-          <div className="flex h-16 items-center justify-between gap-4 px-4 sm:px-6">
-            <div className="flex min-w-0 items-center gap-3">
+          <div
+            className={`flex items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6 ${
+              isCompactLayout ? 'h-14' : 'h-16'
+            }`}
+          >
+            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
               <button
                 type="button"
-                onClick={() => setSidebarOpen((v) => !v)}
-                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                onClick={() => {
+                  if (effectivePinned) {
+                    setSidebarPinned(false);
+                    setSidebarOpen(false);
+                  } else {
+                    setSidebarOpen((v) => !v);
+                  }
+                }}
+                className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap ${
+                  isTouchDevice ? 'min-h-[42px] min-w-[42px] px-2.5' : 'h-9 px-3'
+                }`}
                 aria-label="Buka atau tutup menu admin"
               >
                 <Menu className="h-4 w-4" />
-                <span className="hidden sm:inline">Menu</span>
+                {!isCompactLayout && <span className="hidden sm:inline">Menu</span>}
               </button>
 
-              <div className="flex min-w-0 items-center gap-2.5">
-                <ShindokaLogo size={32} className="shrink-0" />
-                <div className="flex min-w-0 items-center gap-2 whitespace-nowrap">
-                  <span className="font-[family-name:var(--font-brand)] text-sm font-extrabold tracking-[0.04em] text-slate-900 sm:text-base">
+              <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+                <ShindokaLogo size={isCompactLayout ? 28 : 32} className="shrink-0" />
+                <div className="flex min-w-0 flex-col sm:flex-row sm:items-center sm:gap-2">
+                  <span className="font-[family-name:var(--font-brand)] text-sm font-extrabold tracking-[0.04em] text-slate-900 whitespace-nowrap sm:text-base">
                     SHINDOKA
                   </span>
                   <span className="hidden text-xs text-slate-300 md:inline" aria-hidden="true">
                     ·
                   </span>
-                  <span className="hidden truncate text-xs font-semibold text-slate-600 md:inline">
+                  <span
+                    className={`truncate text-[11px] font-medium text-slate-500 sm:text-xs sm:font-semibold sm:text-slate-600 ${
+                      isCompactLayout ? 'max-w-[140px]' : 'hidden max-w-[240px] md:inline'
+                    }`}
+                  >
                     {activeNavTitle}
                   </span>
                 </div>
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -725,51 +792,59 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                   void loadParticipantsList(1, filter, pageSize);
                   setStatusBanner('Data dashboard berhasil disegarkan.');
                 }}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap ${
+                  isTouchDevice ? 'min-h-[42px] min-w-[42px] px-2.5' : 'h-9 px-3'
+                }`}
                 title="Segarkan Data"
+                aria-label="Segarkan Data"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                <span className="hidden lg:inline">Segarkan</span>
+                {!isCompactLayout && <span className="hidden lg:inline">Segarkan</span>}
               </button>
 
-              <button
-                type="button"
-                onClick={onOpenPublicLanding}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-              >
-                <Globe className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Laman Umum</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onOpenVerifyRoute(activePreviewIjazah.qrKey)}
-                className="hidden h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap xl:inline-flex"
-              >
-                <QrCode className="h-3.5 w-3.5" />
-                Cek QR
-              </button>
+              {!isCompactLayout && (
+                <button
+                  type="button"
+                  onClick={() => onOpenVerifyRoute(activePreviewIjazah.qrKey)}
+                  className="hidden h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap xl:inline-flex"
+                >
+                  <QrCode className="h-3.5 w-3.5" />
+                  Cek QR
+                </button>
+              )}
 
               <button
                 type="button"
                 onClick={onOpenSupabaseLoginModal}
-                className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold whitespace-nowrap ${
-                  supabaseUser
+                aria-label="Status akun admin"
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap ${
+                  isTouchDevice ? 'min-h-[42px] min-w-[42px] px-2.5' : 'h-9 px-3'
+                } ${
+                  hasCloudAdmin
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
                     : 'border-slate-300 bg-slate-50 text-slate-800 hover:bg-slate-100'
                 }`}
               >
-                {supabaseUser ? (
+                {hasCloudAdmin ? (
                   <>
-                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
-                    <span className="max-w-[120px] truncate">{supabaseUser.email || 'Admin'}</span>
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                    {!isCompactLayout && (
+                      <span className="hidden max-w-[140px] truncate sm:inline">
+                        {supabaseRpcAdmin?.displayName ||
+                          supabaseRpcAdmin?.email ||
+                          supabaseUser?.email ||
+                          'Admin'}
+                      </span>
+                    )}
                   </>
                 ) : (
                   <>
-                    <KeyRound className="h-3.5 w-3.5 text-[#1E3A5F]" />
-                    <span className="max-w-[130px] truncate">
-                      {tempAdmin ? `Lokal: ${tempAdmin.username}` : 'Login Supabase'}
-                    </span>
+                    <KeyRound className="h-3.5 w-3.5 shrink-0 text-[#1E3A5F]" />
+                    {!isCompactLayout && (
+                      <span className="hidden max-w-[130px] truncate sm:inline">
+                        {tempAdmin ? `Lokal: ${tempAdmin.username}` : 'Login Admin'}
+                      </span>
+                    )}
                   </>
                 )}
               </button>
@@ -779,7 +854,9 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                 onClick={onLogout}
                 title="Keluar Admin"
                 aria-label="Keluar Admin"
-                className="inline-flex h-9 items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                className={`inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:border-red-300 hover:bg-red-50 hover:text-red-700 ${
+                  isTouchDevice ? 'min-h-[42px] min-w-[42px] px-2.5' : 'h-9 px-2.5'
+                }`}
               >
                 <LogOut className="h-3.5 w-3.5" />
               </button>
@@ -787,58 +864,64 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
           </div>
         </header>
 
-        {/* Sensor tepi kiri untuk buka sidebar otomatis (desktop) */}
-        {!sidebarOpen && !sidebarPinned && (
+        {/* Sensor tepi kiri untuk buka sidebar otomatis (khusus perangkat mouse/non-touch) */}
+        {canHoverSidebar && !sidebarOpen && !effectivePinned && (
           <div
             onMouseEnter={openHoverSidebar}
-            className="fixed inset-y-16 left-0 z-20 hidden w-3 lg:block"
+            className="fixed inset-y-16 left-0 z-20 w-3"
             aria-hidden="true"
           />
         )}
 
         <div className="relative flex flex-1">
-          {/* Backdrop mobile bila sidebar dibuka */}
-          {sidebarOpen && !sidebarPinned && (
+          {/* Backdrop bila sidebar mode laci dibuka */}
+          {sidebarOpen && !effectivePinned && (
             <div
               onClick={() => setSidebarOpen(false)}
-              className="fixed inset-0 z-30 bg-black/25 lg:bg-transparent"
+              className="fixed inset-0 z-30 bg-black/35 backdrop-blur-[1px]"
             />
           )}
 
-          {/* Auto-Hide Sidebar gaya FORKI */}
+          {/* Sidebar Adaptif: pinned di komputer, drawer sentuh di tablet/HP/mode desktop HP */}
           <aside
             onMouseEnter={openHoverSidebar}
             onMouseLeave={scheduleCloseSidebar}
             className={`${
-              sidebarPinned
+              effectivePinned
                 ? 'sticky top-16 h-[calc(100dvh-4rem)] w-[264px] shrink-0 border-r border-slate-200 bg-white'
-                : `fixed left-0 top-16 z-40 h-[calc(100dvh-4rem)] w-[264px] border-r border-slate-200 bg-white shadow-xl transition-transform duration-200 ${
-                    sidebarOpen ? 'translate-x-0' : '-translate-x-full'
-                  }`
+                : `fixed left-0 z-40 w-[min(290px,86vw)] border-r border-slate-200 bg-white shadow-xl transition-transform duration-200 ${
+                    isCompactLayout
+                      ? 'top-14 h-[calc(100dvh-3.5rem)] pb-[env(safe-area-inset-bottom)]'
+                      : 'top-16 h-[calc(100dvh-4rem)]'
+                  } ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`
             } overflow-y-auto px-3.5 py-4`}
           >
-            <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
-              <span className="text-xs font-semibold text-slate-500">
+            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3">
+              <span className="text-xs font-semibold text-slate-600">
                 Menu Admin
               </span>
               <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextPin = !sidebarPinned;
-                    setSidebarPinned(nextPin);
-                    setSidebarOpen(nextPin);
-                  }}
-                  title={sidebarPinned ? 'Lepas sematan menu (auto-hide)' : 'Sematkan menu'}
-                  className="hidden h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 lg:inline-flex"
-                >
-                  {sidebarPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
-                </button>
-                {!sidebarPinned && (
+                {isDesktopWide && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextPin = !effectivePinned;
+                      setSidebarPinned(nextPin);
+                      setSidebarOpen(nextPin);
+                    }}
+                    title={effectivePinned ? 'Sembunyikan menu (auto-hide)' : 'Sematkan menu'}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                  >
+                    {effectivePinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+                  </button>
+                )}
+                {!effectivePinned && (
                   <button
                     type="button"
                     onClick={() => setSidebarOpen(false)}
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 lg:hidden"
+                    className={`inline-flex items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 ${
+                      isTouchDevice ? 'min-h-[40px] min-w-[40px]' : 'h-8 w-8'
+                    }`}
                     aria-label="Tutup menu"
                   >
                     <X className="h-4 w-4" />
@@ -847,13 +930,13 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
               </div>
             </div>
 
-            <nav className="space-y-5">
+            <nav className="space-y-5 pb-6">
               {navGroups.map((group) => (
                 <div key={group.title}>
                   <p className="mb-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                     {group.title}
                   </p>
-                  <div className="space-y-0.5">
+                  <div className="space-y-1">
                     {group.items.map((item) => {
                       const active = activeTab === item.id;
                       return (
@@ -861,7 +944,9 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                           key={item.id}
                           type="button"
                           onClick={() => handleSelectMenu(item.id)}
-                          className={`flex h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-left text-xs font-semibold transition-colors ${
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 text-left text-xs font-semibold transition-colors ${
+                            isTouchDevice ? 'min-h-[44px] py-2' : 'h-9'
+                          } ${
                             active
                               ? 'bg-[#1E3A5F] text-white'
                               : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
@@ -890,7 +975,13 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
           </aside>
 
           {/* Konten Utama */}
-          <main className="min-w-0 flex-1 px-4 py-6 sm:px-8">
+          <main
+            className={`min-w-0 flex-1 ${
+              isCompactLayout
+                ? 'px-3 py-4 pb-24'
+                : 'px-4 py-5 sm:px-6 lg:px-8 lg:py-6'
+            }`}
+          >
             <div className="mx-auto max-w-[1360px] space-y-5">
               {/* Header Halaman Kontekstual (hanya untuk panel tanpa <h1> internal) */}
               {(activeTab === 'members' ||
@@ -924,8 +1015,10 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                   <span>
                     Tabel database Supabase belum dibuat. Jalankan file{' '}
                     <strong className="font-semibold">SKRIP_DATABASE_SUPABASE_SHINDOKA.txt</strong>{' '}
-                    di Supabase SQL Editor, lalu buat akun{' '}
-                    <code className="font-mono font-semibold">leptop.b480@gmail.com</code> di Authentication → Users.
+                    di Supabase SQL Editor, setelah itu login otomatis aktif dengan{' '}
+                    <code className="font-mono font-semibold">admin</code> /{' '}
+                    <code className="font-mono font-semibold">admin123</code> (atau{' '}
+                    <code className="font-mono font-semibold">leptop.b480@gmail.com</code>).
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
                     <a
@@ -946,19 +1039,17 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                 </div>
               )}
 
-              {tempAdmin && !supabaseUser && (
+              {tempAdmin && !hasCloudAdmin && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-700">
                   <span>
-                    Akses sesi lokal aktif (<strong className="font-semibold text-slate-900">{tempAdmin.username}</strong>). Hubungkan akun{' '}
-                    <code className="font-mono font-semibold text-slate-900">leptop.b480@gmail.com</code>{' '}
-                    untuk menyimpan data ijazah, template sertifikat, dan KTA ke Supabase.
+                    Akses sesi lokal aktif (<strong className="font-semibold text-slate-900">{tempAdmin.username}</strong>). Masuk dengan akun admin Supabase untuk menyimpan data ijazah, template sertifikat, dan KTA ke cloud.
                   </span>
                   <button
                     type="button"
                     onClick={onOpenSupabaseLoginModal}
                     className="font-semibold text-[#1E3A5F] hover:underline whitespace-nowrap"
                   >
-                    Hubungkan leptop.b480@gmail.com
+                    Masuk Admin Supabase
                   </button>
                 </div>
               )}
@@ -1025,9 +1116,10 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                     onSelectPreviewIjazahId(row.id);
                     handleSelectMenu('ijazah-drive');
                   }}
-                  isAdminLoggedIn={Boolean(supabaseUser)}
+                  isAdminLoggedIn={hasCloudAdmin}
                   onOpenAdminLogin={onOpenSupabaseLoginModal}
                   syncingSupabase={syncingIjazahSupabase}
+                  compactMode={isCompactLayout}
                 />
               )}
 
@@ -1062,7 +1154,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                     onUpdateIjazahParticipant(id, { pdfDriveUrl: link });
                   }}
                   onOpenVerifyRoutePreview={onOpenVerifyRoute}
-                  isAdminLoggedIn={Boolean(supabaseUser)}
+                  isAdminLoggedIn={hasCloudAdmin}
                 />
               )}
 
@@ -1474,27 +1566,93 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                     }}
                   />
 
-                  <AdminAccountsPanel
-                    currentUser={fallbackFirebaseUser}
-                    isRootAdmin={true}
-                    refreshKey={refreshTick}
-                    onStatusMessage={(msg) => setStatusBanner(msg)}
-                    onConfirmDelete={(acc, onConfirmed) =>
-                      setConfirmState({
-                        isOpen: true,
-                        title: 'Hapus Akun Admin',
-                        description: `Hapus akun admin "${acc.email}"?`,
-                        confirmLabel: 'Hapus',
-                        tone: 'danger',
-                        onConfirm: onConfirmed,
-                      })
-                    }
-                  />
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-5 py-4">
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-900">
+                        Kelola &amp; Tambah Akun Admin
+                      </h3>
+                      <p className="mt-0.5 text-xs text-slate-600">
+                        Tambahkan akun admin baru tanpa email atau ganti password akun Anda di menu Akun Admin.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectMenu('admin-accounts')}
+                      className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#1E3A5F] px-4 text-xs font-semibold text-white hover:bg-[#162C49] whitespace-nowrap"
+                    >
+                      <UserPlus className="h-4 w-4" />
+                      Buka Akun Admin
+                    </button>
+                  </div>
                 </div>
+              )}
+
+              {/* 12. Kelola Akun Admin (Tambah Akun & Ganti Password) */}
+              {activeTab === 'admin-accounts' && (
+                <AdminAccountsPanel
+                  currentUser={fallbackFirebaseUser}
+                  isRootAdmin={Boolean(supabaseUser || supabaseRpcAdmin?.isRoot)}
+                  refreshKey={refreshTick}
+                  onStatusMessage={(msg) => setStatusBanner(msg)}
+                  onConfirmDelete={(acc, onConfirmed) =>
+                    setConfirmState({
+                      isOpen: true,
+                      title: 'Hapus Akun Admin',
+                      description: `Hapus akun admin "${acc.email}"?`,
+                      confirmLabel: 'Hapus',
+                      tone: 'danger',
+                      onConfirm: onConfirmed,
+                    })
+                  }
+                />
               )}
             </div>
           </main>
         </div>
+
+        {/* Navigasi Cepat Bawah untuk layar HP / Mode HP */}
+        {isCompactLayout && (
+          <nav
+            aria-label="Navigasi cepat admin"
+            className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md"
+          >
+            <div className="grid h-14 grid-cols-5 items-stretch">
+              {(
+                [
+                  { id: 'ijazah-data', label: 'Ijazah', icon: <FileSpreadsheet className="h-[18px] w-[18px]" /> },
+                  { id: 'ijazah-editor', label: 'Editor', icon: <Layers className="h-[18px] w-[18px]" /> },
+                  { id: 'ijazah-drive', label: 'Cetak', icon: <CloudUpload className="h-[18px] w-[18px]" /> },
+                  { id: 'members', label: 'Anggota', icon: <Users className="h-[18px] w-[18px]" /> },
+                ] as const
+              ).map((item) => {
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSelectMenu(item.id)}
+                    className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
+                      active ? 'text-[#1E3A5F]' : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    {item.icon}
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setSidebarOpen((v) => !v)}
+                className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
+                  sidebarOpen ? 'text-[#1E3A5F]' : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <Menu className="h-[18px] w-[18px]" />
+                <span>Menu</span>
+              </button>
+            </div>
+          </nav>
+        )}
       </div>
 
       {/* Print Surface tersembunyi untuk cetak sertifikat / kartu barcode */}

@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { Check, Copy, Database, KeyRound, LogIn, LogOut, X } from 'lucide-react';
-import { signInSupabaseAdmin, signOutSupabaseAdmin } from '../../lib/shindokaSupabase';
+import { signInUnifiedAdmin, signOutSupabaseAdmin } from '../../lib/shindokaSupabase';
+import { supabaseAdminLogout, type SupabaseAdminSessionUser } from '../../lib/supabaseClient';
 
 interface SupabaseAdminModalProps {
   open: boolean;
   onClose: () => void;
   user: User | null;
+  rpcAdmin?: SupabaseAdminSessionUser | null;
   supabaseConfigured: boolean;
 }
 
@@ -35,9 +37,10 @@ export const SupabaseAdminModal: React.FC<SupabaseAdminModalProps> = ({
   open,
   onClose,
   user,
+  rpcAdmin = null,
   supabaseConfigured,
 }) => {
-  const [email, setEmail] = useState('leptop.b480@gmail.com');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,16 +49,19 @@ export const SupabaseAdminModal: React.FC<SupabaseAdminModalProps> = ({
 
   if (!open) return null;
 
+  const activeSessionLabel =
+    rpcAdmin?.displayName || rpcAdmin?.email || user?.email || user?.id || null;
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setLoading(true);
     try {
-      await signInSupabaseAdmin(email, password);
+      await signInUnifiedAdmin(email, password);
       setPassword('');
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal masuk ke Supabase Auth.');
+      setError(err instanceof Error ? err.message : 'Gagal masuk ke Supabase.');
     } finally {
       setLoading(false);
     }
@@ -65,7 +71,7 @@ export const SupabaseAdminModal: React.FC<SupabaseAdminModalProps> = ({
     setLoading(true);
     setError(null);
     try {
-      await signOutSupabaseAdmin();
+      await Promise.allSettled([supabaseAdminLogout(), signOutSupabaseAdmin()]);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal keluar sesi Admin.');
@@ -122,17 +128,17 @@ export const SupabaseAdminModal: React.FC<SupabaseAdminModalProps> = ({
             </div>
           )}
 
-          {user ? (
+          {activeSessionLabel ? (
             <div className="space-y-4">
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
-                  Sesi Admin Aktif
+                  Sesi Admin Supabase Aktif
                 </p>
                 <p className="mt-1 font-mono text-sm font-semibold text-neutral-950">
-                  {user.email || user.id}
+                  {activeSessionLabel}
                 </p>
                 <p className="mt-1 text-xs text-neutral-600">
-                  Anda memiliki izin tulis ke tabel <code className="font-mono">public.ijazah</code> (hanya metadata teks &amp; link Drive).
+                  Anda memiliki izin penuh untuk menyimpan data ijazah, Template Sertifikat, dan Template KTA ke Supabase.
                 </p>
               </div>
 
@@ -158,24 +164,23 @@ export const SupabaseAdminModal: React.FC<SupabaseAdminModalProps> = ({
           ) : (
             <form onSubmit={handleLogin} className="space-y-4">
               <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs leading-relaxed text-slate-700">
-                <p className="font-semibold text-slate-900">Langkah aktivasi cepat (sekali saja):</p>
+                <p className="font-semibold text-slate-900">Cara pakai otomatis ala FORKI:</p>
                 <ol className="mt-1.5 list-decimal space-y-1 pl-4">
                   <li>Salin <strong>SQL Lengkap</strong> di bawah, tempel di Supabase → <strong>SQL Editor</strong> → klik <strong>RUN</strong>.</li>
-                  <li>Buka Supabase → <strong>Authentication → Users → Add user</strong> untuk email <code className="font-mono font-semibold text-slate-900">leptop.b480@gmail.com</code> (buat password Anda).</li>
-                  <li>Masuk menggunakan email &amp; password tersebut di bawah ini.</li>
+                  <li>Login langsung memakai <code className="font-mono font-semibold text-slate-900">admin</code> / <code className="font-mono font-semibold text-slate-900">admin123</code> (atau email <code className="font-mono font-semibold text-slate-900">leptop.b480@gmail.com</code> jika sudah dibuat di Authentication).</li>
                 </ol>
               </div>
 
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-neutral-700">
-                  Email Admin
+                  Username / Email Admin
                 </label>
                 <input
-                  type="email"
+                  type="text"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="leptop.b480@gmail.com"
+                  placeholder="admin atau leptop.b480@gmail.com"
                   className="h-10 w-full rounded-lg border border-neutral-300 bg-white px-3.5 text-sm text-neutral-950 focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
                 />
               </div>

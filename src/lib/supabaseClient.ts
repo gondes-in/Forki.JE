@@ -303,5 +303,5 @@ export async function resolveSupabaseAdminToken(): Promise<string> {
     const jwt = await externalAuthTokenProvider().catch(() => null);
     if (jwt) return '';
   }
-  throw new Error('Silakan masuk terlebih dahulu menggunakan akun leptop.b480@gmail.com.');
+  throw new Error('Silakan masuk sebagai Admin terlebih dahulu.');
 }

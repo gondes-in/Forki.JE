@@ -5,7 +5,14 @@ import {
   normalizeCellText,
   normalizeQrKey,
 } from './shindokaNormalizer';
-import { setExternalAuthTokenProvider } from './supabaseClient';
+import {
+  callSupabaseRpc,
+  getSupabaseSessionToken,
+  isSupabaseConfigured,
+  setExternalAuthTokenProvider,
+  supabaseAdminLogin,
+  type SupabaseAdminSessionUser,
+} from './supabaseClient';
 
 let cachedClient: SupabaseClient | null = null;
 let cachedEnvConfig: { url: string; anonKey: string } | null = null;
@@ -219,6 +226,56 @@ export async function signOutSupabaseAdmin(): Promise<void> {
 }
 
 /**
+ * Login tunggal otomatis ala FORKI:
+ * 1. Mencoba login langsung ke tabel public.forki_admins via RPC forki_admin_login
+ *    (langsung jalan cukup dengan config.json + skrip SQL, tanpa perlu setup Supabase Auth).
+ * 2. Jika input berupa email dan belum terdaftar di forki_admins, otomatis mencoba Supabase Auth.
+ */
+export async function signInUnifiedAdmin(
+  usernameOrEmail: string,
+  password: string
+): Promise<{ mode: 'rpc'; admin: SupabaseAdminSessionUser } | { mode: 'auth'; user: User }> {
+  const cleanId = usernameOrEmail.trim();
+  if (!cleanId || !password) {
+    throw new Error('Username/Email dan Password wajib diisi.');
+  }
+
+  let rpcError: unknown = null;
+  if (isSupabaseConfigured()) {
+    try {
+      const admin = await supabaseAdminLogin(cleanId, password);
+      return { mode: 'rpc', admin };
+    } catch (err) {
+      rpcError = err;
+    }
+  }
+
+  if (cleanId.includes('@')) {
+    try {
+      const user = await signInSupabaseAdmin(cleanId, password);
+      return { mode: 'auth', user };
+    } catch (authErr) {
+      const rpcMsg = rpcError instanceof Error ? rpcError.message : '';
+      const authMsg = authErr instanceof Error ? authErr.message : '';
+      if (rpcMsg.toLowerCase().includes('could not find the function') || rpcMsg.toLowerCase().includes('pgrst202')) {
+        throw new Error(
+          'Tabel & fungsi database Supabase belum dibuat. Jalankan SKRIP_DATABASE_SUPABASE_SHINDOKA.txt di Supabase SQL Editor terlebih dahulu.'
+        );
+      }
+      throw new Error(authMsg || rpcMsg || 'Username/Email atau password salah.');
+    }
+  }
+
+  const rpcMsg = rpcError instanceof Error ? rpcError.message : '';
+  if (rpcMsg.toLowerCase().includes('could not find the function') || rpcMsg.toLowerCase().includes('pgrst202')) {
+    throw new Error(
+      'Tabel & fungsi database Supabase belum dibuat. Jalankan SKRIP_DATABASE_SUPABASE_SHINDOKA.txt di Supabase SQL Editor terlebih dahulu.'
+    );
+  }
+  throw new Error(rpcMsg || 'Username atau password Admin salah.');
+}
+
+/**
  * Mode Verifikasi Publik (?no=KODE):
  * Mengambil satu baris dari public.ijazah tanpa perlu login menggunakan qr_key yang sudah dinormalisasi.
  */
@@ -316,16 +373,6 @@ export async function fetchAllIjazahParticipants(): Promise<ShindokaParticipant[
 export async function upsertIjazahParticipants(
   participants: ShindokaParticipant[]
 ): Promise<{ count: number }> {
-  const client = await getShindokaSupabaseClient();
-  if (!client) {
-    throw new Error('Konfigurasi Supabase belum tersedia.');
-  }
-
-  const { data: sessionData } = await client.auth.getSession();
-  if (!sessionData.session) {
-    throw new Error('Silakan login Admin Supabase terlebih dahulu untuk menyimpan data.');
-  }
-
   // Deduplikasi berdasarkan qr_key agar upsert batch tidak gagal karena duplicate key dalam satu request
   const dedupedMap = new Map<string, ShindokaSupabaseRow>();
   for (const p of participants) {
@@ -336,6 +383,29 @@ export async function upsertIjazahParticipants(
   }
   const rows = Array.from(dedupedMap.values());
   if (rows.length === 0) return { count: 0 };
+
+  const rpcToken = getSupabaseSessionToken();
+  if (rpcToken) {
+    const chunkSize = 100;
+    for (let i = 0; i < rows.length; i += chunkSize) {
+      const chunk = rows.slice(i, i + chunkSize);
+      await callSupabaseRpc<number>('forki_ijazah_upsert_batch', {
+        p_token: rpcToken,
+        p_rows: chunk,
+      });
+    }
+    return { count: rows.length };
+  }
+
+  const client = await getShindokaSupabaseClient();
+  if (!client) {
+    throw new Error('Konfigurasi Supabase belum tersedia.');
+  }
+
+  const { data: sessionData } = await client.auth.getSession();
+  if (!sessionData.session) {
+    throw new Error('Silakan login Admin terlebih dahulu untuk menyimpan data.');
+  }
 
   const chunkSize = 100;
   for (let i = 0; i < rows.length; i += chunkSize) {
@@ -354,12 +424,21 @@ export async function upsertIjazahParticipants(
 export async function updateSingleParticipantSupabase(
   participant: ShindokaParticipant
 ): Promise<boolean> {
+  const row = participantToSupabaseRow(participant);
+  const rpcToken = getSupabaseSessionToken();
+  if (rpcToken) {
+    await callSupabaseRpc<number>('forki_ijazah_upsert_batch', {
+      p_token: rpcToken,
+      p_rows: [row],
+    });
+    return true;
+  }
+
   const client = await getShindokaSupabaseClient();
   if (!client) return false;
   const { data: sessionData } = await client.auth.getSession();
   if (!sessionData.session) return false;
 
-  const row = participantToSupabaseRow(participant);
   const { error } = await client.from('ijazah').upsert([row], {
     onConflict: 'qr_key',
   });

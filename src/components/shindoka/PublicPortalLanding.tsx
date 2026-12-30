@@ -6,9 +6,6 @@ import {
   ArrowRight,
   Camera,
   CameraOff,
-  Check,
-  Copy,
-  Database,
   Download,
   Eye,
   EyeOff,
@@ -20,14 +17,7 @@ import {
 } from 'lucide-react';
 import type { ShindokaParticipant } from '../../types/shindoka';
 import { buildVerificationUrl, normalizeQrKey } from '../../lib/shindokaNormalizer';
-import { searchIjazahByName, signInSupabaseAdmin } from '../../lib/shindokaSupabase';
-import {
-  claimAndSignInTempAdmin,
-  getClaimedTempAdminUsername,
-  hasClaimedTempAdminAccount,
-  resetTempAdminAccount,
-  signInTempAdmin,
-} from '../../lib/shindokaTempAuth';
+import { searchIjazahByName, signInUnifiedAdmin } from '../../lib/shindokaSupabase';
 import { getDefaultVerifyBaseUrl } from '../../lib/shindokaPreset';
 import { generateQrWithLogoDataUrl } from '../../lib/qrWithLogo';
 import { ShindokaLogo } from './ShindokaLogo';
@@ -53,27 +43,6 @@ const SHINDOKA_QR_SEAL_DATA_URL = `data:image/svg+xml;utf8,${encodeURIComponent(
   </svg>`
 )}`;
 
-const SQL_SNIPPET = `CREATE TABLE IF NOT EXISTS public.ijazah (
-  qr_key TEXT PRIMARY KEY,
-  no TEXT NOT NULL DEFAULT '',
-  nomor_ijazah TEXT NOT NULL DEFAULT '',
-  nama TEXT NOT NULL DEFAULT '',
-  ttl TEXT NOT NULL DEFAULT '',
-  alamat TEXT NOT NULL DEFAULT '',
-  tanggal_ujian TEXT NOT NULL DEFAULT '',
-  pengcab TEXT NOT NULL DEFAULT '',
-  sabuk TEXT NOT NULL DEFAULT '',
-  kyu TEXT NOT NULL DEFAULT '',
-  tingkat_sabuk TEXT NOT NULL DEFAULT '',
-  dikeluarkan TEXT NOT NULL DEFAULT '',
-  pada_tanggal TEXT NOT NULL DEFAULT '',
-  foto_drive_url TEXT NOT NULL DEFAULT '',
-  pdf_drive_url TEXT NOT NULL DEFAULT '',
-  extra_columns JSONB NOT NULL DEFAULT '{}'::jsonb,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);`;
-
 export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
   supabaseConfigured,
   isAdminLoggedIn,
@@ -82,7 +51,6 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
   onEnterAdminDashboard,
 }) => {
   const [pageView, setPageView] = useState<'umum' | 'portal' | 'admin_login'>('umum');
-  const [loginMethod, setLoginMethod] = useState<'supabase' | 'sementara'>('sementara');
   const [searchMode, setSearchMode] = useState<'nomor' | 'nama'>('nomor');
 
   const [nomorInput, setNomorInput] = useState('');
@@ -103,15 +71,6 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
   const [showPass, setShowPass] = useState(false);
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
-  const [showSqlHelp, setShowSqlHelp] = useState(false);
-  const [copiedSql, setCopiedSql] = useState(false);
-
-  const [tempClaimed, setTempClaimed] = useState<boolean>(() => hasClaimedTempAdminAccount());
-  const [tempUsername, setTempUsername] = useState<string>(
-    () => getClaimedTempAdminUsername() || ''
-  );
-  const [tempPassword, setTempPassword] = useState('');
-  const [showTempPass, setShowTempPass] = useState(false);
 
   const portalRootUrl = useMemo(() => getDefaultVerifyBaseUrl(), []);
 
@@ -262,54 +221,14 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
     setLoginError(null);
     setLoginBusy(true);
     try {
-      await signInSupabaseAdmin(email, password);
+      await signInUnifiedAdmin(email, password);
       setPassword('');
       onEnterAdminDashboard();
     } catch (err) {
-      setLoginError(err instanceof Error ? err.message : 'Email atau password Admin salah.');
+      setLoginError(err instanceof Error ? err.message : 'Username/Email atau password Admin salah.');
     } finally {
       setLoginBusy(false);
     }
-  };
-
-  const handleTempLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginError(null);
-    setLoginBusy(true);
-    try {
-      if (!tempClaimed) {
-        await claimAndSignInTempAdmin(tempUsername, tempPassword);
-        setTempClaimed(true);
-      } else {
-        await signInTempAdmin(tempUsername, tempPassword);
-      }
-      setTempPassword('');
-      onEnterAdminDashboard();
-    } catch (err) {
-      setLoginError(err instanceof Error ? err.message : 'Gagal masuk akun sementara.');
-    } finally {
-      setLoginBusy(false);
-    }
-  };
-
-  const handleResetTempAccount = () => {
-    resetTempAdminAccount();
-    setTempClaimed(false);
-    setTempUsername('');
-    setTempPassword('');
-    setLoginError(null);
-  };
-
-  const handleCopySql = async () => {
-    try {
-      const res = await fetch('/schema_shindoka_ijazah.sql');
-      const fullSql = res.ok ? await res.text() : SQL_SNIPPET;
-      await navigator.clipboard.writeText(fullSql);
-    } catch {
-      await navigator.clipboard.writeText(SQL_SNIPPET).catch(() => undefined);
-    }
-    setCopiedSql(true);
-    window.setTimeout(() => setCopiedSql(false), 2000);
   };
 
   return (
@@ -377,270 +296,110 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
       {/* Main Content */}
       <main className="flex flex-1 items-center">
         {pageView === 'admin_login' ? (
-          <div className="mx-auto flex w-full max-w-5xl justify-center px-5 py-12 sm:px-8">
-            <section className="w-full max-w-[380px]">
-              <h1 className="font-[family-name:var(--font-display)] text-2xl font-bold tracking-[-0.02em] text-neutral-950">
-                Masuk Admin
-              </h1>
-              <p className="mt-1.5 text-sm text-neutral-500">
-                Khusus pengurus SHINDOKA Jawa Tengah.
-              </p>
+          <div className="mx-auto flex w-full max-w-5xl justify-center px-5 py-12 sm:px-8 sm:py-16">
+            <section className="w-full max-w-[400px] rounded-2xl border border-neutral-200 bg-white p-7 shadow-sm sm:p-8">
+              <div className="flex flex-col items-center text-center">
+                <ShindokaLogo size={52} className="mb-3" />
+                <h1 className="font-[family-name:var(--font-display)] text-2xl font-bold tracking-[-0.02em] text-neutral-950">
+                  Masuk Admin
+                </h1>
+                <p className="mt-1.5 text-sm text-neutral-500">
+                  Khusus pengurus SHINDOKA Jawa Tengah.
+                </p>
+              </div>
 
               {isAdminLoggedIn ? (
-                <div className="mt-6 space-y-4 border-t border-neutral-200 pt-5">
+                <div className="mt-6 space-y-4 border-t border-neutral-100 pt-5 text-center">
                   <p className="text-xs font-semibold text-emerald-700">
                     Sesi aktif: {adminLabel || 'Admin SHINDOKA'}
                   </p>
                   <button
                     type="button"
                     onClick={onEnterAdminDashboard}
-                    className="inline-flex h-11 w-full items-center justify-center rounded-md bg-neutral-950 px-5 text-sm font-medium text-white transition-colors hover:bg-neutral-800"
+                    className="inline-flex h-11 w-full items-center justify-center rounded-lg bg-neutral-950 px-5 text-sm font-medium text-white transition-colors hover:bg-neutral-800"
                   >
                     Masuk Dashboard Admin
                   </button>
                 </div>
               ) : (
-                <>
-                  <div className="mt-6 grid grid-cols-2 rounded-md border border-neutral-200 bg-neutral-50 p-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLoginMethod('sementara');
-                        setLoginError(null);
-                      }}
-                      className={`h-8 rounded px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                        loginMethod === 'sementara'
-                          ? 'bg-white text-neutral-950 shadow-xs'
-                          : 'text-neutral-600 hover:text-neutral-950'
-                      }`}
-                    >
-                      Login Sementara
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLoginMethod('supabase');
-                        setLoginError(null);
-                      }}
-                      className={`h-8 rounded px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                        loginMethod === 'supabase'
-                          ? 'bg-white text-neutral-950 shadow-xs'
-                          : 'text-neutral-600 hover:text-neutral-950'
-                      }`}
-                    >
-                      Supabase Auth
-                    </button>
-                  </div>
-
-                  {loginMethod === 'sementara' ? (
-                    <form onSubmit={(e) => void handleTempLoginSubmit(e)} className="mt-6 space-y-4">
-                      <p className="text-xs leading-relaxed text-neutral-500">
-                        {tempClaimed ? (
-                          'Masukkan username dan password sementara yang tersimpan di browser ini.'
-                        ) : (
-                          <>
-                            Buat akun sementara untuk masuk dashboard (contoh:{' '}
-                            <code className="font-mono font-semibold text-neutral-900">admin</code> /{' '}
-                            <code className="font-mono font-semibold text-neutral-900">admin</code>).
-                          </>
-                        )}
-                      </p>
-
-                      <div>
-                        <label
-                          htmlFor="shindoka-temp-username"
-                          className="block text-xs font-medium text-neutral-700"
-                        >
-                          ID Admin / Username
-                        </label>
-                        <input
-                          id="shindoka-temp-username"
-                          type="text"
-                          required
-                          value={tempUsername}
-                          onChange={(e) => setTempUsername(e.target.value)}
-                          placeholder="admin"
-                          autoComplete="username"
-                          className="mt-1.5 h-11 w-full rounded-md border border-neutral-300 bg-white px-3.5 font-mono text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
-                        />
-                      </div>
-
-                      <div>
-                        <label
-                          htmlFor="shindoka-temp-password"
-                          className="block text-xs font-medium text-neutral-700"
-                        >
-                          Password
-                        </label>
-                        <div className="relative mt-1.5">
-                          <input
-                            id="shindoka-temp-password"
-                            type={showTempPass ? 'text' : 'password'}
-                            required
-                            value={tempPassword}
-                            onChange={(e) => setTempPassword(e.target.value)}
-                            placeholder="Minimal 4 karakter"
-                            autoComplete={tempClaimed ? 'current-password' : 'new-password'}
-                            className="h-11 w-full rounded-md border border-neutral-300 bg-white pl-3.5 pr-11 font-mono text-sm text-neutral-950 placeholder:font-sans placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowTempPass((v) => !v)}
-                            aria-label={showTempPass ? 'Sembunyikan password' : 'Lihat password'}
-                            className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-neutral-400 hover:text-neutral-900"
-                          >
-                            {showTempPass ? (
-                              <EyeOff className="h-4 w-4" aria-hidden="true" />
-                            ) : (
-                              <Eye className="h-4 w-4" aria-hidden="true" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-
-                      {loginError && (
-                        <div
-                          role="alert"
-                          className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900"
-                        >
-                          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
-                          <span>{loginError}</span>
-                        </div>
-                      )}
-
-                      <button
-                        type="submit"
-                        disabled={loginBusy}
-                        className="mt-2 inline-flex h-11 w-full items-center justify-center gap-2 rounded-md bg-neutral-950 px-5 text-sm font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-60"
-                      >
-                        {loginBusy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                        {tempClaimed ? 'Masuk Dashboard' : 'Simpan & Masuk Dashboard'}
-                      </button>
-
-                      {tempClaimed && (
-                        <div className="text-center">
-                          <button
-                            type="button"
-                            onClick={handleResetTempAccount}
-                            className="text-xs font-medium text-neutral-500 hover:text-neutral-950 hover:underline"
-                          >
-                            Atur ulang akun sementara
-                          </button>
-                        </div>
-                      )}
-                    </form>
-                  ) : (
-                    <form onSubmit={(e) => void handleAdminLoginSubmit(e)} className="mt-6 space-y-4">
-                      {!supabaseConfigured && (
-                        <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-xs leading-relaxed text-amber-950">
-                          Variabel <code className="font-mono font-semibold">VITE_SUPABASE_URL</code> dan{' '}
-                          <code className="font-mono font-semibold">VITE_SUPABASE_ANON_KEY</code> belum aktif.
-                        </div>
-                      )}
-
-                      <div>
-                        <label
-                          htmlFor="shindoka-admin-email"
-                          className="block text-xs font-medium text-neutral-700"
-                        >
-                          Email Admin
-                        </label>
-                        <input
-                          id="shindoka-admin-email"
-                          type="email"
-                          required
-                          value={email}
-                          onChange={(e) => setEmail(e.target.value)}
-                          placeholder="admin@shindoka.or.id"
-                          autoComplete="email"
-                          className="mt-1.5 h-11 w-full rounded-md border border-neutral-300 bg-white px-3.5 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
-                        />
-                      </div>
-
-                      <div>
-                        <label
-                          htmlFor="shindoka-admin-password"
-                          className="block text-xs font-medium text-neutral-700"
-                        >
-                          Password
-                        </label>
-                        <div className="relative mt-1.5">
-                          <input
-                            id="shindoka-admin-password"
-                            type={showPass ? 'text' : 'password'}
-                            required
-                            value={password}
-                            onChange={(e) => setPassword(e.target.value)}
-                            placeholder="Masukkan password"
-                            autoComplete="current-password"
-                            className="h-11 w-full rounded-md border border-neutral-300 bg-white pl-3.5 pr-11 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowPass((v) => !v)}
-                            aria-label={showPass ? 'Sembunyikan password' : 'Lihat password'}
-                            className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-neutral-400 hover:text-neutral-900"
-                          >
-                            {showPass ? (
-                              <EyeOff className="h-4 w-4" aria-hidden="true" />
-                            ) : (
-                              <Eye className="h-4 w-4" aria-hidden="true" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-
-                      {loginError && (
-                        <div
-                          role="alert"
-                          className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900"
-                        >
-                          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
-                          <span>{loginError}</span>
-                        </div>
-                      )}
-
-                      <button
-                        type="submit"
-                        disabled={loginBusy || !supabaseConfigured}
-                        className="mt-2 inline-flex h-11 w-full items-center justify-center gap-2 rounded-md bg-neutral-950 px-5 text-sm font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-60"
-                      >
-                        {loginBusy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                        Masuk Dashboard
-                      </button>
-                    </form>
+                <form onSubmit={(e) => void handleAdminLoginSubmit(e)} className="mt-7 space-y-4">
+                  {!supabaseConfigured && (
+                    <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs leading-relaxed text-amber-950">
+                      Koneksi database belum dikonfigurasi.
+                    </div>
                   )}
 
-                  <div className="mt-6 border-t border-neutral-200 pt-4">
-                    <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <label
+                      htmlFor="shindoka-admin-email"
+                      className="block text-xs font-semibold text-neutral-700"
+                    >
+                      Username / Email Admin
+                    </label>
+                    <input
+                      id="shindoka-admin-email"
+                      type="text"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="Masukkan username atau email"
+                      autoComplete="username"
+                      className="mt-1.5 h-11 w-full rounded-lg border border-neutral-300 bg-white px-3.5 text-sm text-neutral-950 placeholder:text-neutral-400 transition-colors focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="shindoka-admin-password"
+                      className="block text-xs font-semibold text-neutral-700"
+                    >
+                      Password
+                    </label>
+                    <div className="relative mt-1.5">
+                      <input
+                        id="shindoka-admin-password"
+                        type={showPass ? 'text' : 'password'}
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Masukkan password"
+                        autoComplete="current-password"
+                        className="h-11 w-full rounded-lg border border-neutral-300 bg-white pl-3.5 pr-11 text-sm text-neutral-950 placeholder:text-neutral-400 transition-colors focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
+                      />
                       <button
                         type="button"
-                        onClick={() => setShowSqlHelp((v) => !v)}
-                        className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-600 hover:text-neutral-950"
+                        onClick={() => setShowPass((v) => !v)}
+                        aria-label={showPass ? 'Sembunyikan password' : 'Lihat password'}
+                        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-neutral-400 hover:text-neutral-900"
                       >
-                        <Database className="h-3.5 w-3.5" aria-hidden="true" />
-                        {showSqlHelp ? 'Tutup Skema SQL' : 'Skema public.ijazah'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopySql()}
-                        className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-700 hover:text-neutral-950"
-                      >
-                        {copiedSql ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                        {showPass ? (
+                          <EyeOff className="h-4 w-4" aria-hidden="true" />
                         ) : (
-                          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                          <Eye className="h-4 w-4" aria-hidden="true" />
                         )}
-                        {copiedSql ? 'Tersalin' : 'Salin SQL'}
                       </button>
                     </div>
-                    {showSqlHelp && (
-                      <pre className="mt-3 max-h-44 overflow-auto rounded-md bg-neutral-950 p-3 font-mono text-[10px] leading-relaxed text-neutral-100">
-                        {SQL_SNIPPET}
-                      </pre>
-                    )}
                   </div>
-                </>
+
+                  {loginError && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900"
+                    >
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+                      <span>{loginError}</span>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={loginBusy || !supabaseConfigured}
+                    className="mt-2 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-neutral-950 px-5 text-sm font-semibold text-white transition-colors hover:bg-neutral-800 disabled:opacity-60"
+                  >
+                    {loginBusy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                    Masuk Dashboard
+                  </button>
+                </form>
               )}
             </section>
           </div>

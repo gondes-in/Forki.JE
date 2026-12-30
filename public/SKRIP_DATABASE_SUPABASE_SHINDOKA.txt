@@ -1811,5 +1811,82 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.forki_save_portal_display_options(TEXT, BOOLEAN, BOOLEAN) TO anon, authenticated;
 
+-- -----------------------------------------------------------------------------
+-- 8. RPC UPSERT DATA IJAZAH (MENDUKUNG LOGIN TUNGGAL ALA FORKI)
+-- -----------------------------------------------------------------------------
+
+CREATE OR REPLACE FUNCTION public.forki_ijazah_upsert_batch(
+  p_token TEXT,
+  p_rows JSONB
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_row JSONB;
+  v_count INTEGER := 0;
+BEGIN
+  PERFORM public._forki_require_admin(p_token);
+  IF p_rows IS NULL OR jsonb_typeof(p_rows) <> 'array' THEN
+    RETURN 0;
+  END IF;
+
+  FOR v_row IN SELECT * FROM jsonb_array_elements(p_rows)
+  LOOP
+    IF coalesce(trim(v_row ->> 'qr_key'), '') = '' THEN
+      CONTINUE;
+    END IF;
+    INSERT INTO public.ijazah (
+      qr_key, no, nomor_ijazah, nama, ttl, alamat, tanggal_ujian,
+      pengcab, sabuk, kyu, tingkat_sabuk, dikeluarkan, pada_tanggal,
+      foto_drive_url, pdf_drive_url, extra_columns, updated_at
+    )
+    VALUES (
+      trim(v_row ->> 'qr_key'),
+      coalesce(v_row ->> 'no', ''),
+      coalesce(v_row ->> 'nomor_ijazah', ''),
+      coalesce(v_row ->> 'nama', ''),
+      coalesce(v_row ->> 'ttl', ''),
+      coalesce(v_row ->> 'alamat', ''),
+      coalesce(v_row ->> 'tanggal_ujian', ''),
+      coalesce(v_row ->> 'pengcab', ''),
+      coalesce(v_row ->> 'sabuk', ''),
+      coalesce(v_row ->> 'kyu', ''),
+      coalesce(v_row ->> 'tingkat_sabuk', ''),
+      coalesce(v_row ->> 'dikeluarkan', ''),
+      coalesce(v_row ->> 'pada_tanggal', ''),
+      coalesce(v_row ->> 'foto_drive_url', ''),
+      coalesce(v_row ->> 'pdf_drive_url', ''),
+      coalesce(v_row -> 'extra_columns', '{}'::jsonb),
+      NOW()
+    )
+    ON CONFLICT (qr_key) DO UPDATE SET
+      no = EXCLUDED.no,
+      nomor_ijazah = EXCLUDED.nomor_ijazah,
+      nama = EXCLUDED.nama,
+      ttl = EXCLUDED.ttl,
+      alamat = EXCLUDED.alamat,
+      tanggal_ujian = EXCLUDED.tanggal_ujian,
+      pengcab = EXCLUDED.pengcab,
+      sabuk = EXCLUDED.sabuk,
+      kyu = EXCLUDED.kyu,
+      tingkat_sabuk = EXCLUDED.tingkat_sabuk,
+      dikeluarkan = EXCLUDED.dikeluarkan,
+      pada_tanggal = EXCLUDED.pada_tanggal,
+      foto_drive_url = EXCLUDED.foto_drive_url,
+      pdf_drive_url = EXCLUDED.pdf_drive_url,
+      extra_columns = EXCLUDED.extra_columns,
+      updated_at = NOW();
+    v_count := v_count + 1;
+  END LOOP;
+
+  RETURN v_count;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.forki_ijazah_upsert_batch(TEXT, JSONB) TO anon, authenticated;
+
 -- Segarkan cache skema Supabase agar fungsi RPC langsung terbaca oleh aplikasi
 NOTIFY pgrst, 'reload schema';
