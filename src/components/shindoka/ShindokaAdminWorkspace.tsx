@@ -1000,11 +1000,8 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
             </div>
 
             {/* Sidebar Footer Workspace Info (unboxed, anti-slop) */}
-            <div className="mt-4 border-t border-slate-100 px-2 pt-3 text-[11px] leading-relaxed text-slate-500">
-              <p className="truncate font-semibold text-slate-800">{eventDoc.title}</p>
-              <p className="truncate text-slate-500">
-                {activeAccountLabel} · {hasCloudAdmin ? 'Sinkron Cloud' : 'Sesi Lokal'}
-              </p>
+            <div className="mt-4 border-t border-slate-100 px-2 pt-3 text-[11px] leading-relaxed text-slate-400">
+              <p className="truncate">SHINDOKA Admin Workspace</p>
             </div>
           </aside>
 
