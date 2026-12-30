@@ -4,9 +4,11 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  Eye,
   FileDown,
   FileSpreadsheet,
   Loader2,
+  Pencil,
   Plus,
   Printer,
   QrCode,
@@ -15,7 +17,13 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type { CsvParticipantInput, EventDoc, Participant } from '../types';
+import type { CertificateConfig, CsvParticipantInput, EventDoc, Participant } from '../types';
+import {
+  type CertificateOrientation,
+  DEFAULT_CERT_CONFIG,
+  downloadCertificatePdf,
+  renderCertificateToCanvas,
+} from '../lib/certificateRenderer';
 import {
   mapCertificateSpreadsheetRow,
   resolveCertificateBarcodeValue,
@@ -29,6 +37,7 @@ export type ParticipantFilter = 'all' | 'queue' | 'pending' | 'printed' | 'downl
 
 interface ParticipantTableProps {
   event: EventDoc;
+  certConfig?: CertificateConfig;
   queueCount: number;
   downloadedCount: number;
   items: Participant[];
@@ -51,6 +60,7 @@ interface ParticipantTableProps {
   onOpenBarcodeCard: (participants: Participant[]) => void;
   onRequestResetStatus: (participant: Participant) => void;
   onRequestDelete: (participant: Participant) => void;
+  onSaveParticipant?: (input: CsvParticipantInput, existingBarcodeKey?: string) => Promise<Participant>;
   onImportParticipants?: (
     rows: CsvParticipantInput[],
     onProgress: (done: number, total: number) => void
@@ -65,8 +75,21 @@ interface ParticipantTableProps {
   pdfProgress?: { done: number; total: number } | null;
 }
 
+const EMPTY_CERT_FORM: CsvParticipantInput = {
+  barcode: '',
+  certificateNumber: '',
+  name: '',
+  ttl: '',
+  institution: '',
+  category: '',
+  award: '',
+  eventName: '',
+  organizer: '',
+};
+
 export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   event,
+  certConfig = DEFAULT_CERT_CONFIG,
   queueCount,
   downloadedCount,
   items,
@@ -89,6 +112,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   onOpenBarcodeCard,
   onRequestResetStatus,
   onRequestDelete,
+  onSaveParticipant,
   onImportParticipants,
   onSeedDemoParticipants,
   onExportCsv,
@@ -105,6 +129,16 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [previewParticipant, setPreviewParticipant] = useState<Participant | null>(null);
+  const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
+  const [previewOrientation, setPreviewOrientation] = useState<CertificateOrientation>('portrait');
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const [downloadingSinglePdf, setDownloadingSinglePdf] = useState(false);
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editingParticipant, setEditingParticipant] = useState<Participant | null>(null);
+  const [editForm, setEditForm] = useState<CsvParticipantInput>(EMPTY_CERT_FORM);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const tableSectionRef = useRef<HTMLDivElement | null>(null);
 
@@ -116,6 +150,100 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   useEffect(() => {
     setSearchPage(1);
   }, [activeSearchQuery, filter, pageSize, isSearchActive]);
+
+  useEffect(() => {
+    if (!previewParticipant) {
+      setPreviewDataUrl(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingPreview(true);
+    const canvas = document.createElement('canvas');
+    void renderCertificateToCanvas(canvas, certConfig, previewParticipant)
+      .then((orientation) => {
+        if (cancelled) return;
+        setPreviewOrientation(orientation);
+        setPreviewDataUrl(canvas.toDataURL('image/png', 1.0));
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingPreview(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [previewParticipant, certConfig]);
+
+  const openCreateModal = () => {
+    setEditingParticipant(null);
+    setEditForm({
+      ...EMPTY_CERT_FORM,
+      eventName: certConfig.eventName || '',
+      organizer: certConfig.cityAndDate || '',
+    });
+    setEditError(null);
+    setEditModalOpen(true);
+  };
+
+  const openEditModal = (p: Participant) => {
+    setEditingParticipant(p);
+    setEditForm({
+      barcode: p.barcode || p.certificateNumber || '',
+      certificateNumber: p.certificateNumber || p.barcode || '',
+      name: p.name || '',
+      ttl: p.ttl || '',
+      institution: p.institution || '',
+      category: p.category || '',
+      award: p.award || '',
+      eventName: p.eventName || '',
+      organizer: p.organizer || '',
+    });
+    setEditError(null);
+    setEditModalOpen(true);
+  };
+
+  const handleSaveEditSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveParticipant) return;
+    const cleanName = editForm.name.trim();
+    const cleanCode = (editForm.certificateNumber || editForm.barcode).trim();
+    if (!cleanName || !cleanCode) {
+      setEditError('Nama Lengkap dan Nomor Sertifikat / Kode wajib diisi.');
+      return;
+    }
+    setSavingEdit(true);
+    setEditError(null);
+    try {
+      const saved = await onSaveParticipant(
+        {
+          ...editForm,
+          name: cleanName,
+          certificateNumber: editForm.certificateNumber.trim() || cleanCode,
+          barcode: editForm.barcode.trim() || cleanCode,
+        },
+        editingParticipant?.barcodeKey
+      );
+      if (previewParticipant?.barcodeKey === saved.barcodeKey) {
+        setPreviewParticipant(saved);
+      }
+      setEditModalOpen(false);
+      setEditingParticipant(null);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Gagal menyimpan data sertifikat.');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handlePreviewDownloadPdf = async () => {
+    if (!previewParticipant) return;
+    setDownloadingSinglePdf(true);
+    try {
+      await downloadCertificatePdf(certConfig, previewParticipant);
+      onStatusMessage?.(`PDF sertifikat "${previewParticipant.name}" berhasil diunduh.`);
+    } finally {
+      setDownloadingSinglePdf(false);
+    }
+  };
 
   const filteredSearchItems = useMemo(() => {
     if (!isSearchActive) return [];
@@ -180,7 +308,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
         .filter((x): x is CsvParticipantInput => Boolean(x));
       if (!mapped.length) {
         throw new Error(
-          'Tidak ada baris sertifikat valid. Mendukung Format Sertifikat (Kode / Barcode, Nama Peserta, Asal Instansi, Kategori Lomba, Predikat / Juara, Nomor Sertifikat, Nama Event, Penyelenggara) maupun Format Ijazah / UKT (Nomor Ijazah, Nama, Alamat, Tanggal Ujian, Pengcab, Sabuk, Kyu, Dikeluarkan, Pada Tanggal).'
+          'Tidak ada baris sertifikat valid. Mendukung Format 9 Kolom Sertifikat (Nomor Sertifikat / Ijazah, Nama Peserta, Tempat / Tanggal Lahir, Pengcab / Instansi, Sabuk / Kategori, Kyu / Predikat, Tanggal Ujian / Event, Dikeluarkan / Penyelenggara, Kode / Barcode) maupun Format Ijazah / UKT.'
         );
       }
       setImportProgress({ done: 0, total: mapped.length });
@@ -198,7 +326,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   const handleDownloadTemplateXlsx = () => {
     const bytes = buildCertificatesXlsxBytes([], { isTemplate: true });
     triggerXlsxDownload(bytes, 'Template_Import_Sertifikat.xlsx');
-    onStatusMessage?.('Template Excel (.xlsx) Data Sertifikat 8 kolom berhasil diunduh.');
+    onStatusMessage?.('Template Excel (.xlsx) Data Sertifikat 9 kolom berhasil diunduh.');
   };
 
   return (
@@ -226,6 +354,16 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
             >
               <QrCode className="h-4 w-4" aria-hidden="true" />
               Kartu Barcode ({displayedItems.length})
+            </button>
+          )}
+          {isAdmin && onSaveParticipant && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#1E3A5F]/30 bg-white px-3.5 text-xs font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F] hover:text-white whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Tambah
             </button>
           )}
           {isAdmin && onImportParticipants && (
@@ -527,16 +665,18 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                   <div className="flex items-start justify-between gap-2 border-b border-slate-200 pb-2.5">
                     <div className="min-w-0 flex-1">
                       <p className="font-mono text-[11px] font-semibold text-[#9A742B] tabular-nums break-all">
-                        {resolveCertificateBarcodeValue(p)}
+                        {p.certificateNumber || resolveCertificateBarcodeValue(p)}
                       </p>
                       <h3 className="mt-0.5 text-sm font-bold leading-snug text-slate-900 break-words">
                         {p.name}
                       </h3>
-                      {(p.award || p.certificateNumber) && (
-                        <p className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums break-words">
-                          {[p.award, p.certificateNumber].filter(Boolean).join(' · ')}
-                        </p>
-                      )}
+                      {p.barcode &&
+                        p.certificateNumber &&
+                        p.barcode !== p.certificateNumber && (
+                          <p className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums break-all">
+                            Kode: {p.barcode}
+                          </p>
+                        )}
                     </div>
                     <div className="shrink-0">
                       {p.printQueueStatus === 'waiting' ? (
@@ -559,12 +699,36 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                   </div>
 
                   <dl className="grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg border border-slate-200/80 bg-slate-50/75 p-2.5 text-xs">
+                    <div className="col-span-2 min-w-0 border-b border-slate-200/70 pb-2">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Tempat / Tanggal Lahir
+                      </dt>
+                      <dd className={`mt-0.5 break-words ${p.ttl ? 'font-medium text-slate-800' : 'italic text-slate-400'}`}>
+                        {p.ttl || 'Belum diisi'}
+                      </dd>
+                    </div>
                     <div className="min-w-0">
                       <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                        Instansi &amp; Kategori
+                        Pengcab / Instansi
                       </dt>
                       <dd className="mt-0.5 text-slate-700 break-words">
-                        {[p.institution, p.category].filter(Boolean).join(' · ') || '—'}
+                        {p.institution || '—'}
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Sabuk / Kategori
+                      </dt>
+                      <dd className="mt-0.5 text-slate-700 break-words">
+                        {p.category || '—'}
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Kyu / Predikat
+                      </dt>
+                      <dd className="mt-0.5 font-medium text-slate-800 break-words">
+                        {p.award || '—'}
                       </dd>
                     </div>
                     <div className="min-w-0">
@@ -575,19 +739,45 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                         {p.isDownloaded ? `Sudah (${p.downloadCount}x)` : 'Belum'}
                       </dd>
                     </div>
-                    {(p.eventName || p.organizer) && (
-                      <div className="col-span-2 min-w-0 border-t border-slate-200/70 pt-2">
-                        <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                          Event &amp; Penyelenggara
-                        </dt>
-                        <dd className="mt-0.5 text-slate-700 break-words">
-                          {[p.eventName, p.organizer].filter(Boolean).join(' · ')}
-                        </dd>
-                      </div>
-                    )}
+                    <div className="min-w-0 border-t border-slate-200/70 pt-2">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Tanggal Ujian / Event
+                      </dt>
+                      <dd className="mt-0.5 text-slate-700 break-words">
+                        {p.eventName || '—'}
+                      </dd>
+                    </div>
+                    <div className="min-w-0 border-t border-slate-200/70 pt-2">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Dikeluarkan / Penyelenggara
+                      </dt>
+                      <dd className="mt-0.5 text-slate-700 break-words">
+                        {p.organizer || '—'}
+                      </dd>
+                    </div>
                   </dl>
 
                   <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-200 pt-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewParticipant(p)}
+                      className="inline-flex h-8 items-center gap-1 rounded-md bg-[#7D0606] px-2.5 text-xs font-semibold text-white hover:bg-[#5C0404]"
+                      aria-label={`Pratinjau sertifikat ${p.name}`}
+                    >
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      Preview
+                    </button>
+                    {isAdmin && onSaveParticipant && (
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(p)}
+                        className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:bg-slate-50 hover:text-[#1E3A5F]"
+                        aria-label={`Edit ${p.name}`}
+                      >
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                        Edit
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onSelectForPrint(p)}
@@ -629,103 +819,113 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
               ))}
             </div>
 
-            {/* Tablet & Desktop (>= md): compact 5-column table-fixed, zero horizontal scroll */}
+            {/* Tablet & Desktop (>= lg): 6-column table-fixed aligned with database & Excel columns, zero horizontal scroll */}
             <div className="hidden lg:block">
               <table className="w-full table-fixed border-collapse text-left text-xs">
               <thead className="border-b-2 border-slate-300 bg-slate-100 text-[11px] font-bold uppercase tracking-wide text-slate-700">
                 <tr>
-                  <th className="w-[29%] px-3 py-3">Kode &amp; Peserta</th>
-                  <th className="w-[27%] px-3 py-3">Instansi &amp; Event</th>
-                  <th className="w-[16%] px-3 py-3">Status Cetak</th>
-                  <th className="w-[12%] px-3 py-3">Unduh PDF</th>
-                  <th className="w-[16%] px-3 py-3 text-right">Aksi</th>
+                  <th className="w-[18%] px-3 py-3">No. Sertifikat / Kode</th>
+                  <th className="w-[21%] px-3 py-3">Nama &amp; Tgl Lahir</th>
+                  <th className="w-[17%] px-3 py-3">Pengcab &amp; Sabuk / Kyu</th>
+                  <th className="w-[17%] px-3 py-3">Ujian &amp; Dikeluarkan</th>
+                  <th className="w-[12%] px-3 py-3">Status</th>
+                  <th className="w-[15%] px-3 py-3 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {displayedItems.map((p) => (
                   <tr key={p.barcodeKey} className="align-top odd:bg-white even:bg-slate-50/60 transition-colors hover:bg-slate-100/80">
                     <td className="px-3 py-3 break-words">
-                      <p className="font-semibold text-slate-900 leading-snug">{p.name}</p>
-                      <p className="mt-0.5 font-mono text-[11px] font-medium text-[#1E3A5F] tabular-nums">
-                        {resolveCertificateBarcodeValue(p)}
+                      <p className="font-mono text-[11px] font-semibold text-[#1E3A5F] tabular-nums break-all">
+                        {p.certificateNumber || resolveCertificateBarcodeValue(p)}
                       </p>
-                      {(p.award || p.certificateNumber) && (
-                        <p className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
-                          {[p.award, p.certificateNumber].filter(Boolean).join(' · ')}
+                      {p.barcode &&
+                        p.certificateNumber &&
+                        p.barcode !== p.certificateNumber && (
+                          <p className="mt-0.5 font-mono text-[10px] text-slate-500 tabular-nums break-all">
+                            Kode: {p.barcode}
+                          </p>
+                        )}
+                    </td>
+                    <td className="px-3 py-3 break-words">
+                      <p className="font-semibold text-slate-900 leading-snug">{p.name}</p>
+                      <p className={`mt-0.5 text-[11px] leading-snug ${p.ttl ? 'text-slate-600' : 'italic text-slate-400'}`}>
+                        {p.ttl || 'TTL belum diisi'}
+                      </p>
+                    </td>
+                    <td className="px-3 py-3 break-words">
+                      <p className="text-xs font-medium text-slate-800 leading-snug">
+                        {p.institution || '—'}
+                      </p>
+                      {(p.category || p.award) && (
+                        <p className="mt-0.5 text-[11px] text-slate-600 leading-snug">
+                          {[p.category, p.award].filter(Boolean).join(' · ')}
                         </p>
                       )}
                     </td>
                     <td className="px-3 py-3 break-words">
                       <p className="text-xs font-medium text-slate-800 leading-snug">
-                        {[p.institution, p.category].filter(Boolean).join(' · ') || '—'}
+                        {p.eventName || '—'}
                       </p>
-                      {(p.eventName || p.organizer) && (
+                      {p.organizer && (
                         <p className="mt-0.5 text-[11px] text-slate-500 leading-snug">
-                          {[p.eventName, p.organizer].filter(Boolean).join(' · ')}
+                          {p.organizer}
                         </p>
                       )}
                     </td>
                     <td className="px-3 py-3 break-words">
-                      {p.printQueueStatus === 'waiting' ? (
-                        <div className="flex flex-col">
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#1E3A5F]">
-                            <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <div className="space-y-1">
+                        {p.printQueueStatus === 'waiting' ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1E3A5F]">
+                            <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
                             Antrian Cetak
                           </span>
-                          {p.printQueuedAt && (
-                            <span className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                              {p.printQueuedAt}
-                            </span>
-                          )}
-                        </div>
-                      ) : p.isPrinted ? (
-                        <div className="flex flex-col">
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        ) : p.isPrinted ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                            <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
                             Dicetak ({p.printCount}x)
                           </span>
-                          {(p.printedAt || p.printedBy) && (
-                            <span className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                              {p.printedAt}
-                              {p.printedAt && p.printedBy ? ' · ' : ''}
-                              {p.printedBy}
-                            </span>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700">
-                          <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                          Belum Dicetak
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-3 py-3 break-words">
-                      {p.isDownloaded ? (
-                        <div className="flex flex-col">
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#9A742B]">
-                            <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                            Sudah ({p.downloadCount}x)
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700">
+                            <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            Belum Cetak
                           </span>
-                          {p.downloadedAt && (
-                            <span className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                              {p.downloadedAt}
-                            </span>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="text-xs text-slate-400">Belum</span>
-                      )}
+                        )}
+                        <p className={`text-[11px] tabular-nums ${p.isDownloaded ? 'font-semibold text-[#9A742B]' : 'text-slate-400'}`}>
+                          {p.isDownloaded ? `Unduh: ${p.downloadCount}x` : 'Belum unduh'}
+                        </p>
+                      </div>
                     </td>
                     <td className="px-3 py-3 text-right">
                       <div className="inline-flex flex-wrap items-center justify-end gap-1">
                         <button
                           type="button"
+                          onClick={() => setPreviewParticipant(p)}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 hover:border-[#7D0606] hover:bg-red-50 hover:text-[#7D0606]"
+                          title="Pratinjau sertifikat"
+                          aria-label={`Pratinjau sertifikat ${p.name}`}
+                        >
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        {isAdmin && onSaveParticipant && (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(p)}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 hover:border-[#1E3A5F] hover:bg-slate-100 hover:text-[#1E3A5F]"
+                            title="Edit data sertifikat"
+                            aria-label={`Edit ${p.name}`}
+                          >
+                            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
                           onClick={() => onSelectForPrint(p)}
-                          className="inline-flex h-8 items-center gap-1 rounded-md bg-[#1E3A5F] px-2.5 text-xs font-semibold text-white hover:bg-[#162C49]"
-                          title="Pratinjau & cetak sertifikat"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-[#1E3A5F] text-white hover:bg-[#162C49]"
+                          title="Cetak sertifikat"
+                          aria-label={`Cetak ${p.name}`}
                         >
                           <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-                          Cetak
                         </button>
                         <button
                           type="button"
@@ -803,6 +1003,341 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
           />
         )}
       </div>
+
+      {/* Certificate Preview Modal (matching Data Anggota KTA Preview) */}
+      {previewParticipant && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pratinjau Sertifikat Peserta"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2.5 sm:p-4"
+        >
+          <div className="max-h-[96dvh] w-full max-w-2xl min-w-0 overflow-y-auto overflow-x-hidden rounded-2xl bg-slate-50 p-3 shadow-2xl sm:p-5">
+            <div className="mb-2.5 flex items-center justify-between gap-2 sm:mb-4">
+              <div className="min-w-0">
+                <h3 className="truncate text-xs font-bold text-slate-900 sm:text-sm">
+                  Pratinjau Sertifikat — {previewParticipant.name}
+                </h3>
+                <p className="truncate font-mono text-[11px] text-slate-500">
+                  {resolveCertificateBarcodeValue(previewParticipant)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewParticipant(null)}
+                aria-label="Tutup pratinjau sertifikat"
+                className="shrink-0 rounded-md p-1 text-slate-500 hover:bg-slate-200"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {loadingPreview ? (
+              <div className="flex items-center justify-center gap-2 py-16 text-xs text-slate-500">
+                <Loader2 className="h-4 w-4 animate-spin text-[#1E3A5F]" />
+                Menyiapkan pratinjau sertifikat…
+              </div>
+            ) : previewDataUrl ? (
+              <div className="flex justify-center rounded-xl border border-slate-200 bg-white p-2 sm:p-3">
+                <img
+                  src={previewDataUrl}
+                  alt={`Pratinjau sertifikat ${previewParticipant.name}`}
+                  className={
+                    previewOrientation === 'portrait'
+                      ? 'max-h-[52dvh] w-auto max-w-full rounded border border-slate-100 shadow-xs'
+                      : 'w-full max-h-[52dvh] object-contain rounded border border-slate-100 shadow-xs'
+                  }
+                />
+              </div>
+            ) : null}
+
+            <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-2 rounded-xl border border-slate-200 bg-white p-3 text-xs sm:grid-cols-2">
+              <div>
+                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Nomor Sertifikat / Ijazah
+                </dt>
+                <dd className="mt-0.5 font-mono font-medium text-slate-800 break-all">
+                  {previewParticipant.certificateNumber || resolveCertificateBarcodeValue(previewParticipant)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Tempat / Tanggal Lahir
+                </dt>
+                <dd className={`mt-0.5 break-words ${previewParticipant.ttl ? 'font-medium text-slate-800' : 'italic text-slate-400'}`}>
+                  {previewParticipant.ttl || 'Belum diisi'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Pengcab / Instansi
+                </dt>
+                <dd className="mt-0.5 text-slate-700 break-words">
+                  {previewParticipant.institution || '—'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Sabuk / Kategori &amp; Kyu / Predikat
+                </dt>
+                <dd className="mt-0.5 text-slate-700 break-words">
+                  {[previewParticipant.category, previewParticipant.award].filter(Boolean).join(' · ') || '—'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Tanggal Ujian / Event
+                </dt>
+                <dd className="mt-0.5 text-slate-700 break-words">
+                  {previewParticipant.eventName || '—'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Dikeluarkan / Penyelenggara
+                </dt>
+                <dd className="mt-0.5 text-slate-700 break-words">
+                  {previewParticipant.organizer || '—'}
+                </dd>
+              </div>
+            </dl>
+
+            <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-3">
+              {isAdmin && onSaveParticipant && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = previewParticipant;
+                    setPreviewParticipant(null);
+                    openEditModal(target);
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:text-[#1E3A5F]"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Edit Data
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const target = previewParticipant;
+                  setPreviewParticipant(null);
+                  onSelectForPrint(target);
+                }}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                Meja Cetak
+              </button>
+              <button
+                type="button"
+                disabled={loadingPreview || downloadingSinglePdf}
+                onClick={() => void handlePreviewDownloadPdf()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3.5 text-xs font-semibold text-white hover:bg-[#162C49] disabled:opacity-60"
+              >
+                {downloadingSinglePdf ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                Unduh PDF
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Certificate Modal */}
+      {editModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={editingParticipant ? 'Edit Data Sertifikat' : 'Tambah Data Sertifikat'}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-4"
+        >
+          <div className="max-h-[94dvh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-4 shadow-2xl sm:p-6">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-slate-900 sm:text-base">
+                  {editingParticipant ? 'Edit Data Sertifikat' : 'Tambah Data Sertifikat'}
+                </h3>
+                {editingParticipant && (
+                  <p className="truncate font-mono text-[11px] text-slate-500">
+                    {editingParticipant.certificateNumber || editingParticipant.barcode}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditModalOpen(false);
+                  setEditingParticipant(null);
+                }}
+                aria-label="Tutup form sertifikat"
+                className="shrink-0 rounded-md p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleSaveEditSubmit(e)} className="mt-4 space-y-3.5">
+              {editError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                  {editError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Nama Lengkap Peserta <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editForm.name}
+                    onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))}
+                    placeholder="Contoh: PUTRI MUSYFIATUL UMAMI"
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Nomor Sertifikat / Ijazah <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editForm.certificateNumber}
+                    onChange={(e) =>
+                      setEditForm((f) => ({
+                        ...f,
+                        certificateNumber: e.target.value,
+                        barcode: f.barcode || e.target.value,
+                      }))
+                    }
+                    placeholder="Contoh: 77 /071126-JPR/SHINDOKA-JTG/XII/26"
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 font-mono text-xs focus:border-[#1E3A5F] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Kode / Barcode Scan
+                  </label>
+                  <input
+                    type="text"
+                    value={editForm.barcode}
+                    onChange={(e) => setEditForm((f) => ({ ...f, barcode: e.target.value }))}
+                    placeholder="Otomatis sama dengan No. Sertifikat"
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 font-mono text-xs focus:border-[#1E3A5F] focus:outline-none"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Tempat / Tanggal Lahir
+                  </label>
+                  <input
+                    type="text"
+                    value={editForm.ttl || ''}
+                    onChange={(e) => setEditForm((f) => ({ ...f, ttl: e.target.value }))}
+                    placeholder="Contoh: JEPARA, 14 JUNI 2011"
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Pengcab / Asal Instansi
+                  </label>
+                  <input
+                    type="text"
+                    value={editForm.institution}
+                    onChange={(e) => setEditForm((f) => ({ ...f, institution: e.target.value }))}
+                    placeholder="Contoh: SHINDOKA JEPARA"
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Sabuk / Kategori
+                  </label>
+                  <input
+                    type="text"
+                    value={editForm.category}
+                    onChange={(e) => setEditForm((f) => ({ ...f, category: e.target.value }))}
+                    placeholder="Contoh: COKLAT / HIJAU"
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Kyu / Predikat
+                  </label>
+                  <input
+                    type="text"
+                    value={editForm.award}
+                    onChange={(e) => setEditForm((f) => ({ ...f, award: e.target.value }))}
+                    placeholder="Contoh: Kyu 2 / Juara 1"
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Tanggal Ujian / Event
+                  </label>
+                  <input
+                    type="text"
+                    value={editForm.eventName || ''}
+                    onChange={(e) => setEditForm((f) => ({ ...f, eventName: e.target.value }))}
+                    placeholder="Contoh: UKT 8 November 2026"
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Dikeluarkan di / Penyelenggara
+                  </label>
+                  <input
+                    type="text"
+                    value={editForm.organizer || ''}
+                    onChange={(e) => setEditForm((f) => ({ ...f, organizer: e.target.value }))}
+                    placeholder="Contoh: Jepara, 8 Desember 2026"
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditModalOpen(false);
+                    setEditingParticipant(null);
+                  }}
+                  className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-4 text-xs font-semibold text-white hover:bg-[#162C49] disabled:opacity-60"
+                >
+                  {savingEdit && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  {savingEdit ? 'Menyimpan…' : 'Simpan Perubahan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

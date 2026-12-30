@@ -2,22 +2,44 @@ import { jsPDF } from 'jspdf';
 import type { CertificateConfig, Participant } from '../types';
 import { resolveCertificateBarcodeValue } from './certificateUtils';
 import { generateQrWithLogoDataUrl } from './qrWithLogo';
+import {
+  buildIjazahFieldData,
+  CERT_HEIGHT,
+  CERT_PORTRAIT_HEIGHT,
+  CERT_PORTRAIT_WIDTH,
+  CERT_WIDTH,
+  type CertificateOrientation,
+  computeCertificateQrPlacement,
+  DEFAULT_CERTIFICATE_TEMPLATE_URL,
+  DEFAULT_IJAZAH_QR_SIZE,
+  DEFAULT_IJAZAH_QR_X,
+  DEFAULT_IJAZAH_QR_Y,
+  getCertificateDimensions,
+  getCertificateOrientationFromBg,
+} from './certificateLayout';
 
-export const CERT_WIDTH = 2480;
-export const CERT_HEIGHT = 1754;
+export {
+  CERT_HEIGHT,
+  CERT_PORTRAIT_HEIGHT,
+  CERT_PORTRAIT_WIDTH,
+  CERT_WIDTH,
+  type CertificateOrientation,
+  DEFAULT_CERTIFICATE_TEMPLATE_URL,
+  getCertificateDimensions,
+};
 
 export const DEFAULT_CERT_CONFIG: CertificateConfig = {
-  theme: 'klasik',
-  eventName: 'Kompetisi Sains & Inovasi Nasional 2026',
-  organizer: 'Panitia Pelaksana Lomba',
-  heading: 'SERTIFIKAT PENGHARGAAN',
-  subtitle: 'Diberikan dengan bangga kepada',
-  bodyPrefix: 'Atas partisipasi dan dedikasi dalam kegiatan',
-  cityAndDate: 'Jakarta, 23 Desember 2026',
-  signatory1Name: 'Nama Ketua Panitia',
-  signatory1Title: 'Ketua Panitia',
-  signatory2Name: 'Nama Pimpinan',
-  signatory2Title: 'Penanggung Jawab',
+  theme: 'ijazah',
+  eventName: 'Ujian Kenaikan Tingkat SHINDOKA FORKI JEPARA',
+  organizer: 'Pengprov Shindoka Jawa Tengah · FORKI JEPARA',
+  heading: 'IJAZAH SHINDOKA',
+  subtitle: 'Berdasarkan keputusan Majelis Sabuk Hitam Provinsi Jawa Tengah',
+  bodyPrefix: 'Telah lulus ujian pada kegiatan',
+  cityAndDate: 'Jepara, 8 Desember 2026',
+  signatory1Name: 'Handoyono Triatmoko S.H.',
+  signatory1Title: 'Ketua Umum',
+  signatory2Name: 'Rosium',
+  signatory2Title: 'Ketua Majelis Sabuk Hitam',
   showQrCode: true,
   showCertificateNumber: true,
   showInstitution: true,
@@ -29,16 +51,16 @@ export const DEFAULT_CERT_CONFIG: CertificateConfig = {
   signature1DataUrl: null,
   signature2DataUrl: null,
   hasCustomBg: false,
-  nameY: 46,
-  nameFontSize: 102,
+  nameY: 57,
+  nameFontSize: 56,
   nameColor: '#0F172A',
-  certificateNumberY: 25,
-  certificateNumberFontSize: 32,
-  institutionY: 54,
-  detailY: 63,
-  qrSize: 170,
-  qrX: 10,
-  qrY: 82,
+  certificateNumberY: 16,
+  certificateNumberFontSize: 28,
+  institutionY: 64,
+  detailY: 71,
+  qrSize: DEFAULT_IJAZAH_QR_SIZE,
+  qrX: DEFAULT_IJAZAH_QR_X,
+  qrY: DEFAULT_IJAZAH_QR_Y,
 };
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -49,6 +71,31 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     img.onerror = () => reject(new Error('Gagal memuat gambar'));
     img.src = src;
   });
+}
+
+export async function resolveCertificateOrientation(
+  config: Pick<CertificateConfig, 'theme' | 'customBgDataUrl'>
+): Promise<CertificateOrientation> {
+  if (config.theme === 'ijazah') {
+    if (config.customBgDataUrl) {
+      try {
+        const img = await loadImage(config.customBgDataUrl);
+        return getCertificateOrientationFromBg(config.theme, img.width, img.height);
+      } catch {
+        return 'portrait';
+      }
+    }
+    return 'portrait';
+  }
+  if (config.theme === 'custom' && config.customBgDataUrl) {
+    try {
+      const img = await loadImage(config.customBgDataUrl);
+      return getCertificateOrientationFromBg(config.theme, img.width, img.height);
+    } catch {
+      return 'landscape';
+    }
+  }
+  return 'landscape';
 }
 
 function drawWrappedText(
@@ -211,6 +258,16 @@ function getThemePalette(theme: CertificateConfig['theme']) {
       nameDefault: '#102A1E',
     };
   }
+  if (theme === 'ijazah') {
+    return {
+      bg: '#FFFFFF',
+      primary: '#111827',
+      accent: '#8B0000',
+      muted: '#374151',
+      rule: '#D1D5DB',
+      nameDefault: '#0F172A',
+    };
+  }
   return {
     bg: '#FCFBF7',
     primary: '#1E3A5F',
@@ -226,10 +283,10 @@ export async function renderCertificateToCanvas(
   config: CertificateConfig,
   participant: Pick<
     Participant,
-    'barcode' | 'name' | 'institution' | 'category' | 'award' | 'certificateNumber'
+    'barcode' | 'name' | 'ttl' | 'institution' | 'category' | 'award' | 'certificateNumber'
   > &
     Partial<Pick<Participant, 'eventName' | 'organizer'>>
-): Promise<void> {
+): Promise<CertificateOrientation> {
   if (document.fonts?.ready) {
     try {
       await document.fonts.ready;
@@ -238,54 +295,74 @@ export async function renderCertificateToCanvas(
     }
   }
 
-  canvas.width = CERT_WIDTH;
-  canvas.height = CERT_HEIGHT;
+  const isBuiltinIjazah = config.theme === 'ijazah';
+  const effectiveBgUrl = isBuiltinIjazah
+    ? config.customBgDataUrl || DEFAULT_CERTIFICATE_TEMPLATE_URL
+    : config.theme === 'custom'
+      ? config.customBgDataUrl
+      : null;
+
+  let loadedBgImg: HTMLImageElement | null = null;
+  if (effectiveBgUrl) {
+    try {
+      loadedBgImg = await loadImage(effectiveBgUrl);
+    } catch {
+      loadedBgImg = null;
+    }
+  }
+
+  const orientation = getCertificateOrientationFromBg(
+    config.theme,
+    loadedBgImg?.width,
+    loadedBgImg?.height
+  );
+  const { width: canvasWidth, height: canvasHeight } = getCertificateDimensions(orientation);
+
+  canvas.width = canvasWidth;
+  canvas.height = canvasHeight;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  if (!ctx) return orientation;
 
   const palette = getThemePalette(config.theme);
-  const cx = CERT_WIDTH / 2;
+  const cx = canvasWidth / 2;
 
   ctx.fillStyle = palette.bg;
-  ctx.fillRect(0, 0, CERT_WIDTH, CERT_HEIGHT);
+  ctx.fillRect(0, 0, canvasWidth, canvasHeight);
 
-  const isCustomWithBg = config.theme === 'custom' && Boolean(config.customBgDataUrl);
-  if (isCustomWithBg && config.customBgDataUrl) {
-    try {
-      const bgImg = await loadImage(config.customBgDataUrl);
-      const scale = Math.max(CERT_WIDTH / bgImg.width, CERT_HEIGHT / bgImg.height);
-      const w = bgImg.width * scale;
-      const h = bgImg.height * scale;
-      ctx.drawImage(bgImg, (CERT_WIDTH - w) / 2, (CERT_HEIGHT - h) / 2, w, h);
-    } catch {
-      // fallback solid bg
-    }
+  const isImageBg = Boolean(loadedBgImg);
+  if (loadedBgImg) {
+    const scale = Math.max(canvasWidth / loadedBgImg.width, canvasHeight / loadedBgImg.height);
+    const w = loadedBgImg.width * scale;
+    const h = loadedBgImg.height * scale;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(loadedBgImg, (canvasWidth - w) / 2, (canvasHeight - h) / 2, w, h);
   } else if (config.theme === 'klasik') {
-    const grad = ctx.createRadialGradient(cx, CERT_HEIGHT / 2, 200, cx, CERT_HEIGHT / 2, 1600);
+    const grad = ctx.createRadialGradient(cx, canvasHeight / 2, 200, cx, canvasHeight / 2, 1600);
     grad.addColorStop(0, 'rgba(255,255,255,0.6)');
     grad.addColorStop(1, 'rgba(212,199,165,0.16)');
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, CERT_WIDTH, CERT_HEIGHT);
+    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
 
     ctx.strokeStyle = palette.primary;
     ctx.lineWidth = 10;
-    ctx.strokeRect(72, 72, CERT_WIDTH - 144, CERT_HEIGHT - 144);
+    ctx.strokeRect(72, 72, canvasWidth - 144, canvasHeight - 144);
 
     ctx.strokeStyle = palette.accent;
     ctx.lineWidth = 3;
-    ctx.strokeRect(96, 96, CERT_WIDTH - 192, CERT_HEIGHT - 192);
+    ctx.strokeRect(96, 96, canvasWidth - 192, canvasHeight - 192);
 
     ctx.strokeStyle = palette.rule;
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(116, 116, CERT_WIDTH - 232, CERT_HEIGHT - 232);
+    ctx.strokeRect(116, 116, canvasWidth - 232, canvasHeight - 232);
 
     drawCornerOrnament(ctx, 134, 134, 1, 1, palette.primary, palette.accent);
-    drawCornerOrnament(ctx, CERT_WIDTH - 134, 134, -1, 1, palette.primary, palette.accent);
-    drawCornerOrnament(ctx, 134, CERT_HEIGHT - 134, 1, -1, palette.primary, palette.accent);
+    drawCornerOrnament(ctx, canvasWidth - 134, 134, -1, 1, palette.primary, palette.accent);
+    drawCornerOrnament(ctx, 134, canvasHeight - 134, 1, -1, palette.primary, palette.accent);
     drawCornerOrnament(
       ctx,
-      CERT_WIDTH - 134,
-      CERT_HEIGHT - 134,
+      canvasWidth - 134,
+      canvasHeight - 134,
       -1,
       -1,
       palette.primary,
@@ -293,24 +370,24 @@ export async function renderCertificateToCanvas(
     );
   } else if (config.theme === 'modern') {
     ctx.fillStyle = palette.primary;
-    ctx.fillRect(0, 0, 56, CERT_HEIGHT);
+    ctx.fillRect(0, 0, 56, canvasHeight);
     ctx.fillStyle = palette.accent;
-    ctx.fillRect(56, 0, 10, CERT_HEIGHT);
+    ctx.fillRect(56, 0, 10, canvasHeight);
 
     ctx.strokeStyle = '#E2E8F0';
     ctx.lineWidth = 2;
-    ctx.strokeRect(116, 84, CERT_WIDTH - 200, CERT_HEIGHT - 168);
+    ctx.strokeRect(116, 84, canvasWidth - 200, canvasHeight - 168);
 
     ctx.fillStyle = palette.accent;
-    ctx.fillRect(CERT_WIDTH - 340, 84, 256, 6);
+    ctx.fillRect(canvasWidth - 340, 84, 256, 6);
   } else if (config.theme === 'akademik') {
     ctx.strokeStyle = palette.primary;
     ctx.lineWidth = 18;
-    ctx.strokeRect(64, 64, CERT_WIDTH - 128, CERT_HEIGHT - 128);
+    ctx.strokeRect(64, 64, canvasWidth - 128, canvasHeight - 128);
 
     ctx.strokeStyle = palette.accent;
     ctx.lineWidth = 3;
-    ctx.strokeRect(98, 98, CERT_WIDTH - 196, CERT_HEIGHT - 196);
+    ctx.strokeRect(98, 98, canvasWidth - 196, canvasHeight - 196);
 
     ctx.fillStyle = palette.accent;
     const drawDiamond = (dx: number, dy: number, s: number) => {
@@ -323,14 +400,14 @@ export async function renderCertificateToCanvas(
       ctx.fill();
     };
     drawDiamond(cx, 98, 12);
-    drawDiamond(cx, CERT_HEIGHT - 98, 12);
+    drawDiamond(cx, canvasHeight - 98, 12);
     drawCornerOrnament(ctx, 124, 124, 0.9, 0.9, palette.primary, palette.accent);
-    drawCornerOrnament(ctx, CERT_WIDTH - 124, 124, -0.9, 0.9, palette.primary, palette.accent);
-    drawCornerOrnament(ctx, 124, CERT_HEIGHT - 124, 0.9, -0.9, palette.primary, palette.accent);
+    drawCornerOrnament(ctx, canvasWidth - 124, 124, -0.9, 0.9, palette.primary, palette.accent);
+    drawCornerOrnament(ctx, 124, canvasHeight - 124, 0.9, -0.9, palette.primary, palette.accent);
     drawCornerOrnament(
       ctx,
-      CERT_WIDTH - 124,
-      CERT_HEIGHT - 124,
+      canvasWidth - 124,
+      canvasHeight - 124,
       -0.9,
       -0.9,
       palette.primary,
@@ -338,13 +415,225 @@ export async function renderCertificateToCanvas(
     );
   }
 
-  const drawFullText = !isCustomWithBg || config.showBuiltinTextOnCustom;
+  // When using the built-in SHINDOKA Ijazah template (without a custom replacement background),
+  // clear the sample placeholder values and fill the active participant's own biodata accurately
+  // into each slot on the Ijazah layout.
+  const isDefaultIjazahSheet = isBuiltinIjazah && !config.customBgDataUrl && isImageBg;
+  const drawDynamicParticipantText =
+    (!isBuiltinIjazah || config.showBuiltinTextOnCustom) && !isDefaultIjazahSheet;
+  const drawFullText = (!isImageBg || config.showBuiltinTextOnCustom) && !isDefaultIjazahSheet;
+
+  if (isDefaultIjazahSheet) {
+    const fields = buildIjazahFieldData(participant, config);
+    const drawFittedLeftText = (
+      text: string,
+      x: number,
+      y: number,
+      maxWidth: number,
+      startPx: number,
+      minPx: number,
+      weight: number | string,
+      family: string,
+      color: string
+    ) => {
+      if (!text) return;
+      let px = startPx;
+      ctx.font = `${weight} ${px}px ${family}`;
+      while (ctx.measureText(text).width > maxWidth && px > minPx) {
+        px -= 1;
+        ctx.font = `${weight} ${px}px ${family}`;
+      }
+      ctx.fillStyle = color;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, x, y, maxWidth);
+    };
+
+    const drawFittedCenterText = (
+      text: string,
+      centerX: number,
+      y: number,
+      maxWidth: number,
+      startPx: number,
+      minPx: number,
+      weight: number | string,
+      family: string,
+      color: string
+    ) => {
+      if (!text) return;
+      let px = startPx;
+      ctx.font = `${weight} ${px}px ${family}`;
+      while (ctx.measureText(text).width > maxWidth && px > minPx) {
+        px -= 1;
+        ctx.font = `${weight} ${px}px ${family}`;
+      }
+      ctx.fillStyle = color;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, centerX, y, maxWidth);
+    };
+
+    const maskRect = (xPct: number, yPct: number, wPct: number, hPct: number) => {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(
+        (canvasWidth * xPct) / 100,
+        (canvasHeight * yPct) / 100,
+        (canvasWidth * wPct) / 100,
+        (canvasHeight * hPct) / 100
+      );
+    };
+
+    const drawLine = (x1Pct: number, x2Pct: number, yPct: number) => {
+      ctx.strokeStyle = '#9CA3AF';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo((canvasWidth * x1Pct) / 100, (canvasHeight * yPct) / 100);
+      ctx.lineTo((canvasWidth * x2Pct) / 100, (canvasHeight * yPct) / 100);
+      ctx.stroke();
+    };
+
+    // 1. Top Certificate Number — mask original left-aligned sample ("68 /071126-JPR/...") and draw centered below emblem
+    maskRect(14.5, 14.7, 38.5, 2.0);
+    if (config.showCertificateNumber && fields.certificateNumber) {
+      drawFittedCenterText(
+        fields.certificateNumber,
+        canvasWidth * 0.5,
+        canvasHeight * 0.168,
+        canvasWidth * 0.7,
+        28,
+        20,
+        800,
+        '"Roboto Slab", "Noto Serif", Georgia, serif',
+        '#111827'
+      );
+    }
+
+    // 2. Biodata Row 1: Nama (colon at 37.06..37.46, value/line at y=56.65..58.63, x=39.05..86.26)
+    maskRect(38.4, 56.3, 48.8, 2.7);
+    drawLine(38.8, 86.3, 58.5);
+    drawFittedLeftText(
+      fields.name || 'NAMA PESERTA',
+      canvasWidth * 0.393,
+      canvasHeight * 0.575,
+      canvasWidth * 0.465,
+      34,
+      22,
+      800,
+      '"Roboto Slab", "Noto Serif", Georgia, serif',
+      '#111827'
+    );
+
+    // 3. Biodata Row 2: Tempat / tgl lahir (colon at 37.06..37.51, value/line at y=60.08..62.10, x=38.83..85.69)
+    maskRect(38.4, 59.8, 48.8, 2.7);
+    drawLine(38.8, 86.3, 62.0);
+    if (fields.ttl) {
+      drawFittedLeftText(
+        fields.ttl,
+        canvasWidth * 0.393,
+        canvasHeight * 0.610,
+        canvasWidth * 0.465,
+        32,
+        22,
+        800,
+        '"Roboto Slab", "Noto Serif", Georgia, serif',
+        '#111827'
+      );
+    }
+
+    // 4. Biodata Row 3: Pengcab (colon at ~37.0..37.5, value/line at y=63.31..65.24, x=38.8..85.18)
+    maskRect(38.4, 63.0, 48.8, 2.7);
+    drawLine(38.8, 86.3, 65.1);
+    if (config.showInstitution && fields.pengcab) {
+      drawFittedLeftText(
+        fields.pengcab,
+        canvasWidth * 0.393,
+        canvasHeight * 0.641,
+        canvasWidth * 0.465,
+        32,
+        22,
+        800,
+        '"Roboto Slab", "Noto Serif", Georgia, serif',
+        '#111827'
+      );
+    }
+
+    // 5. Exam Date & Location ("Telah lulus ujian pada tanggal <examDate> di <examCity>" at y=68.55..70.00)
+    maskRect(46.0, 68.2, 40.4, 2.2);
+    drawLine(46.3, 63.5, 69.9);
+    drawFittedCenterText(
+      fields.examDate,
+      canvasWidth * 0.549,
+      canvasHeight * 0.691,
+      canvasWidth * 0.168,
+      25,
+      18,
+      600,
+      '"Noto Serif", Georgia, serif',
+      '#111827'
+    );
+    ctx.fillStyle = '#1F2937';
+    ctx.font = '500 27px "Noto Serif", Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('di', canvasWidth * 0.649, canvasHeight * 0.691);
+    drawLine(66.3, 85.4, 69.9);
+    drawFittedCenterText(
+      fields.examCity,
+      canvasWidth * 0.758,
+      canvasHeight * 0.691,
+      canvasWidth * 0.186,
+      25,
+      18,
+      700,
+      '"Noto Serif", Georgia, serif',
+      '#111827'
+    );
+
+    // 6. Belt & Kyu Rank ("dan berhak menyandang <rank>" — label ends at 47.61, value at 48.92.., y=70.97..72.46)
+    maskRect(48.3, 70.7, 37.5, 2.2);
+    drawLine(48.6, 82.8, 72.3);
+    if ((config.showAward || fields.rank) && fields.rank) {
+      drawFittedLeftText(
+        fields.rank,
+        canvasWidth * 0.491,
+        canvasHeight * 0.715,
+        canvasWidth * 0.332,
+        27,
+        19,
+        700,
+        '"Noto Serif", Georgia, serif',
+        '#111827'
+      );
+    }
+
+    // 7. Issued Place & Date ("Di keluarkan di <issuedAt>" — "Di keluarkan di" ends at ~59.2, value at 59.69..84.49, y=74.19..75.56)
+    maskRect(59.4, 73.9, 26.8, 2.1);
+    if (fields.issuedAt) {
+      drawFittedLeftText(
+        fields.issuedAt,
+        canvasWidth * 0.598,
+        canvasHeight * 0.749,
+        canvasWidth * 0.258,
+        26,
+        19,
+        500,
+        '"Noto Serif", Georgia, serif',
+        '#111827'
+      );
+    }
+  }
 
   if (config.logoDataUrl && drawFullText) {
     try {
       const logoImg = await loadImage(config.logoDataUrl);
       const ratio = Math.min(280 / logoImg.width, 128 / logoImg.height);
-      ctx.drawImage(logoImg, cx - (logoImg.width * ratio) / 2, 168, logoImg.width * ratio, logoImg.height * ratio);
+      ctx.drawImage(
+        logoImg,
+        cx - (logoImg.width * ratio) / 2,
+        168,
+        logoImg.width * ratio,
+        logoImg.height * ratio
+      );
     } catch {
       // ignore
     }
@@ -353,230 +642,256 @@ export async function renderCertificateToCanvas(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  if (drawFullText) {
-    const headerTop = config.logoDataUrl ? 344 : 262;
-    const effectiveOrganizer = (participant.organizer?.trim() || config.organizer.trim());
-    if (effectiveOrganizer) {
-      ctx.fillStyle = palette.muted;
-      ctx.font = '600 30px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(effectiveOrganizer.toUpperCase(), cx, headerTop);
-    }
+  if (drawDynamicParticipantText) {
+    if (drawFullText) {
+      const headerTop = config.logoDataUrl ? 344 : 262;
+      const effectiveOrganizer = participant.organizer?.trim() || config.organizer.trim();
+      if (effectiveOrganizer) {
+        ctx.fillStyle = palette.muted;
+        ctx.font = '600 30px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText(effectiveOrganizer.toUpperCase(), cx, headerTop);
+      }
 
-    ctx.fillStyle = palette.primary;
-    ctx.font = '700 84px "Playfair Display", Georgia, serif';
-    ctx.fillText(config.heading.trim() || 'SERTIFIKAT PENGHARGAAN', cx, headerTop + 98);
+      ctx.fillStyle = palette.primary;
+      ctx.font = '700 84px "Playfair Display", Georgia, serif';
+      ctx.fillText(config.heading.trim() || 'SERTIFIKAT PENGHARGAAN', cx, headerTop + 98);
 
-    const certNumFontSize = config.certificateNumberFontSize ?? 28;
-    const certNumYPos =
-      config.certificateNumberY != null
-        ? (CERT_HEIGHT * config.certificateNumberY) / 100
-        : headerTop + 174;
-    if (config.showCertificateNumber && (participant.certificateNumber || participant.barcode)) {
+      const certNumFontSize = config.certificateNumberFontSize ?? 28;
+      const certNumYPos =
+        config.certificateNumberY != null
+          ? (canvasHeight * config.certificateNumberY) / 100
+          : headerTop + 174;
+      if (config.showCertificateNumber && (participant.certificateNumber || participant.barcode)) {
+        ctx.fillStyle = palette.muted;
+        ctx.font = `500 ${certNumFontSize}px "JetBrains Mono", monospace`;
+        ctx.fillText(
+          participant.certificateNumber
+            ? `Nomor: ${participant.certificateNumber}`
+            : `Kode Peserta: ${participant.barcode}`,
+          cx,
+          certNumYPos
+        );
+      }
+
+      ctx.strokeStyle = palette.accent;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(cx - 180, headerTop + 222);
+      ctx.lineTo(cx + 180, headerTop + 222);
+      ctx.stroke();
+
       ctx.fillStyle = palette.muted;
-      ctx.font = `500 ${certNumFontSize}px "JetBrains Mono", monospace`;
+      ctx.font = '500 34px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(
+        config.subtitle.trim() || 'Diberikan kepada',
+        cx,
+        (canvasHeight * Math.max(25, config.nameY - 8)) / 100
+      );
+    } else if (
+      config.showCertificateNumber &&
+      (participant.certificateNumber || participant.barcode)
+    ) {
+      const certNumFontSize = config.certificateNumberFontSize ?? 32;
+      const certNumYPercent = config.certificateNumberY ?? Math.max(8, config.nameY - 12);
+      ctx.fillStyle = config.nameColor || '#0F172A';
+      ctx.font = `600 ${certNumFontSize}px "JetBrains Mono", monospace`;
       ctx.fillText(
         participant.certificateNumber
           ? `Nomor: ${participant.certificateNumber}`
           : `Kode Peserta: ${participant.barcode}`,
         cx,
-        certNumYPos
+        (canvasHeight * certNumYPercent) / 100
       );
     }
 
-    ctx.strokeStyle = palette.accent;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(cx - 180, headerTop + 222);
-    ctx.lineTo(cx + 180, headerTop + 222);
-    ctx.stroke();
-
-    ctx.fillStyle = palette.muted;
-    ctx.font = '500 34px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(
-      config.subtitle.trim() || 'Diberikan kepada',
-      cx,
-      (CERT_HEIGHT * Math.max(25, config.nameY - 8)) / 100
-    );
-  } else if (config.showCertificateNumber && (participant.certificateNumber || participant.barcode)) {
-    const certNumFontSize = config.certificateNumberFontSize ?? 32;
-    const certNumYPercent = config.certificateNumberY ?? Math.max(8, config.nameY - 12);
-    ctx.fillStyle = config.nameColor || '#0F172A';
-    ctx.font = `600 ${certNumFontSize}px "JetBrains Mono", monospace`;
-    ctx.fillText(
-      participant.certificateNumber
-        ? `Nomor: ${participant.certificateNumber}`
-        : `Kode Peserta: ${participant.barcode}`,
-      cx,
-      (CERT_HEIGHT * certNumYPercent) / 100
-    );
-  }
-
-  // Participant Name
-  const nameYPos = (CERT_HEIGHT * config.nameY) / 100;
-  let effectiveFontSize = config.nameFontSize;
-  const maxNameWidth = CERT_WIDTH - 360;
-  ctx.font = `700 ${effectiveFontSize}px "Playfair Display", Georgia, serif`;
-  while (ctx.measureText(participant.name || 'Nama Peserta').width > maxNameWidth && effectiveFontSize > 44) {
-    effectiveFontSize -= 4;
+    // Participant Name
+    const nameYPos = (canvasHeight * config.nameY) / 100;
+    let effectiveFontSize = config.nameFontSize;
+    const maxNameWidth = canvasWidth - 360;
     ctx.font = `700 ${effectiveFontSize}px "Playfair Display", Georgia, serif`;
-  }
-  ctx.fillStyle = isCustomWithBg ? config.nameColor : palette.nameDefault;
-  ctx.fillText(participant.name || 'Nama Peserta', cx, nameYPos);
-
-  if (!isCustomWithBg) {
-    const measuredName = Math.min(maxNameWidth, ctx.measureText(participant.name || 'Nama Peserta').width + 120);
-    ctx.strokeStyle = palette.rule;
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(cx - Math.max(360, measuredName / 2), nameYPos + effectiveFontSize * 0.62);
-    ctx.lineTo(cx + Math.max(360, measuredName / 2), nameYPos + effectiveFontSize * 0.62);
-    ctx.stroke();
-  }
-
-  // Institution
-  if (config.showInstitution && participant.institution) {
-    const instYPos = (CERT_HEIGHT * config.institutionY) / 100;
-    ctx.fillStyle = isCustomWithBg ? config.nameColor : palette.muted;
-    ctx.font = '600 36px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(participant.institution, cx, instYPos);
-  }
-
-  // Award & Category
-  const detailYPos = (CERT_HEIGHT * config.detailY) / 100;
-  if (config.showAward && participant.award) {
-    ctx.fillStyle = isCustomWithBg ? config.nameColor : palette.primary;
-    ctx.font = '700 44px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(participant.award, cx, detailYPos);
-  }
-
-  if (drawFullText) {
-    const descStart = config.showAward && participant.award ? detailYPos + 64 : detailYPos;
-    const effectiveEventName = participant.eventName?.trim() || config.eventName.trim();
-    const categoryText = participant.category ? ` pada cabang ${participant.category}` : '';
-    const fullBody = `${config.bodyPrefix.trim()} ${effectiveEventName}${categoryText}`.trim();
-    ctx.fillStyle = palette.muted;
-    ctx.font = '400 32px "Plus Jakarta Sans", sans-serif';
-    drawWrappedText(ctx, fullBody, cx, descStart, 1720, 48);
-  } else if (participant.category) {
-    const catY = config.showAward && participant.award ? detailYPos + 54 : detailYPos;
-    ctx.fillStyle = config.nameColor || palette.muted;
-    ctx.font = '500 32px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(participant.category, cx, catY);
-  }
-
-  // Signatories
-  if (drawFullText) {
-    const sigBaseY = CERT_HEIGHT - 280;
-    const leftSigX = 560;
-    const rightSigX = CERT_WIDTH - 560;
-
-    if (config.cityAndDate.trim()) {
-      ctx.fillStyle = palette.muted;
-      ctx.font = '500 30px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(config.cityAndDate.trim(), cx, sigBaseY - 120);
+    while (
+      ctx.measureText(participant.name || 'Nama Peserta').width > maxNameWidth &&
+      effectiveFontSize > 44
+    ) {
+      effectiveFontSize -= 4;
+      ctx.font = `700 ${effectiveFontSize}px "Playfair Display", Georgia, serif`;
     }
+    ctx.fillStyle = isImageBg ? config.nameColor : palette.nameDefault;
+    ctx.fillText(participant.name || 'Nama Peserta', cx, nameYPos);
 
-    if (config.theme !== 'modern') {
-      drawSeal(ctx, cx, sigBaseY + 18, 66, palette.accent, palette.primary);
-    }
-
-    const drawSignatureBlock = async (
-      sx: number,
-      name: string,
-      title: string,
-      sigImgData: string | null
-    ) => {
-      if (!name.trim() && !title.trim()) return;
-      if (sigImgData) {
-        try {
-          const img = await loadImage(sigImgData);
-          const ratio = Math.min(300 / img.width, 120 / img.height);
-          ctx.drawImage(
-            img,
-            sx - (img.width * ratio) / 2,
-            sigBaseY - 105,
-            img.width * ratio,
-            img.height * ratio
-          );
-        } catch {
-          // ignore
-        }
-      }
-      ctx.strokeStyle = palette.primary;
-      ctx.lineWidth = 2;
+    if (!isImageBg) {
+      const measuredName = Math.min(
+        maxNameWidth,
+        ctx.measureText(participant.name || 'Nama Peserta').width + 120
+      );
+      ctx.strokeStyle = palette.rule;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.moveTo(sx - 210, sigBaseY + 26);
-      ctx.lineTo(sx + 210, sigBaseY + 26);
+      ctx.moveTo(cx - Math.max(360, measuredName / 2), nameYPos + effectiveFontSize * 0.62);
+      ctx.lineTo(cx + Math.max(360, measuredName / 2), nameYPos + effectiveFontSize * 0.62);
       ctx.stroke();
+    }
 
-      ctx.fillStyle = palette.primary;
-      ctx.font = '700 32px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(name.trim(), sx, sigBaseY + 66);
+    // Institution
+    if (config.showInstitution && participant.institution) {
+      const instYPos = (canvasHeight * config.institutionY) / 100;
+      ctx.fillStyle = isImageBg ? config.nameColor : palette.muted;
+      ctx.font = '600 36px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(participant.institution, cx, instYPos);
+    }
 
+    // Award & Category
+    const detailYPos = (canvasHeight * config.detailY) / 100;
+    if (config.showAward && participant.award) {
+      ctx.fillStyle = isImageBg ? config.nameColor : palette.primary;
+      ctx.font = '700 44px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(participant.award, cx, detailYPos);
+    }
+
+    if (drawFullText) {
+      const descStart = config.showAward && participant.award ? detailYPos + 64 : detailYPos;
+      const effectiveEventName = participant.eventName?.trim() || config.eventName.trim();
+      const categoryText = participant.category ? ` pada cabang ${participant.category}` : '';
+      const fullBody = `${config.bodyPrefix.trim()} ${effectiveEventName}${categoryText}`.trim();
       ctx.fillStyle = palette.muted;
-      ctx.font = '500 26px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(title.trim(), sx, sigBaseY + 104);
-    };
+      ctx.font = '400 32px "Plus Jakarta Sans", sans-serif';
+      drawWrappedText(ctx, fullBody, cx, descStart, Math.min(1720, canvasWidth - 320), 48);
+    } else if (participant.category) {
+      const catY = config.showAward && participant.award ? detailYPos + 54 : detailYPos;
+      ctx.fillStyle = config.nameColor || palette.muted;
+      ctx.font = '500 32px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(participant.category, cx, catY);
+    }
 
-    const hasBoth =
-      Boolean(config.signatory1Name.trim() || config.signatory1Title.trim()) &&
-      Boolean(config.signatory2Name.trim() || config.signatory2Title.trim());
+    // Signatories
+    if (drawFullText) {
+      const sigBaseY = canvasHeight - 280;
+      const leftSigX = Math.round(canvasWidth * 0.24);
+      const rightSigX = canvasWidth - leftSigX;
 
-    if (hasBoth) {
-      await drawSignatureBlock(leftSigX, config.signatory1Name, config.signatory1Title, config.signature1DataUrl);
-      await drawSignatureBlock(rightSigX, config.signatory2Name, config.signatory2Title, config.signature2DataUrl);
-    } else if (config.signatory1Name.trim() || config.signatory1Title.trim()) {
-      await drawSignatureBlock(rightSigX, config.signatory1Name, config.signatory1Title, config.signature1DataUrl);
-    } else if (config.signatory2Name.trim() || config.signatory2Title.trim()) {
-      await drawSignatureBlock(rightSigX, config.signatory2Name, config.signatory2Title, config.signature2DataUrl);
+      if (config.cityAndDate.trim()) {
+        ctx.fillStyle = palette.muted;
+        ctx.font = '500 30px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText(config.cityAndDate.trim(), cx, sigBaseY - 120);
+      }
+
+      if (config.theme !== 'modern' && config.theme !== 'ijazah') {
+        drawSeal(ctx, cx, sigBaseY + 18, 66, palette.accent, palette.primary);
+      }
+
+      const drawSignatureBlock = async (
+        sx: number,
+        name: string,
+        title: string,
+        sigImgData: string | null
+      ) => {
+        if (!name.trim() && !title.trim()) return;
+        if (sigImgData) {
+          try {
+            const img = await loadImage(sigImgData);
+            const ratio = Math.min(300 / img.width, 120 / img.height);
+            ctx.drawImage(
+              img,
+              sx - (img.width * ratio) / 2,
+              sigBaseY - 105,
+              img.width * ratio,
+              img.height * ratio
+            );
+          } catch {
+            // ignore
+          }
+        }
+        ctx.strokeStyle = palette.primary;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(sx - 210, sigBaseY + 26);
+        ctx.lineTo(sx + 210, sigBaseY + 26);
+        ctx.stroke();
+
+        ctx.fillStyle = palette.primary;
+        ctx.font = '700 32px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText(name.trim(), sx, sigBaseY + 66);
+
+        ctx.fillStyle = palette.muted;
+        ctx.font = '500 26px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText(title.trim(), sx, sigBaseY + 104);
+      };
+
+      const hasBoth =
+        Boolean(config.signatory1Name.trim() || config.signatory1Title.trim()) &&
+        Boolean(config.signatory2Name.trim() || config.signatory2Title.trim());
+
+      if (hasBoth) {
+        await drawSignatureBlock(
+          leftSigX,
+          config.signatory1Name,
+          config.signatory1Title,
+          config.signature1DataUrl
+        );
+        await drawSignatureBlock(
+          rightSigX,
+          config.signatory2Name,
+          config.signatory2Title,
+          config.signature2DataUrl
+        );
+      } else if (config.signatory1Name.trim() || config.signatory1Title.trim()) {
+        await drawSignatureBlock(
+          rightSigX,
+          config.signatory1Name,
+          config.signatory1Title,
+          config.signature1DataUrl
+        );
+      } else if (config.signatory2Name.trim() || config.signatory2Title.trim()) {
+        await drawSignatureBlock(
+          rightSigX,
+          config.signatory2Name,
+          config.signatory2Title,
+          config.signature2DataUrl
+        );
+      }
     }
   }
 
-  // Optional QR Verification Code with configurable X/Y position
+  // QR Verification Code ONLY (clean QR box centered between Left TTD & Right TTD — no certificate number text below)
   if (config.showQrCode && (participant.barcode || participant.certificateNumber)) {
     try {
       const payload = resolveCertificateBarcodeValue(participant);
       const qrDataUrl = await generateQrWithLogoDataUrl(payload, {
         width: 420,
         margin: 1,
-        darkColor: '#0F172A',
+        darkColor: '#0F1114',
         lightColor: '#FFFFFF',
       });
       const qrImg = await loadImage(qrDataUrl);
-      const qSize = config.qrSize;
-      const qCenterX = (CERT_WIDTH * (config.qrX ?? 10)) / 100;
-      const qCenterY = (CERT_HEIGHT * (config.qrY ?? 82)) / 100;
-      const qX = Math.max(24, Math.min(CERT_WIDTH - qSize - 24, qCenterX - qSize / 2));
-      const qY = Math.max(24, Math.min(CERT_HEIGHT - qSize - 44, qCenterY - qSize / 2));
+      const placement = computeCertificateQrPlacement(canvasWidth, canvasHeight, config);
 
       ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(qX - 10, qY - 10, qSize + 20, qSize + 20);
+      ctx.fillRect(placement.boxX, placement.boxY, placement.boxSize, placement.boxSize);
       ctx.strokeStyle = '#CBD5E1';
       ctx.lineWidth = 2;
-      ctx.strokeRect(qX - 10, qY - 10, qSize + 20, qSize + 20);
-      ctx.drawImage(qrImg, qX, qY, qSize, qSize);
-
-      ctx.fillStyle = '#334155';
-      ctx.font = '500 20px "JetBrains Mono", monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(payload, qX + qSize / 2, qY + qSize + 28);
+      ctx.strokeRect(placement.boxX, placement.boxY, placement.boxSize, placement.boxSize);
+      ctx.drawImage(qrImg, placement.qX, placement.qY, placement.qSize, placement.qSize);
     } catch {
       // ignore QR failure
     }
   }
+
+  return orientation;
 }
 
 export async function renderCertificateBackToCanvas(
   canvas: HTMLCanvasElement,
-  backBgDataUrl: string | null | undefined
+  backBgDataUrl: string | null | undefined,
+  orientation: CertificateOrientation = 'landscape'
 ): Promise<boolean> {
-  canvas.width = CERT_WIDTH;
-  canvas.height = CERT_HEIGHT;
+  const { width, height } = getCertificateDimensions(orientation);
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) return false;
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(0, 0, CERT_WIDTH, CERT_HEIGHT);
+  ctx.fillRect(0, 0, width, height);
 
   if (!backBgDataUrl) return false;
 
@@ -584,7 +899,10 @@ export async function renderCertificateBackToCanvas(
     const img = await loadImage(backBgDataUrl);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, 0, 0, CERT_WIDTH, CERT_HEIGHT);
+    const scale = Math.max(width / img.width, height / img.height);
+    const w = img.width * scale;
+    const h = img.height * scale;
+    ctx.drawImage(img, (width - w) / 2, (height - h) / 2, w, h);
     return true;
   } catch {
     return false;
@@ -595,7 +913,7 @@ export async function generateCertificateDataUrl(
   config: CertificateConfig,
   participant: Pick<
     Participant,
-    'barcode' | 'name' | 'institution' | 'category' | 'award' | 'certificateNumber'
+    'barcode' | 'name' | 'ttl' | 'institution' | 'category' | 'award' | 'certificateNumber'
   > &
     Partial<Pick<Participant, 'eventName' | 'organizer'>>
 ): Promise<string> {
@@ -608,28 +926,34 @@ export async function downloadCertificatePdf(
   config: CertificateConfig,
   participant: Pick<
     Participant,
-    'barcode' | 'name' | 'institution' | 'category' | 'award' | 'certificateNumber'
+    'barcode' | 'name' | 'ttl' | 'institution' | 'category' | 'award' | 'certificateNumber'
   > &
     Partial<Pick<Participant, 'eventName' | 'organizer'>>
 ): Promise<string> {
-  const dataUrl = await generateCertificateDataUrl(config, participant);
+  const canvas = document.createElement('canvas');
+  const orientation = await renderCertificateToCanvas(canvas, config, participant);
+  const dataUrl = canvas.toDataURL('image/png', 1.0);
+  const pdfW = orientation === 'portrait' ? 210 : 297;
+  const pdfH = orientation === 'portrait' ? 297 : 210;
+
   const pdf = new jsPDF({
-    orientation: 'landscape',
+    orientation,
     unit: 'mm',
     format: 'a4',
     compress: true,
   });
-  pdf.addImage(dataUrl, 'PNG', 0, 0, 297, 210, undefined, 'FAST');
+  pdf.addImage(dataUrl, 'PNG', 0, 0, pdfW, pdfH, undefined, 'FAST');
 
   if (config.customBgBackDataUrl) {
     const backCanvas = document.createElement('canvas');
     const renderedBack = await renderCertificateBackToCanvas(
       backCanvas,
-      config.customBgBackDataUrl
+      config.customBgBackDataUrl,
+      orientation
     );
     if (renderedBack) {
-      pdf.addPage('a4', 'landscape');
-      pdf.addImage(backCanvas.toDataURL('image/png', 1.0), 'PNG', 0, 0, 297, 210, undefined, 'FAST');
+      pdf.addPage('a4', orientation);
+      pdf.addImage(backCanvas.toDataURL('image/png', 1.0), 'PNG', 0, 0, pdfW, pdfH, undefined, 'FAST');
     }
   }
 
@@ -659,7 +983,7 @@ export interface BatchCertificatesPdfOptions {
 }
 
 /**
- * Generates and downloads a single multi-page A4 landscape PDF (297mm × 210mm)
+ * Generates and downloads a single multi-page A4 PDF (portrait or landscape matching the template)
  * containing every certificate in the provided array.
  * Uses high-quality JPEG frames and caches the back canvas once so large batches remain fast.
  */
@@ -668,7 +992,7 @@ export async function downloadAllCertificatesPdf(
   participants: Array<
     Pick<
       Participant,
-      'barcode' | 'name' | 'institution' | 'category' | 'award' | 'certificateNumber'
+      'barcode' | 'name' | 'ttl' | 'institution' | 'category' | 'award' | 'certificateNumber'
     > &
       Partial<Pick<Participant, 'eventName' | 'organizer'>>
   >,
@@ -679,8 +1003,12 @@ export async function downloadAllCertificatesPdf(
   }
 
   const total = participants.length;
+  const orientation = await resolveCertificateOrientation(config);
+  const pdfW = orientation === 'portrait' ? 210 : 297;
+  const pdfH = orientation === 'portrait' ? 297 : 210;
+
   const pdf = new jsPDF({
-    orientation: 'landscape',
+    orientation,
     unit: 'mm',
     format: 'a4',
     compress: true,
@@ -692,7 +1020,8 @@ export async function downloadAllCertificatesPdf(
     const backCanvas = document.createElement('canvas');
     const renderedBack = await renderCertificateBackToCanvas(
       backCanvas,
-      config.customBgBackDataUrl
+      config.customBgBackDataUrl,
+      orientation
     );
     if (renderedBack) {
       backDataUrl = backCanvas.toDataURL('image/jpeg', 0.9);
@@ -702,16 +1031,16 @@ export async function downloadAllCertificatesPdf(
   for (let i = 0; i < total; i++) {
     const participant = participants[i];
     if (i > 0) {
-      pdf.addPage('a4', 'landscape');
+      pdf.addPage('a4', orientation);
     }
 
     await renderCertificateToCanvas(canvas, config, participant);
     const frontDataUrl = canvas.toDataURL('image/jpeg', 0.9);
-    pdf.addImage(frontDataUrl, 'JPEG', 0, 0, 297, 210, undefined, 'FAST');
+    pdf.addImage(frontDataUrl, 'JPEG', 0, 0, pdfW, pdfH, undefined, 'FAST');
 
     if (backDataUrl) {
-      pdf.addPage('a4', 'landscape');
-      pdf.addImage(backDataUrl, 'JPEG', 0, 0, 297, 210, undefined, 'FAST');
+      pdf.addPage('a4', orientation);
+      pdf.addImage(backDataUrl, 'JPEG', 0, 0, pdfW, pdfH, undefined, 'FAST');
     }
 
     options.onProgress?.(i + 1, total);

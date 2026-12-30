@@ -1,18 +1,77 @@
 import type { CsvParticipantInput, Participant } from '../types';
 
 /**
- * Strict 8-column header list for Data Sertifikat Excel/CSV export & import template.
+ * 9-column header list for Data Sertifikat Excel/CSV export & import template,
+ * aligned with database fields and uploaded UKT/Ijazah spreadsheets.
  */
 export const CERTIFICATE_EXPORT_HEADERS = [
-  'Kode / Barcode',
+  'Nomor Sertifikat / Ijazah',
   'Nama Peserta',
-  'Asal Instansi',
-  'Kategori Lomba',
-  'Predikat / Juara',
-  'Nomor Sertifikat',
-  'Nama Event',
-  'Penyelenggara',
+  'Tempat / Tanggal Lahir',
+  'Pengcab / Instansi',
+  'Sabuk / Kategori',
+  'Kyu / Predikat',
+  'Tanggal Ujian / Event',
+  'Dikeluarkan / Penyelenggara',
+  'Kode / Barcode',
 ] as const;
+
+export function normalizePersonNameKey(name?: string | null): string {
+  return String(name ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+export function buildMemberTtlMap(
+  members: Array<{ name?: string | null; nameLower?: string | null; ttl?: string | null }>
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const m of members) {
+    const cleanTtl = cleanCell(m.ttl, 160);
+    if (!cleanTtl) continue;
+    const key = normalizePersonNameKey(m.nameLower || m.name);
+    if (key && !map.has(key)) {
+      map.set(key, cleanTtl);
+    }
+  }
+  return map;
+}
+
+export function enrichParticipantWithMemberTtl<
+  T extends { name?: string; nameLower?: string; ttl?: string }
+>(
+  item: T,
+  ttlSource: ReadonlyMap<string, string> | Record<string, string>
+): T {
+  const existingTtl = cleanCell(item.ttl, 160);
+  if (existingTtl) return item;
+  const key = normalizePersonNameKey(item.nameLower || item.name);
+  if (!key) return item;
+  const memberTtl =
+    typeof (ttlSource as ReadonlyMap<string, string>).get === 'function'
+      ? (ttlSource as ReadonlyMap<string, string>).get(key)
+      : (ttlSource as Record<string, string>)[key];
+  if (!memberTtl) return item;
+  return {
+    ...item,
+    ttl: memberTtl,
+  };
+}
+
+export function enrichParticipantsWithMemberTtl<
+  T extends { name?: string; nameLower?: string; ttl?: string }
+>(
+  items: T[],
+  ttlSource: ReadonlyMap<string, string> | Record<string, string>
+): T[] {
+  const hasEntries =
+    typeof (ttlSource as ReadonlyMap<string, string>).get === 'function'
+      ? (ttlSource as ReadonlyMap<string, string>).size > 0
+      : Object.keys(ttlSource).length > 0;
+  if (!hasEntries || items.length === 0) return items;
+  return items.map((item) => enrichParticipantWithMemberTtl(item, ttlSource));
+}
 
 function normalizeCertHeaderKey(key: string): string {
   const firstLine = key.split(/[\r\n]+/)[0] || key;
@@ -79,7 +138,7 @@ function formatExcelDateIfSerial(raw: string): string {
 /**
  * Flexible mapper for CSV/Excel certificate import rows.
  * Supports:
- * 1) Standard 8-column certificate/competition headers (Indonesian & English)
+ * 1) Standard 9-column certificate/competition headers (Indonesian & English)
  * 2) UKT / Ijazah karate exam headers (No, Nomor Ijazah, Nama, Tempat Tanggal Lahir,
  *    Alamat, Tanggal Ujian, Pengcab, Sabuk, Kyu, Dikeluarkan, Pada Tanggal)
  */
@@ -109,6 +168,7 @@ export function mapCertificateSpreadsheetRow(
 
   const name = pick(['namapeserta', 'namalengkap', 'nama', 'name', 'fullname', 'participant']);
   const certificateNumber = pick([
+    'nomorsertifikatijazah',
     'nomorsertifikat',
     'nosertifikat',
     'nomorijazah',
@@ -133,6 +193,18 @@ export function mapCertificateSpreadsheetRow(
   const barcode = rawBarcode || certificateNumber;
   if (!name || !barcode) return null;
 
+  const combinedTtl = pick([
+    'tempattanggallahir',
+    'tempattgllahir',
+    'ttl',
+    'birthdate',
+  ]);
+  const splitBirthPlace = pick(['tempatlahir', 'birthplace'], false);
+  const splitBirthDate = formatExcelDateIfSerial(
+    pick(['tanggallahir', 'tgllahir'], false)
+  );
+  const ttl = combinedTtl || [splitBirthPlace, splitBirthDate].filter(Boolean).join(', ');
+
   const rawPengcab = pick(['pengcab', 'pengda', 'pengprov', 'cabang'], false);
   const [pengcabPrefix, pengcabSuffix] = rawPengcab.includes('|')
     ? rawPengcab.split('|', 2).map((part) => part.trim())
@@ -140,6 +212,7 @@ export function mapCertificateSpreadsheetRow(
 
   const rawAlamat = pick(['alamat', 'address'], false);
   const explicitInstitution = pick([
+    'pengcabinstansi',
     'asalinstansi',
     'instansi',
     'perguruan',
@@ -158,7 +231,14 @@ export function mapCertificateSpreadsheetRow(
       : pengcabPrefix || rawAlamat;
   const institution = explicitInstitution || uktInstitution;
 
-  const explicitCategory = pick(['kategorilomba', 'kategori', 'kelas', 'cabor', 'category']);
+  const explicitCategory = pick([
+    'sabukkategori',
+    'kategorilomba',
+    'kategori',
+    'kelas',
+    'cabor',
+    'category',
+  ]);
   const rawSabuk = pick(['sabuk', 'warnasabuk', 'tingkat', 'tingkatan'], false);
   const rawKyu = pick(['kyu', 'dan'], false);
   const rawTanggalUjian = formatExcelDateIfSerial(
@@ -174,6 +254,7 @@ export function mapCertificateSpreadsheetRow(
     (rawTanggalUjian ? `Ujian ${rawTanggalUjian}` : '');
 
   const explicitAward = pick([
+    'kyupredikat',
     'predikatjuara',
     'predikat',
     'juara',
@@ -191,10 +272,22 @@ export function mapCertificateSpreadsheetRow(
     : '';
   const award = explicitAward || formattedKyu;
 
-  const explicitEventName = pick(['namaevent', 'event', 'kejuaraan', 'acara', 'eventname']);
+  const explicitEventName = pick([
+    'tanggalujianevent',
+    'namaevent',
+    'event',
+    'kejuaraan',
+    'acara',
+    'eventname',
+  ]);
   const eventName = explicitEventName || (rawTanggalUjian ? `UKT ${rawTanggalUjian}` : '');
 
-  const explicitOrganizer = pick(['penyelenggara', 'panitia', 'organizer']);
+  const explicitOrganizer = pick([
+    'dikeluarkanpenyelenggara',
+    'penyelenggara',
+    'panitia',
+    'organizer',
+  ]);
   const dikeluarkan = pick(['dikeluarkan', 'dikeluarkandi', 'tempatdikeluarkan', 'kota'], false);
   const padaTanggal = formatExcelDateIfSerial(
     pick(['padatanggal', 'tanggalterbit', 'tglterbit', 'tanggalijazah', 'tanggalcetak', 'tanggal'], false)
@@ -205,6 +298,7 @@ export function mapCertificateSpreadsheetRow(
   return {
     barcode: cleanCell(barcode, 80),
     name: cleanCell(name, 160),
+    ...(ttl ? { ttl: cleanCell(ttl, 160) } : {}),
     institution: cleanCell(institution, 160),
     category: cleanCell(category, 120),
     award: cleanCell(award, 120),
@@ -223,21 +317,22 @@ function escapeCsvField(value: unknown): string {
 }
 
 /**
- * Generates strict 8-column RFC-4180 CSV containing only the list of all certificates.
+ * Generates 9-column RFC-4180 CSV containing all certificate details aligned with the database & Excel template.
  */
 export function buildCertificatesCsvText(participants: Participant[]): string {
   const lines = [CERTIFICATE_EXPORT_HEADERS.map(escapeCsvField).join(',')];
   for (const p of participants) {
     lines.push(
       [
-        resolveCertificateBarcodeValue(p),
+        p.certificateNumber || resolveCertificateBarcodeValue(p),
         p.name || '',
+        p.ttl || '',
         p.institution || '',
         p.category || '',
         p.award || '',
-        p.certificateNumber || '',
         p.eventName || '',
         p.organizer || '',
+        resolveCertificateBarcodeValue(p),
       ]
         .map(escapeCsvField)
         .join(',')

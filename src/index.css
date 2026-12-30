@@ -137,6 +137,11 @@
     margin: 10mm;
   }
 
+  @page portrait-certificate {
+    size: A4 portrait;
+    margin: 0;
+  }
+
   body.printing-active > #root > .no-print {
     display: none !important;
   }
@@ -160,6 +165,18 @@
     height: 210mm;
     display: block;
     object-fit: contain;
+  }
+
+  body.printing-certificate-portrait #print-surface {
+    page: portrait-certificate;
+    width: 210mm;
+    height: 297mm;
+    overflow: hidden;
+  }
+
+  body.printing-certificate-portrait #print-surface img.cert-print-image {
+    width: 210mm;
+    height: 297mm;
   }
 
   body.printing-cards #print-surface {

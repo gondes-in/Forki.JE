@@ -17,7 +17,13 @@ import {
 import type { CertificateConfig, EventDoc, ForkiMember, Participant, PrintQueueItem } from '../types';
 import { lookupForkiMemberById } from '../lib/forkiMemberService';
 import { isSupabaseMode } from '../lib/firebase';
-import { resolveCertificateBarcodeValue } from '../lib/certificateUtils';
+import {
+  buildMemberTtlMap,
+  enrichParticipantWithMemberTtl,
+  enrichParticipantsWithMemberTtl,
+  normalizePersonNameKey,
+  resolveCertificateBarcodeValue,
+} from '../lib/certificateUtils';
 import { usePhoneViewportMetrics } from '../lib/phoneLayout';
 import { ForkiMemberCard } from './ForkiMemberCard';
 import {
@@ -32,9 +38,11 @@ import {
   subscribeMyPrintTicket,
 } from '../lib/firestoreService';
 import {
+  type CertificateOrientation,
   DEFAULT_CERT_CONFIG,
   downloadCertificatePdf,
   generateCertificateDataUrl,
+  resolveCertificateOrientation,
 } from '../lib/certificateRenderer';
 
 interface ParticipantPortalProps {
@@ -95,6 +103,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
 
   const [participant, setParticipant] = useState<Participant | null>(null);
   const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
+  const [previewOrientation, setPreviewOrientation] = useState<CertificateOrientation>('portrait');
   const [isRendering, setIsRendering] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [isQueueing, setIsQueueing] = useState(false);
@@ -105,6 +114,19 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
   const [cameraError, setCameraError] = useState<string | null>(null);
   const qrRef = useRef<Html5Qrcode | null>(null);
   const loadedEventRef = useRef<string>('');
+  const knownMemberTtlRef = useRef<Map<string, string>>(new Map());
+
+  const applyKnownMemberTtl = useCallback(
+    (item: Participant, overrideMember?: ForkiMember | null): Participant => {
+      const ttlMap = new Map(knownMemberTtlRef.current);
+      if (overrideMember?.ttl?.trim()) {
+        const key = normalizePersonNameKey(overrideMember.nameLower || overrideMember.name);
+        if (key) ttlMap.set(key, overrideMember.ttl.trim());
+      }
+      return enrichParticipantWithMemberTtl(item, ttlMap);
+    },
+    []
+  );
 
   const loadPublicEventAndTemplate = useCallback(async (rawSlug: string) => {
     const slug = sanitizeEventSlug(rawSlug);
@@ -182,6 +204,12 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
       setMemberCertError(false);
       return;
     }
+    if (foundMember.ttl?.trim()) {
+      const memberNameKey = normalizePersonNameKey(foundMember.nameLower || foundMember.name);
+      if (memberNameKey) {
+        knownMemberTtlRef.current.set(memberNameKey, foundMember.ttl.trim());
+      }
+    }
     const cleanName = foundMember.name.trim().replace(/\s+/g, ' ');
     if (cleanName.length < 3) {
       setMemberCertificates([]);
@@ -200,8 +228,12 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
         if (!isSupabaseMode() && !slug) return;
         const results = await lookupCertificatesByName(slug, cleanName, '');
         if (!active) return;
-        setMemberCertificates(results);
-        if (results.length > 0) {
+        const enriched = enrichParticipantsWithMemberTtl(
+          results,
+          buildMemberTtlMap([foundMember])
+        );
+        setMemberCertificates(enriched);
+        if (enriched.length > 0) {
           void loadPublicEventAndTemplate(slug);
         }
       } catch {
@@ -247,8 +279,12 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
     setIsRendering(true);
     void (async () => {
       try {
-        const url = await generateCertificateDataUrl(certConfig, participant);
+        const [orientation, url] = await Promise.all([
+          resolveCertificateOrientation(certConfig),
+          generateCertificateDataUrl(certConfig, participant),
+        ]);
         if (!cancelled) {
+          setPreviewOrientation(orientation);
           setPreviewDataUrl(url);
         }
       } catch {
@@ -315,7 +351,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
           );
           return;
         }
-        setParticipant(found);
+        setParticipant(applyKnownMemberTtl(found, foundMember));
         await stopCamera();
       } catch (err) {
         setErrorMsg(
@@ -327,7 +363,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
         setIsLookingUp(false);
       }
     },
-    [eventInput, activeEventId, loadPublicEventAndTemplate, stopCamera]
+    [eventInput, activeEventId, loadPublicEventAndTemplate, stopCamera, applyKnownMemberTtl, foundMember]
   );
 
   const handleLookupByName = useCallback(
@@ -363,10 +399,11 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
           );
           return;
         }
-        if (results.length === 1) {
-          setParticipant(results[0]);
+        const enriched = results.map((r) => applyKnownMemberTtl(r, foundMember));
+        if (enriched.length === 1) {
+          setParticipant(enriched[0]);
         } else {
-          setMatchedParticipants(results);
+          setMatchedParticipants(enriched);
         }
       } catch (err) {
         setErrorMsg(
@@ -378,7 +415,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
         setIsLookingUp(false);
       }
     },
-    [eventInput, activeEventId, loadPublicEventAndTemplate]
+    [eventInput, activeEventId, loadPublicEventAndTemplate, applyKnownMemberTtl, foundMember]
   );
 
   const startCamera = useCallback(async () => {
@@ -434,9 +471,13 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
     setErrorMsg(null);
     setNoticeMsg(null);
     try {
-      await downloadCertificatePdf(certConfig, participant);
-      const updated = await recordParticipantDownload(activeEventId, participant);
-      setParticipant(updated);
+      const targetParticipant = applyKnownMemberTtl(participant, foundMember);
+      await downloadCertificatePdf(certConfig, targetParticipant);
+      const updated = await recordParticipantDownload(activeEventId, targetParticipant);
+      setParticipant({
+        ...updated,
+        ttl: updated.ttl || targetParticipant.ttl || '',
+      });
       setNoticeMsg('Sertifikat PDF berhasil diunduh ke perangkat Anda.');
     } catch {
       setErrorMsg('Gagal mengunduh PDF. Pastikan koneksi internet stabil dan coba lagi.');
@@ -978,21 +1019,26 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                       <button
                         key={item.barcodeKey}
                         type="button"
-                        onClick={() => setParticipant(item)}
+                        onClick={() => setParticipant(applyKnownMemberTtl(item, foundMember))}
                         className="flex w-full items-start justify-between gap-3 rounded border border-neutral-300 bg-white p-3.5 text-left transition-colors hover:border-[#0F1114] hover:bg-neutral-50"
                       >
                         <div className="min-w-0">
                           <p className="truncate text-sm font-semibold text-[#0F1114]">
                             {item.name}
                           </p>
+                          {item.ttl && (
+                            <p className="mt-0.5 truncate text-[11px] font-medium text-neutral-600">
+                              TTL: {item.ttl}
+                            </p>
+                          )}
                           <p className="mt-0.5 text-xs text-neutral-600">
                             {[item.institution, item.category, item.award]
                               .filter(Boolean)
                               .join(' · ') || 'Peserta'}
                           </p>
-                          {item.eventName && (
+                          {(item.eventName || item.organizer) && (
                             <p className="mt-0.5 truncate text-[11px] text-neutral-500">
-                              {item.eventName}
+                              {[item.eventName, item.organizer].filter(Boolean).join(' · ')}
                             </p>
                           )}
                         </div>
@@ -1099,7 +1145,13 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
               {/* Preview */}
               <div className={forceMobile ? '' : 'lg:col-span-7'}>
                 <div className="overflow-hidden border border-neutral-300 bg-white p-3">
-                  <div className="relative aspect-[1.414/1] w-full overflow-hidden bg-neutral-100">
+                  <div
+                    className={`relative w-full overflow-hidden bg-neutral-100 ${
+                      previewOrientation === 'portrait'
+                        ? 'mx-auto aspect-[210/297] max-w-[480px]'
+                        : 'aspect-[297/210]'
+                    }`}
+                  >
                     {isRendering || !previewDataUrl ? (
                       <div className="flex h-full items-center justify-center gap-2 text-xs text-neutral-500">
                         <Loader2 className="h-4 w-4 animate-spin text-[#0F1114]" />
@@ -1133,48 +1185,50 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                   </div>
 
                   <dl className="space-y-2 border-t border-neutral-200 pt-3 text-xs">
-                    {participant.institution && (
-                      <div className="flex justify-between gap-3">
-                        <dt className="text-neutral-500">Instansi</dt>
-                        <dd className="text-right font-medium text-[#0F1114]">
-                          {participant.institution}
-                        </dd>
-                      </div>
-                    )}
-                    {participant.category && (
-                      <div className="flex justify-between gap-3">
-                        <dt className="text-neutral-500">Kategori</dt>
-                        <dd className="text-right font-medium text-[#0F1114]">
-                          {participant.category}
-                        </dd>
-                      </div>
-                    )}
-                    {participant.award && (
-                      <div className="flex justify-between gap-3">
-                        <dt className="text-neutral-500">Predikat</dt>
-                        <dd className="text-right font-semibold text-[#0F1114]">
-                          {participant.award}
-                        </dd>
-                      </div>
-                    )}
-                    {participant.eventName && (
-                      <div className="flex justify-between gap-3">
-                        <dt className="text-neutral-500">Event</dt>
-                        <dd className="text-right font-medium text-[#0F1114]">
-                          {participant.eventName}
-                        </dd>
-                      </div>
-                    )}
-                    {participant.organizer && (
-                      <div className="flex justify-between gap-3">
-                        <dt className="text-neutral-500">Penyelenggara</dt>
-                        <dd className="text-right font-medium text-[#0F1114]">
-                          {participant.organizer}
-                        </dd>
-                      </div>
-                    )}
                     <div className="flex justify-between gap-3">
-                      <dt className="text-neutral-500">Unduh PDF</dt>
+                      <dt className="shrink-0 text-neutral-500">Nomor Sertifikat</dt>
+                      <dd className="text-right font-mono font-medium text-[#0F1114]">
+                        {participant.certificateNumber || resolveCertificateBarcodeValue(participant) || '—'}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="shrink-0 text-neutral-500">Tempat / Tanggal Lahir</dt>
+                      <dd className="text-right font-medium text-[#0F1114]">
+                        {participant.ttl || '—'}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="shrink-0 text-neutral-500">Pengcab / Instansi</dt>
+                      <dd className="text-right font-medium text-[#0F1114]">
+                        {participant.institution || '—'}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="shrink-0 text-neutral-500">Sabuk / Kategori</dt>
+                      <dd className="text-right font-medium text-[#0F1114]">
+                        {participant.category || '—'}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="shrink-0 text-neutral-500">Kyu / Predikat</dt>
+                      <dd className="text-right font-semibold text-[#0F1114]">
+                        {participant.award || '—'}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="shrink-0 text-neutral-500">Tanggal Ujian / Event</dt>
+                      <dd className="text-right font-medium text-[#0F1114]">
+                        {participant.eventName || '—'}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="shrink-0 text-neutral-500">Dikeluarkan</dt>
+                      <dd className="text-right font-medium text-[#0F1114]">
+                        {participant.organizer || '—'}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="shrink-0 text-neutral-500">Unduh PDF</dt>
                       <dd className="font-mono text-neutral-700 tabular-nums">
                         {participant.isDownloaded
                           ? `Sudah (${participant.downloadCount}x)`

@@ -8,8 +8,12 @@ import {
 } from './forkiMemberUtils';
 import {
   buildCertificatesCsvText,
+  buildMemberTtlMap,
   CERTIFICATE_EXPORT_HEADERS,
+  enrichParticipantWithMemberTtl,
+  enrichParticipantsWithMemberTtl,
   mapCertificateSpreadsheetRow,
+  normalizePersonNameKey,
   resolveCertificateBarcodeValue,
 } from './certificateUtils';
 import { buildCertificatesXlsxBytes } from './xlsxExporter';
@@ -161,7 +165,74 @@ test('mapCertificateSpreadsheetRow returns null when name or barcode/certificate
   assert.equal(mapCertificateSpreadsheetRow({ No: '2', 'Nomor Ijazah': '123/ABC' }), null);
 });
 
-test('buildCertificatesCsvText and buildCertificatesXlsxBytes output strictly certificate list', () => {
+test('mapCertificateSpreadsheetRow combines split Tempat Lahir + Tanggal Lahir and round-trips 9 aligned headers', () => {
+  const splitRow = mapCertificateSpreadsheetRow({
+    'Nomor Ijazah': '77 /071126-JPR/SHINDOKA-JTG/XII/26',
+    Nama: 'AIRIN RAMADHANI WIJAYANTO PUTRI',
+    'Tempat Lahir': 'PATI',
+    'Tanggal Lahir': '42908', // 2017-06-22
+    Pengcab: 'SHINDOKA JEPARA',
+    Sabuk: 'HIJAU',
+    Kyu: '6',
+    'Tanggal Ujian': '8 November 2026',
+    Dikeluarkan: 'JEPARA',
+    'Pada Tanggal': '8 Desember 2026',
+  });
+  assert.ok(splitRow);
+  assert.equal(splitRow.ttl, 'PATI, 22 Juni 2017');
+  assert.equal(splitRow.institution, 'SHINDOKA JEPARA');
+
+  const roundTrip = mapCertificateSpreadsheetRow({
+    'Nomor Sertifikat / Ijazah': '68 /071126-JPR/SHINDOKA-JTG/XII/26',
+    'Nama Peserta': 'PUTRI MUSYFIATUL UMAMI',
+    'Tempat / Tanggal Lahir': 'JEPARA, 14 JUNI 2011',
+    'Pengcab / Instansi': 'SHINDOKA JEPARA',
+    'Sabuk / Kategori': 'COKLAT',
+    'Kyu / Predikat': 'Kyu 2',
+    'Tanggal Ujian / Event': 'UKT 8 November 2026',
+    'Dikeluarkan / Penyelenggara': 'Jepara, 8 Desember 2026',
+    'Kode / Barcode': '68 /071126-JPR/SHINDOKA-JTG/XII/26',
+  });
+  assert.ok(roundTrip);
+  assert.equal(roundTrip.ttl, 'JEPARA, 14 JUNI 2011');
+  assert.equal(roundTrip.institution, 'SHINDOKA JEPARA');
+  assert.equal(roundTrip.category, 'COKLAT');
+  assert.equal(roundTrip.award, 'Kyu 2');
+  assert.equal(roundTrip.eventName, 'UKT 8 November 2026');
+  assert.equal(roundTrip.organizer, 'Jepara, 8 Desember 2026');
+});
+
+test('buildMemberTtlMap and enrichParticipantsWithMemberTtl auto-fill empty certificate ttl by normalized athlete name', () => {
+  const ttlMap = buildMemberTtlMap([
+    { name: '  AIRIN   RAMADHANI WIJAYANTO PUTRI ', ttl: 'PATI, 22 JUNI 2017' },
+    { name: 'Tanpa TTL', ttl: '' },
+  ]);
+  assert.equal(
+    ttlMap.get(normalizePersonNameKey('airin ramadhani wijayanto putri')),
+    'PATI, 22 JUNI 2017'
+  );
+
+  const missingTtl: Partial<Participant> = {
+    barcodeKey: '77_JPR',
+    name: 'Airin Ramadhani Wijayanto Putri',
+    nameLower: 'airin ramadhani wijayanto putri',
+    ttl: '',
+  };
+  const alreadyFilled: Partial<Participant> = {
+    barcodeKey: '68_JPR',
+    name: 'Airin Ramadhani Wijayanto Putri',
+    ttl: 'CUSTOM TTL',
+  };
+
+  assert.equal(enrichParticipantWithMemberTtl(missingTtl, ttlMap).ttl, 'PATI, 22 JUNI 2017');
+  assert.equal(enrichParticipantWithMemberTtl(alreadyFilled, ttlMap).ttl, 'CUSTOM TTL');
+
+  const batch = enrichParticipantsWithMemberTtl([missingTtl, alreadyFilled], ttlMap);
+  assert.equal(batch[0].ttl, 'PATI, 22 JUNI 2017');
+  assert.equal(batch[1].ttl, 'CUSTOM TTL');
+});
+
+test('buildCertificatesCsvText and buildCertificatesXlsxBytes output strictly 9-column certificate list including TTL', () => {
   const sample: Participant[] = [
     {
       barcodeKey: 'PST001',
@@ -169,6 +240,7 @@ test('buildCertificatesCsvText and buildCertificatesXlsxBytes output strictly ce
       barcode: 'PST001',
       name: 'Budi Santoso',
       nameLower: 'budi santoso',
+      ttl: 'JEPARA, 10 MEI 2010',
       institution: 'INKAI',
       category: 'Kumite -55kg',
       award: 'Juara 1',
@@ -194,11 +266,15 @@ test('buildCertificatesCsvText and buildCertificatesXlsxBytes output strictly ce
     },
   ];
 
+  assert.equal(CERTIFICATE_EXPORT_HEADERS.length, 9);
   const csv = buildCertificatesCsvText(sample).replace(/^\uFEFF/, '');
   const lines = csv.split('\r\n');
   assert.equal(lines.length, 2);
-  assert.equal(lines[0], CERTIFICATE_EXPORT_HEADERS.join(','));
-  assert.ok(lines[1].startsWith('012/FORKI/2026,Budi Santoso,INKAI'));
+  assert.equal(lines[0], CERTIFICATE_EXPORT_HEADERS.map((h) => h).join(','));
+  assert.equal(
+    lines[1],
+    '012/FORKI/2026,Budi Santoso,"JEPARA, 10 MEI 2010",INKAI,Kumite -55kg,Juara 1,Piala Bupati Jepara,FORKI Jepara,012/FORKI/2026'
+  );
 
   const xlsxBytes = buildCertificatesXlsxBytes(sample);
   // PK\x03\x04 ZIP header signature
@@ -209,6 +285,7 @@ test('buildCertificatesCsvText and buildCertificatesXlsxBytes output strictly ce
   const decodedText = new TextDecoder().decode(xlsxBytes);
   assert.ok(decodedText.includes('012/FORKI/2026'));
   assert.ok(decodedText.includes('Budi Santoso'));
+  assert.ok(decodedText.includes('JEPARA, 10 MEI 2010'));
 });
 
 test('buildForkiRecapSummary counts expired validUntil athletes as inactive even if stored status is aktif', () => {

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import type { QueryDocumentSnapshot } from 'firebase/firestore';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
@@ -53,7 +53,6 @@ import {
   deleteOfficerAccount,
   deleteParticipantDoc,
   deleteTemplateAsset,
-  exportParticipantsCsv,
   fetchAllParticipants,
   fetchDownloadedCount,
   fetchParticipantsPage,
@@ -86,9 +85,21 @@ import {
   toggleOfficerActive,
   updateEventTitle,
   upsertOfficer,
+  upsertParticipantDoc,
 } from './lib/firestoreService';
 import { buildCertificatesXlsxBytes, triggerXlsxDownload } from './lib/xlsxExporter';
-import { DEFAULT_CERT_CONFIG, downloadAllCertificatesPdf } from './lib/certificateRenderer';
+import {
+  buildCertificatesCsvText,
+  buildMemberTtlMap,
+  enrichParticipantWithMemberTtl,
+  enrichParticipantsWithMemberTtl,
+} from './lib/certificateUtils';
+import { fetchAllForkiMembers } from './lib/forkiMemberService';
+import {
+  DEFAULT_CERT_CONFIG,
+  downloadAllCertificatesPdf,
+  resolveCertificateOrientation,
+} from './lib/certificateRenderer';
 import { AuthLanding } from './components/AuthLanding';
 import { ParticipantPortal } from './components/ParticipantPortal';
 import { EventGate } from './components/EventGate';
@@ -386,6 +397,66 @@ function MainApp() {
   const [activeSearchQuery, setActiveSearchQuery] = useState('');
   const isSearchActiveRef = useRef(false);
   isSearchActiveRef.current = isSearchActive;
+
+  // Admin member TTL lookup cache so certificates automatically inherit Tempat / Tanggal Lahir from Data Anggota
+  const memberTtlMapRef = useRef<Map<string, string>>(new Map());
+  const ttlFetchPromiseRef = useRef<Promise<Map<string, string>> | null>(null);
+  const isAdminSessionRef = useRef(false);
+  isAdminSessionRef.current = currentMember?.role === 'admin';
+  const [ttlMapVersion, setTtlMapVersion] = useState(0);
+
+  const ensureMemberTtlMap = useCallback(async (force = false): Promise<Map<string, string>> => {
+    if (!isAdminSessionRef.current) return memberTtlMapRef.current;
+    if (!force && memberTtlMapRef.current.size > 0) {
+      return memberTtlMapRef.current;
+    }
+    if (!force && ttlFetchPromiseRef.current) {
+      return ttlFetchPromiseRef.current;
+    }
+    const task = fetchAllForkiMembers(10000)
+      .then((members) => {
+        const nextMap = buildMemberTtlMap(members);
+        memberTtlMapRef.current = nextMap;
+        setTtlMapVersion((v) => v + 1);
+        return nextMap;
+      })
+      .catch(() => memberTtlMapRef.current)
+      .finally(() => {
+        ttlFetchPromiseRef.current = null;
+      });
+    ttlFetchPromiseRef.current = task;
+    return task;
+  }, []);
+
+  useEffect(() => {
+    if (!activeEvent?.eventId || currentMember?.role !== 'admin') return;
+    void ensureMemberTtlMap(false);
+  }, [activeEvent?.eventId, currentMember?.role, ensureMemberTtlMap]);
+
+  const enrichedTableItems = useMemo(
+    () => enrichParticipantsWithMemberTtl(tableItems, memberTtlMapRef.current),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tableItems, ttlMapVersion]
+  );
+
+  const enrichedActiveParticipant = useMemo(
+    () =>
+      activeParticipant
+        ? enrichParticipantWithMemberTtl(activeParticipant, memberTtlMapRef.current)
+        : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeParticipant, ttlMapVersion]
+  );
+
+  const enrichedRecentHistory = useMemo(
+    () =>
+      recentHistory.map((h) => ({
+        ...h,
+        participant: enrichParticipantWithMemberTtl(h.participant, memberTtlMapRef.current),
+      })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [recentHistory, ttlMapVersion]
+  );
 
   // Admin-managed officers (non-Gmail) & export
   const [officers, setOfficers] = useState<OfficerDoc[]>([]);
@@ -871,7 +942,11 @@ function MainApp() {
     if (!activeEvent?.eventId) return;
     setIsExporting(true);
     try {
-      const csv = await exportParticipantsCsv(activeEvent.eventId);
+      const [all, ttlMap] = await Promise.all([
+        fetchAllParticipants(activeEvent.eventId),
+        ensureMemberTtlMap(),
+      ]);
+      const csv = buildCertificatesCsvText(enrichParticipantsWithMemberTtl(all, ttlMap));
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -883,42 +958,50 @@ function MainApp() {
     } finally {
       setIsExporting(false);
     }
-  }, [activeEvent?.eventId]);
+  }, [activeEvent?.eventId, ensureMemberTtlMap]);
 
   const handleExportCertificatesXlsx = useCallback(async () => {
     if (!activeEvent?.eventId) return;
     setIsExporting(true);
     try {
-      const all = await fetchAllParticipants(activeEvent.eventId);
-      const bytes = buildCertificatesXlsxBytes(all);
+      const [all, ttlMap] = await Promise.all([
+        fetchAllParticipants(activeEvent.eventId),
+        ensureMemberTtlMap(),
+      ]);
+      const enriched = enrichParticipantsWithMemberTtl(all, ttlMap);
+      const bytes = buildCertificatesXlsxBytes(enriched);
       triggerXlsxDownload(bytes, `Data_Sertifikat_${activeEvent.eventId}.xlsx`);
       setStatusBanner(
-        `Daftar seluruh sertifikat (${all.length.toLocaleString('id-ID')} baris) berhasil diekspor ke Excel (.xlsx).`
+        `Daftar seluruh sertifikat (${enriched.length.toLocaleString('id-ID')} baris) berhasil diekspor ke Excel (.xlsx).`
       );
     } catch {
       setStatusBanner('Gagal mengekspor Data Sertifikat ke Excel (.xlsx).');
     } finally {
       setIsExporting(false);
     }
-  }, [activeEvent?.eventId]);
+  }, [activeEvent?.eventId, ensureMemberTtlMap]);
 
   const handleDownloadAllCertificatesPdf = useCallback(async () => {
     if (!activeEvent?.eventId || isDownloadingAllPdf) return;
     setIsDownloadingAllPdf(true);
     setPdfExportProgress(null);
     try {
-      const all = await fetchAllParticipants(activeEvent.eventId);
-      if (!all.length) {
+      const [all, ttlMap] = await Promise.all([
+        fetchAllParticipants(activeEvent.eventId),
+        ensureMemberTtlMap(),
+      ]);
+      const enriched = enrichParticipantsWithMemberTtl(all, ttlMap);
+      if (!enriched.length) {
         setStatusBanner('Belum ada data sertifikat untuk diunduh sebagai PDF.');
         return;
       }
-      setPdfExportProgress({ done: 0, total: all.length });
-      const filename = await downloadAllCertificatesPdf(certConfig, all, {
+      setPdfExportProgress({ done: 0, total: enriched.length });
+      const filename = await downloadAllCertificatesPdf(certConfig, enriched, {
         eventId: activeEvent.eventId,
         onProgress: (done, total) => setPdfExportProgress({ done, total }),
       });
       setStatusBanner(
-        `Berhasil mengunduh ${all.length.toLocaleString('id-ID')} sertifikat dalam 1 file PDF A4 (${filename}).`
+        `Berhasil mengunduh ${enriched.length.toLocaleString('id-ID')} sertifikat dalam 1 file PDF A4 (${filename}).`
       );
     } catch (err) {
       setStatusBanner(
@@ -930,7 +1013,7 @@ function MainApp() {
       setIsDownloadingAllPdf(false);
       setPdfExportProgress(null);
     }
-  }, [activeEvent?.eventId, certConfig, isDownloadingAllPdf]);
+  }, [activeEvent?.eventId, certConfig, ensureMemberTtlMap, isDownloadingAllPdf]);
 
   // Auth actions
   const handleSignIn = async () => {
@@ -1050,13 +1133,22 @@ function MainApp() {
     document.body.classList.add('printing-active');
     if (payload.type === 'certificate') {
       document.body.classList.add('printing-certificate');
+      document.body.classList.toggle(
+        'printing-certificate-portrait',
+        payload.orientation === 'portrait'
+      );
       document.body.classList.remove('printing-cards');
     } else {
       document.body.classList.add('printing-cards');
-      document.body.classList.remove('printing-certificate');
+      document.body.classList.remove('printing-certificate', 'printing-certificate-portrait');
     }
     const cleanup = () => {
-      document.body.classList.remove('printing-active', 'printing-certificate', 'printing-cards');
+      document.body.classList.remove(
+        'printing-active',
+        'printing-certificate',
+        'printing-certificate-portrait',
+        'printing-cards'
+      );
       window.removeEventListener('afterprint', cleanup);
     };
     window.addEventListener('afterprint', cleanup);
@@ -1112,10 +1204,17 @@ function MainApp() {
 
   const handlePrintCertificate = useCallback(
     (dataUrl: string, participant: Participant) => {
-      triggerPrint({ type: 'certificate', dataUrl, participantName: participant.name });
-      setTimeout(() => requestMarkPrinted(participant), 900);
+      void resolveCertificateOrientation(certConfig).then((orientation) => {
+        triggerPrint({
+          type: 'certificate',
+          dataUrl,
+          participantName: participant.name,
+          orientation,
+        });
+        setTimeout(() => requestMarkPrinted(participant), 900);
+      });
     },
-    [triggerPrint, requestMarkPrinted]
+    [certConfig, triggerPrint, requestMarkPrinted]
   );
 
   // Public Portal Peserta renders immediately without requiring login
@@ -1592,6 +1691,7 @@ function MainApp() {
                         loadEventTemplateAssets(activeEvent.eventId),
                         refreshDownloadedStats(activeEvent.eventId),
                         syncSupabasePortalConfig(),
+                        ensureMemberTtlMap(true),
                       ]);
                       setRefreshNonce((n) => n + 1);
                       if (activeTab === 'participants') {
@@ -1677,9 +1777,12 @@ function MainApp() {
                 downloadedCount={downloadedCount}
                 isAdmin={isAdmin}
                 certConfig={certConfig}
-                onLookupFullParticipant={(key) =>
-                  lookupParticipantByBarcode(activeEvent.eventId, key)
-                }
+                onLookupFullParticipant={async (key) => {
+                  const found = await lookupParticipantByBarcode(activeEvent.eventId, key);
+                  if (!found) return null;
+                  const ttlMap = await ensureMemberTtlMap();
+                  return enrichParticipantWithMemberTtl(found, ttlMap);
+                }}
                 onPrintQueuedCertificate={handlePrintCertificate}
                 onRemoveFromQueue={(item) =>
                   setConfirmState({
@@ -1704,23 +1807,33 @@ function MainApp() {
             {activeTab === 'scan' && (
               <ScanPrintDesk
                 certConfig={certConfig}
-                activeParticipant={activeParticipant}
-                onLookupBarcode={(code) => lookupParticipantByBarcode(activeEvent.eventId, code)}
-                onSearchByName={(q) => searchParticipantsByName(activeEvent.eventId, q, 20)}
+                activeParticipant={enrichedActiveParticipant}
+                onLookupBarcode={async (code) => {
+                  const found = await lookupParticipantByBarcode(activeEvent.eventId, code);
+                  if (!found) return null;
+                  const ttlMap = await ensureMemberTtlMap();
+                  return enrichParticipantWithMemberTtl(found, ttlMap);
+                }}
+                onSearchByName={async (q) => {
+                  const rows = await searchParticipantsByName(activeEvent.eventId, q, 20);
+                  const ttlMap = await ensureMemberTtlMap();
+                  return enrichParticipantsWithMemberTtl(rows, ttlMap);
+                }}
                 onSetActiveParticipant={setActiveParticipant}
                 onPrintCertificate={handlePrintCertificate}
                 onRequestMarkPrinted={requestMarkPrinted}
                 onOpenBarcodeCard={(p) => setBarcodeModalParticipants([p])}
-                recentHistory={recentHistory}
+                recentHistory={enrichedRecentHistory}
               />
             )}
 
             {activeTab === 'participants' && (
               <ParticipantTable
                 event={activeEvent}
+                certConfig={certConfig}
                 queueCount={queueItems.length}
                 downloadedCount={downloadedCount}
-                items={tableItems}
+                items={enrichedTableItems}
                 filter={tableFilter}
                 pageNumber={tablePage}
                 pageSize={tablePageSize}
@@ -1860,8 +1973,45 @@ function MainApp() {
                     },
                   })
                 }
+                onSaveParticipant={async (input, existingBarcodeKey) => {
+                  const ttlMap = await ensureMemberTtlMap();
+                  const enrichedInput = enrichParticipantWithMemberTtl(input, ttlMap);
+                  const saved = enrichParticipantWithMemberTtl(
+                    await upsertParticipantDoc(
+                      activeEvent.eventId,
+                      enrichedInput,
+                      existingBarcodeKey
+                    ),
+                    ttlMap
+                  );
+                  if (existingBarcodeKey) {
+                    setTableItems((prev) =>
+                      prev.map((item) =>
+                        item.barcodeKey === existingBarcodeKey ? saved : item
+                      )
+                    );
+                  } else if (isSearchActive && activeSearchQuery) {
+                    const refreshed = await searchParticipantsSmart(
+                      activeEvent.eventId,
+                      activeSearchQuery
+                    );
+                    setTableItems(refreshed);
+                  } else {
+                    void loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize);
+                  }
+                  if (activeParticipant?.barcodeKey === saved.barcodeKey) {
+                    setActiveParticipant(saved);
+                  }
+                  if (isSupabaseMode()) {
+                    void refreshDownloadedStats(activeEvent.eventId);
+                  }
+                  setStatusBanner(`Data sertifikat "${saved.name}" berhasil disimpan.`);
+                  return saved;
+                }}
                 onImportParticipants={async (rows: CsvParticipantInput[], onProgress) => {
-                  const res = await importParticipantsBatch(activeEvent.eventId, rows, onProgress);
+                  const ttlMap = await ensureMemberTtlMap();
+                  const enrichedRows = enrichParticipantsWithMemberTtl(rows, ttlMap);
+                  const res = await importParticipantsBatch(activeEvent.eventId, enrichedRows, onProgress);
                   setCursorStack([null]);
                   setIsSearchActive(false);
                   setActiveSearchQuery('');
@@ -1899,7 +2049,7 @@ function MainApp() {
                 activeView={templateSubTab}
                 config={certConfig}
                 memberCardTemplates={memberCardTemplates}
-                previewParticipant={activeParticipant || tableItems[0] || null}
+                previewParticipant={enrichedActiveParticipant || enrichedTableItems[0] || null}
                 isAdmin={isAdmin}
                 onChange={setCertConfig}
                 onMemberCardTemplatesChange={setMemberCardTemplates}
@@ -2162,7 +2312,9 @@ function MainApp() {
                   })
                 }
                 onImportCsvRows={async (rows: CsvParticipantInput[], onProgress) => {
-                  const res = await importParticipantsBatch(activeEvent.eventId, rows, onProgress);
+                  const ttlMap = await ensureMemberTtlMap();
+                  const enrichedRows = enrichParticipantsWithMemberTtl(rows, ttlMap);
+                  const res = await importParticipantsBatch(activeEvent.eventId, enrichedRows, onProgress);
                   setStatusBanner(
                     `Berhasil mengimpor ${res.imported.toLocaleString('id-ID')} peserta (${res.skipped} dilewati). Total peserta sekarang: ${res.totalParticipants.toLocaleString('id-ID')}.`
                   );

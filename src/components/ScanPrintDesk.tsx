@@ -11,10 +11,11 @@ import {
 } from 'lucide-react';
 import type { CertificateConfig, Participant } from '../types';
 import {
-  CERT_HEIGHT,
-  CERT_WIDTH,
+  type CertificateOrientation,
   downloadCertificatePdf,
+  getCertificateDimensions,
   renderCertificateToCanvas,
+  resolveCertificateOrientation,
 } from '../lib/certificateRenderer';
 import { playScanSound } from '../lib/soundFeedback';
 import { resolveCertificateBarcodeValue } from '../lib/certificateUtils';
@@ -52,7 +53,21 @@ export const ScanPrintDesk: React.FC<ScanPrintDeskProps> = ({
   const [autoPrint, setAutoPrint] = useState(false);
   const [isRendering, setIsRendering] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [orientation, setOrientation] = useState<CertificateOrientation>(() =>
+    certConfig.theme === 'ijazah' ? 'portrait' : 'landscape'
+  );
   const pendingAutoPrintRef = useRef<Participant | null>(null);
+  const canvasDims = getCertificateDimensions(orientation);
+
+  useEffect(() => {
+    let active = true;
+    void resolveCertificateOrientation(certConfig).then((o) => {
+      if (active) setOrientation(o);
+    });
+    return () => {
+      active = false;
+    };
+  }, [certConfig]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -61,8 +76,9 @@ export const ScanPrintDesk: React.FC<ScanPrintDeskProps> = ({
     setIsRendering(true);
 
     renderCertificateToCanvas(canvas, certConfig, activeParticipant)
-      .then(() => {
+      .then((renderedOrientation) => {
         if (cancelled) return;
+        setOrientation(renderedOrientation);
         setIsRendering(false);
         if (
           pendingAutoPrintRef.current &&
@@ -270,32 +286,38 @@ export const ScanPrintDesk: React.FC<ScanPrintDeskProps> = ({
               </div>
 
               <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2.5 border-t border-slate-100 pt-4 text-xs">
+                <div className="col-span-2">
+                  <dt className="text-slate-500">Tempat / Tanggal Lahir</dt>
+                  <dd className={`mt-0.5 font-medium ${activeParticipant.ttl ? 'text-slate-900' : 'italic text-slate-400'}`}>
+                    {activeParticipant.ttl || 'Belum diisi'}
+                  </dd>
+                </div>
                 <div>
-                  <dt className="text-slate-500">Asal Instansi</dt>
+                  <dt className="text-slate-500">Pengcab / Instansi</dt>
                   <dd className="mt-0.5 font-medium text-slate-900">
                     {activeParticipant.institution || '—'}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Kategori Lomba</dt>
+                  <dt className="text-slate-500">Sabuk / Kategori</dt>
                   <dd className="mt-0.5 font-medium text-slate-900">
                     {activeParticipant.category || '—'}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Predikat / Juara</dt>
+                  <dt className="text-slate-500">Kyu / Predikat</dt>
                   <dd className="mt-0.5 font-medium text-slate-900">
                     {activeParticipant.award || '—'}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Event</dt>
+                  <dt className="text-slate-500">Tanggal Ujian / Event</dt>
                   <dd className="mt-0.5 font-medium text-slate-900">
                     {activeParticipant.eventName || '—'}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Penyelenggara</dt>
+                  <dt className="text-slate-500">Dikeluarkan / Penyelenggara</dt>
                   <dd className="mt-0.5 font-medium text-slate-900">
                     {activeParticipant.organizer || '—'}
                   </dd>
@@ -390,7 +412,11 @@ export const ScanPrintDesk: React.FC<ScanPrintDeskProps> = ({
           <div className="mb-4 flex items-center justify-between gap-4">
             <div>
               <h2 className="text-sm font-semibold text-slate-900">Pratinjau Sertifikat A4</h2>
-              <p className="text-xs text-slate-500">Orientasi lanskap 297 × 210 mm siap cetak.</p>
+              <p className="text-xs text-slate-500">
+                {orientation === 'portrait'
+                  ? 'Orientasi potret 210 × 297 mm siap cetak.'
+                  : 'Orientasi lanskap 297 × 210 mm siap cetak.'}
+              </p>
             </div>
             {isRendering && (
               <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
@@ -401,7 +427,13 @@ export const ScanPrintDesk: React.FC<ScanPrintDeskProps> = ({
           </div>
 
           {!activeParticipant ? (
-            <div className="flex aspect-[297/210] w-full flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 px-6 text-center">
+            <div
+              className={`flex w-full flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 px-6 text-center ${
+                orientation === 'portrait'
+                  ? 'mx-auto aspect-[210/297] max-w-[480px]'
+                  : 'aspect-[297/210]'
+              }`}
+            >
               <Printer className="h-9 w-9 text-slate-400" aria-hidden="true" />
               <p className="mt-3 text-sm font-medium text-slate-700">
                 Belum ada peserta yang dipindai
@@ -412,11 +444,15 @@ export const ScanPrintDesk: React.FC<ScanPrintDeskProps> = ({
               </p>
             </div>
           ) : (
-            <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shadow-sm">
+            <div
+              className={`overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shadow-sm ${
+                orientation === 'portrait' ? 'mx-auto max-w-[480px]' : ''
+              }`}
+            >
               <canvas
                 ref={canvasRef}
-                width={CERT_WIDTH}
-                height={CERT_HEIGHT}
+                width={canvasDims.width}
+                height={canvasDims.height}
                 className="block h-auto w-full"
                 aria-label={`Pratinjau sertifikat untuk ${activeParticipant.name}`}
               />
