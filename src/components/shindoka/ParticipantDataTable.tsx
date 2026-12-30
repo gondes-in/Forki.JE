@@ -7,6 +7,7 @@ import {
   Edit3,
   Eye,
   FileSpreadsheet,
+  FolderOpen,
   Search,
   Square,
   Upload,
@@ -16,6 +17,7 @@ import {
   downloadSampleShindokaExcel,
   parseUploadedSpreadsheetFiles,
 } from '../../lib/shindokaSpreadsheet';
+import { GoogleDriveTemplatePickerModal } from '../GoogleDriveTemplatePickerModal';
 
 interface ParticipantDataTableProps {
   participants: ShindokaParticipant[];
@@ -57,6 +59,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
   const [draftPdfUrl, setDraftPdfUrl] = useState('');
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [driveImportOpen, setDriveImportOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -107,12 +110,12 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
   const allFilteredSelected =
     filtered.length > 0 && filtered.every((p) => Boolean(p.selected));
 
-  const handleFilesSelected = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
+  const processPickedFiles = async (pickedFiles: File[]) => {
+    if (pickedFiles.length === 0) return;
     setUploadError(null);
     setUploadStatus('Membaca seluruh sheet Excel / file CSV...');
     try {
-      const result = await parseUploadedSpreadsheetFiles(Array.from(files));
+      const result = await parseUploadedSpreadsheetFiles(pickedFiles);
       if (result.participants.length === 0) {
         setUploadError('Tidak ada baris peserta valid yang ditemukan pada file tersebut.');
         setUploadStatus(null);
@@ -126,6 +129,11 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
       setUploadError(err instanceof Error ? err.message : 'Gagal membaca file Excel/CSV.');
       setUploadStatus(null);
     }
+  };
+
+  const handleFilesSelected = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    await processPickedFiles(Array.from(files));
   };
 
   const openQuickEdit = (row: ShindokaParticipant) => {
@@ -145,14 +153,14 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
   return (
     <div className="space-y-5">
       {/* Panel Impor Excel & Multi-CSV */}
-      <div className="rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6">
+      <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div>
-            <h2 className="flex items-center gap-2 text-base font-bold text-neutral-950">
-              <FileSpreadsheet className="h-4 w-4 text-red-800" />
+            <h2 className="flex items-center gap-2 text-base font-semibold text-slate-950">
+              <FileSpreadsheet className="h-4 w-4 text-slate-700" />
               Impor Data Peserta Excel (.xlsx / .xls) &amp; Multi-CSV
             </h2>
-            <p className="mt-1 text-xs leading-relaxed text-neutral-600">
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">
               Seluruh sheet di dalam berkas Excel otomatis digabungkan menjadi satu tabel peserta, atau pilih beberapa berkas <code className="font-mono">.csv</code> sekaligus.
             </p>
           </div>
@@ -172,15 +180,23 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#0F1114] px-4 text-xs font-semibold text-white hover:bg-neutral-800 whitespace-nowrap sm:h-10 sm:min-h-0"
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap sm:h-10 sm:min-h-0"
             >
               <Upload className="h-4 w-4" />
               Unggah Excel / CSV
             </button>
             <button
               type="button"
+              onClick={() => setDriveImportOpen(true)}
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-4 text-xs font-semibold text-slate-800 hover:border-slate-400 hover:bg-slate-100 whitespace-nowrap sm:h-10 sm:min-h-0"
+            >
+              <FolderOpen className="h-4 w-4" />
+              Ambil dari Drive
+            </button>
+            <button
+              type="button"
               onClick={downloadSampleShindokaExcel}
-              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-4 text-xs font-semibold text-neutral-800 hover:border-neutral-400 hover:bg-neutral-50 whitespace-nowrap sm:h-10 sm:min-h-0"
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:border-slate-300 hover:bg-slate-50 whitespace-nowrap sm:h-10 sm:min-h-0"
             >
               <Download className="h-3.5 w-3.5" />
               Contoh Format Excel
@@ -201,8 +217,8 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
       </div>
 
       {/* Filter, Sinkronisasi Supabase & Tabel */}
-      <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
-        <div className="flex flex-col gap-3 border-b border-neutral-200 p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <div className="flex flex-col gap-3 border-b border-slate-200 p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-1 flex-wrap items-center gap-2.5">
             <div className="relative min-w-[220px] flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
@@ -325,9 +341,9 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
         </div>
 
         {/* Tampilan Kartu Ringkas khusus HP */}
-        <div className={compactMode ? 'divide-y divide-neutral-100' : 'divide-y divide-neutral-100 md:hidden'}>
+        <div className={compactMode ? 'divide-y divide-slate-100' : 'divide-y divide-slate-100 md:hidden'}>
           {pageRows.length === 0 ? (
-            <div className="px-4 py-10 text-center text-sm text-neutral-500">
+            <div className="px-4 py-10 text-center text-sm text-slate-500">
               Belum ada data peserta. Unggah file Excel (.xlsx/.xls) atau CSV untuk memulai.
             </div>
           ) : (
@@ -341,39 +357,39 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                         type="button"
                         onClick={() => onToggleSelect(row.id)}
                         aria-label={`Centang ${row.nama}`}
-                        className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-neutral-200 bg-white"
+                        className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white"
                       >
                         {row.selected ? (
                           <CheckSquare className="h-4 w-4 text-red-800" />
                         ) : (
-                          <Square className="h-4 w-4 text-neutral-400" />
+                          <Square className="h-4 w-4 text-slate-400" />
                         )}
                       </button>
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-[#0F1114]">
+                        <p className="truncate text-sm font-bold text-slate-900">
                           {row.nama}
                         </p>
-                        <p className="mt-0.5 truncate font-mono text-[11px] font-semibold text-neutral-700">
+                        <p className="mt-0.5 truncate font-mono text-[11px] font-semibold text-slate-700">
                           {row.nomorIjazah || row.qrKey}
                         </p>
-                        <p className="mt-0.5 text-xs text-neutral-500">
+                        <p className="mt-0.5 text-xs text-slate-500">
                           {[row.tingkatSabuk || row.sabuk, row.pengcab]
                             .filter(Boolean)
                             .join(' · ') || '-'}
                         </p>
                       </div>
                     </div>
-                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-neutral-400">
+                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-400">
                       #{row.no}
                     </span>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-                    <span className={row.fotoDriveUrl ? 'font-medium text-emerald-800' : 'text-neutral-400'}>
+                    <span className={row.fotoDriveUrl ? 'font-medium text-emerald-800' : 'text-slate-400'}>
                       Foto: {row.fotoDriveUrl ? 'Terpasang' : 'Kosong'}
                     </span>
-                    <span aria-hidden="true" className="text-neutral-300">·</span>
-                    <span className={row.pdfDriveUrl ? 'font-medium text-emerald-800' : 'text-neutral-400'}>
+                    <span aria-hidden="true" className="text-slate-300">·</span>
+                    <span className={row.pdfDriveUrl ? 'font-medium text-emerald-800' : 'text-slate-400'}>
                       PDF:{' '}
                       {row.pdfDriveUrl ? (
                         <a
@@ -394,7 +410,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                     <button
                       type="button"
                       onClick={() => (isEditing ? setEditingId(null) : openQuickEdit(row))}
-                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-800 hover:bg-neutral-50"
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
                       Link Drive
@@ -402,7 +418,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                     <button
                       type="button"
                       onClick={() => onPreviewParticipant(row)}
-                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-[#0F1114] px-3 text-xs font-semibold text-white hover:bg-neutral-800"
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
                     >
                       <Eye className="h-3.5 w-3.5" />
                       Preview
@@ -410,9 +426,9 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                   </div>
 
                   {isEditing && (
-                    <div className="space-y-3 rounded-xl border border-neutral-200 bg-[#F8F8F6] p-3">
+                    <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
                       <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-neutral-700">
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-700">
                           Link Foto Google Drive
                         </label>
                         <input
@@ -420,11 +436,11 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                           value={draftFotoUrl}
                           onChange={(e) => setDraftFotoUrl(e.target.value)}
                           placeholder="https://drive.google.com/file/d/.../view"
-                          className="h-10 w-full rounded-lg border border-neutral-300 bg-white px-3 font-mono text-xs text-neutral-950"
+                          className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-950"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-neutral-700">
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-700">
                           Link Sertifikat PDF Drive
                         </label>
                         <input
@@ -432,14 +448,14 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                           value={draftPdfUrl}
                           onChange={(e) => setDraftPdfUrl(e.target.value)}
                           placeholder="https://drive.google.com/file/d/.../view"
-                          className="h-10 w-full rounded-lg border border-neutral-300 bg-white px-3 font-mono text-xs text-neutral-950"
+                          className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-950"
                         />
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
                           onClick={() => setEditingId(null)}
-                          className="min-h-[40px] rounded-lg border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-700"
+                          className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700"
                         >
                           Batal
                         </button>
@@ -463,7 +479,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
         <div className={compactMode ? 'hidden' : 'hidden overflow-x-auto md:block'}>
           <table className="w-full min-w-[960px] border-collapse text-left text-xs">
             <thead>
-              <tr className="border-b border-neutral-200 bg-neutral-50/80 text-[11px] font-semibold tracking-wide text-neutral-500">
+              <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold text-slate-500">
                 <th className="w-10 px-3 py-3 text-center">
                   <button
                     type="button"
@@ -478,7 +494,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                     {allFilteredSelected ? (
                       <CheckSquare className="h-4 w-4 text-red-800" />
                     ) : (
-                      <Square className="h-4 w-4 text-neutral-400" />
+                      <Square className="h-4 w-4 text-slate-400" />
                     )}
                   </button>
                 </th>
@@ -491,10 +507,10 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                 <th className="px-3 py-3 text-right">Aksi</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-neutral-100">
+            <tbody className="divide-y divide-slate-100">
               {pageRows.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-12 text-center text-sm text-neutral-500">
+                  <td colSpan={8} className="px-4 py-12 text-center text-sm text-slate-500">
                     Belum ada data peserta. Unggah file Excel (.xlsx/.xls) atau CSV untuk memulai.
                   </td>
                 </tr>
@@ -503,7 +519,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                   const isEditing = editingId === row.id;
                   return (
                     <React.Fragment key={row.id}>
-                      <tr className="hover:bg-neutral-50/80">
+                      <tr className="hover:bg-slate-50/80">
                         <td className="px-3 py-2.5 text-center">
                           <button
                             type="button"
@@ -513,27 +529,27 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                             {row.selected ? (
                               <CheckSquare className="h-4 w-4 text-red-800" />
                             ) : (
-                              <Square className="h-4 w-4 text-neutral-400" />
+                              <Square className="h-4 w-4 text-slate-400" />
                             )}
                           </button>
                         </td>
-                        <td className="px-3 py-2.5 font-mono tabular-nums text-neutral-600">
+                        <td className="px-3 py-2.5 font-mono tabular-nums text-slate-600">
                           {row.no}
                         </td>
                         <td className="px-3 py-2.5">
-                          <div className="font-mono text-[11px] font-semibold text-neutral-950">
+                          <div className="font-mono text-[11px] font-semibold text-slate-950">
                             {row.nomorIjazah || '-'}
                           </div>
-                          <div className="font-mono text-[10px] text-neutral-500">
+                          <div className="font-mono text-[10px] text-slate-500">
                             {row.qrKey}
                           </div>
                         </td>
                         <td className="px-3 py-2.5">
-                          <div className="font-semibold text-[#0F1114]">{row.nama}</div>
-                          <div className="text-[11px] text-neutral-500">{row.ttl || '-'}</div>
+                          <div className="font-semibold text-slate-900">{row.nama}</div>
+                          <div className="text-[11px] text-slate-500">{row.ttl || '-'}</div>
                         </td>
-                        <td className="px-3 py-2.5 text-neutral-700">{row.pengcab || '-'}</td>
-                        <td className="px-3 py-2.5 font-semibold text-neutral-900">
+                        <td className="px-3 py-2.5 text-slate-700">{row.pengcab || '-'}</td>
+                        <td className="px-3 py-2.5 font-semibold text-slate-900">
                           {row.tingkatSabuk || row.sabuk || '-'}
                         </td>
                         <td className="px-3 py-2.5 text-[11px]">
@@ -542,7 +558,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                               className={
                                 row.fotoDriveUrl
                                   ? 'font-medium text-emerald-800'
-                                  : 'text-neutral-400'
+                                  : 'text-slate-400'
                               }
                             >
                               Foto: {row.fotoDriveUrl ? 'Terpasang' : 'Kosong'}
@@ -551,7 +567,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                               className={
                                 row.pdfDriveUrl
                                   ? 'font-medium text-emerald-800'
-                                  : 'text-neutral-400'
+                                  : 'text-slate-400'
                               }
                             >
                               PDF:{' '}
@@ -577,7 +593,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                               onClick={() =>
                                 isEditing ? setEditingId(null) : openQuickEdit(row)
                               }
-                              className="inline-flex h-8 items-center gap-1 rounded-md border border-neutral-300 bg-white px-2.5 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-100"
+                              className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
                             >
                               <Edit3 className="h-3 w-3" />
                               Link
@@ -585,7 +601,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                             <button
                               type="button"
                               onClick={() => onPreviewParticipant(row)}
-                              className="inline-flex h-8 items-center gap-1 rounded-md bg-[#0F1114] px-3 text-[11px] font-semibold text-white hover:bg-neutral-800"
+                              className="inline-flex h-8 items-center gap-1 rounded-md bg-slate-900 px-3 text-[11px] font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
                             >
                               <Eye className="h-3 w-3" />
                               Preview
@@ -595,11 +611,11 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                       </tr>
 
                       {isEditing && (
-                        <tr className="bg-[#F8F8F6]">
+                        <tr className="bg-slate-50/90">
                           <td colSpan={8} className="px-4 py-3.5">
                             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                               <div>
-                                <label className="mb-1 block text-[11px] font-semibold text-neutral-700">
+                                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
                                   Link Foto Google Drive (foto_drive_url)
                                 </label>
                                 <input
@@ -607,11 +623,11 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                                   value={draftFotoUrl}
                                   onChange={(e) => setDraftFotoUrl(e.target.value)}
                                   placeholder="https://drive.google.com/file/d/.../view"
-                                  className="h-9 w-full rounded-lg border border-neutral-300 bg-white px-3 font-mono text-xs text-neutral-950 focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
+                                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-950 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
                                 />
                               </div>
                               <div>
-                                <label className="mb-1 block text-[11px] font-semibold text-neutral-700">
+                                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
                                   Link Sertifikat PDF Google Drive (pdf_drive_url)
                                 </label>
                                 <input
@@ -619,7 +635,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                                   value={draftPdfUrl}
                                   onChange={(e) => setDraftPdfUrl(e.target.value)}
                                   placeholder="https://drive.google.com/file/d/.../view"
-                                  className="h-9 w-full rounded-lg border border-neutral-300 bg-white px-3 font-mono text-xs text-neutral-950 focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
+                                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-950 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
                                 />
                               </div>
                             </div>
@@ -627,14 +643,14 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setEditingId(null)}
-                                className="h-8 rounded-lg border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-700 hover:bg-neutral-50"
+                                className="h-8 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                               >
                                 Batal
                               </button>
                               <button
                                 type="button"
                                 onClick={() => saveQuickEdit(row.id)}
-                                className="h-8 rounded-lg bg-red-800 px-3.5 text-xs font-semibold text-white hover:bg-red-900"
+                                className="h-8 rounded-lg bg-red-800 px-3.5 text-xs font-semibold text-white hover:bg-red-900 whitespace-nowrap"
                               >
                                 Simpan Link Baris
                               </button>
@@ -652,8 +668,8 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
 
         {/* Paginasi */}
         {totalPages > 1 && (
-          <div className="flex flex-col gap-2 border-t border-neutral-200 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between sm:px-5">
-            <span className="tabular-nums text-neutral-600">
+          <div className="flex flex-col gap-2 border-t border-slate-200 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between sm:px-5">
+            <span className="tabular-nums text-slate-600">
               Halaman {safePage} dari {totalPages}
             </span>
             <div className="grid grid-cols-2 gap-2 sm:flex">
@@ -661,7 +677,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                 type="button"
                 disabled={safePage <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="min-h-[40px] rounded-lg border border-neutral-300 bg-white px-3 font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-40 sm:h-8 sm:min-h-0"
+                className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 sm:h-8 sm:min-h-0 whitespace-nowrap"
               >
                 Sebelumnya
               </button>
@@ -669,7 +685,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                 type="button"
                 disabled={safePage >= totalPages}
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                className="min-h-[40px] rounded-lg border border-neutral-300 bg-white px-3 font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-40 sm:h-8 sm:min-h-0"
+                className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 sm:h-8 sm:min-h-0 whitespace-nowrap"
               >
                 Berikutnya
               </button>
@@ -677,6 +693,15 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
           </div>
         )}
       </div>
+      {driveImportOpen && (
+        <GoogleDriveTemplatePickerModal
+          title="Ambil Spreadsheet / CSV Ijazah dari Google Drive"
+          targetLabel="Impor Data Peserta Ijazah SHINDOKA"
+          fileCategory="database"
+          onSelectFile={async (file) => processPickedFiles([file])}
+          onClose={() => setDriveImportOpen(false)}
+        />
+      )}
     </div>
   );
 };

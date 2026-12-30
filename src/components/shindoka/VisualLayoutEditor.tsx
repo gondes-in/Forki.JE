@@ -481,24 +481,24 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
       {/* Kiri: Kanvas Interaktif */}
       <div className="lg:col-span-7 xl:col-span-8">
-        <div className="rounded-2xl border border-neutral-200 bg-white p-5">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 pb-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
             <div>
-              <h3 className="text-sm font-bold text-[#0F1114]">
+              <h3 className="text-sm font-semibold text-slate-900">
                 Kanvas Editor Posisi Visual SHINDOKA
               </h3>
-              <p className="mt-0.5 text-xs text-neutral-600">
+              <p className="mt-0.5 text-xs text-slate-600">
                 Seret kotak elemen, tarik sudut untuk ubah ukuran, atau tekan tombol panah keyboard (geser halus 0.1%).
               </p>
             </div>
-            <div className="inline-flex items-center gap-1 rounded-xl border border-neutral-200 bg-[#F8F8F6] p-1">
+            <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1">
               <button
                 type="button"
                 onClick={() => setViewMode('editor')}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   viewMode === 'editor'
-                    ? 'bg-[#0F1114] text-white'
-                    : 'text-neutral-600 hover:text-neutral-950'
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-600 hover:text-slate-950'
                 }`}
               >
                 <Move className="h-3.5 w-3.5" />
@@ -507,10 +507,10 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
               <button
                 type="button"
                 onClick={() => setViewMode('live_canvas')}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   viewMode === 'live_canvas'
                     ? 'bg-red-800 text-white'
-                    : 'text-neutral-600 hover:text-neutral-950'
+                    : 'text-slate-600 hover:text-slate-950'
                 }`}
               >
                 <Eye className="h-3.5 w-3.5" />
@@ -519,7 +519,7 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
             </div>
           </div>
 
-          <div className="flex justify-center rounded-xl border border-neutral-200 bg-[#F2F2EF] p-4 sm:p-6">
+          <div className="flex justify-center rounded-xl border border-slate-200 bg-slate-100/80 p-4 sm:p-6">
             {viewMode === 'editor' ? (
               <div
                 ref={stageRef}
@@ -564,8 +564,8 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
       {/* Kanan: Panel Pengaturan Elemen & Template */}
       <div className="space-y-4 lg:col-span-5 xl:col-span-4">
         {/* Upload Template & Base URL */}
-        <div className="rounded-2xl border border-neutral-200 bg-white p-5">
-          <h4 className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-neutral-800">
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <h4 className="mb-3 flex items-center gap-2 text-xs font-semibold text-slate-900">
             <ImagePlus className="h-4 w-4 text-red-800" />
             Template &amp; URL Verifikasi QR
           </h4>
@@ -588,7 +588,7 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0F1114] px-3.5 text-xs font-semibold text-white hover:bg-neutral-800 whitespace-nowrap"
+              className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
             >
               <Upload className="h-3.5 w-3.5" />
               Unggah Template (PNG/JPG)
@@ -597,7 +597,7 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
               <button
                 type="button"
                 onClick={() => void onResetTemplateToDefault()}
-                className="h-10 rounded-lg border border-neutral-300 bg-white px-3.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 whitespace-nowrap"
+                className="h-10 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
               >
                 Pakai Default
               </button>
@@ -606,7 +606,7 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
 
           <div className="mt-4">
             <div className="mb-1.5 flex items-center justify-between">
-              <label className="text-xs font-semibold text-neutral-700">
+              <label className="text-xs font-semibold text-slate-700">
                 Base URL Verifikasi QR
               </label>
               <button
@@ -622,18 +622,18 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
               value={verifyBaseUrl}
               onChange={(e) => onChangeVerifyBaseUrl(e.target.value)}
               placeholder="https://ijazah.shindoka.id/"
-              className="h-10 w-full rounded-lg border border-neutral-300 bg-white px-3 font-mono text-xs text-neutral-950 focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
+              className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-950 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
             />
-            <p className="mt-1.5 text-[11px] text-neutral-500">
+            <p className="mt-1.5 text-[11px] text-slate-500">
               QR mengarah ke <code className="font-mono">?no=KODE_QR_KEY</code>
             </p>
           </div>
         </div>
 
         {/* Pemilih Elemen & Pengaturan Koordinat */}
-        <div className="rounded-2xl border border-neutral-200 bg-white p-5">
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
           <div className="mb-3 flex items-center justify-between">
-            <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-neutral-800">
+            <h4 className="flex items-center gap-2 text-xs font-semibold text-slate-900">
               <Sliders className="h-4 w-4 text-red-800" />
               Properti Elemen ({ELEMENT_LABELS[selectedKey]})
             </h4>

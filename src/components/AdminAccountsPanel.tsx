@@ -332,7 +332,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
               <button
                 type="submit"
                 disabled={changingPwd}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#1E3A5F] px-4 text-xs font-semibold text-white hover:bg-[#162C49] disabled:opacity-60 sm:h-10 sm:min-h-0"
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 sm:h-10 sm:min-h-0"
               >
                 {changingPwd && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                 Simpan Password Baru
@@ -488,7 +488,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
       {isRootAdmin && (
         <div className="space-y-2.5 border-t border-slate-100 pt-4">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            <h3 className="text-xs font-semibold text-slate-600">
               Daftar Akun Admin
             </h3>
             {loadingAdmins && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />}

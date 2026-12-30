@@ -725,25 +725,37 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
     settings: 'Konfigurasi koneksi database, akun admin, dan pengaturan utama portal.',
   };
 
-  const activeNavTitle = useMemo(() => {
+  const { activeNavTitle, activeGroupTitle } = useMemo(() => {
     for (const grp of navGroups) {
       const hit = grp.items.find((it) => it.id === activeTab);
-      if (hit) return hit.label;
+      if (hit) {
+        return { activeNavTitle: hit.label, activeGroupTitle: grp.title };
+      }
     }
-    return 'Dashboard Admin';
+    return { activeNavTitle: 'Dashboard Admin', activeGroupTitle: 'Workspace' };
   }, [activeTab, navGroups]);
+
+  const activeAccountLabel = hasCloudAdmin
+    ? supabaseRpcAdmin?.displayName ||
+      supabaseRpcAdmin?.email ||
+      supabaseUser?.email ||
+      'Admin SHINDOKA'
+    : tempAdmin
+      ? `Lokal: ${tempAdmin.username}`
+      : 'Login Admin';
 
   return (
     <div className="min-h-dvh bg-[#F8FAFC] text-slate-900">
       <div className="no-print flex min-h-dvh flex-col">
-        {/* Top Bar Admin — adaptif HP, tablet, laptop, & komputer */}
-        <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
+        {/* Top Bar Admin — 3-zona profesional adaptif semua ukuran layar */}
+        <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur-sm">
           <div
-            className={`flex items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6 ${
+            className={`flex items-center justify-between gap-3 px-3 sm:gap-6 sm:px-6 ${
               isCompactLayout ? 'h-14' : 'h-16'
             }`}
           >
-            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            {/* Zona 1: Toggle Menu + Brand & Contextual Breadcrumb */}
+            <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
               <button
                 type="button"
                 onClick={() => {
@@ -754,8 +766,8 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                     setSidebarOpen((v) => !v);
                   }
                 }}
-                className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap ${
-                  isTouchDevice ? 'min-h-[42px] min-w-[42px] px-2.5' : 'h-9 px-3'
+                className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 whitespace-nowrap ${
+                  isTouchDevice ? 'min-h-[42px] min-w-[42px] px-2.5' : 'h-9 px-2.5'
                 }`}
                 aria-label="Buka atau tutup menu admin"
               >
@@ -763,18 +775,24 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                 {!isCompactLayout && <span className="hidden sm:inline">Menu</span>}
               </button>
 
-              <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
-                <ShindokaLogo size={isCompactLayout ? 28 : 32} className="shrink-0" />
-                <div className="flex min-w-0 flex-col sm:flex-row sm:items-center sm:gap-2">
-                  <span className="font-[family-name:var(--font-brand)] text-sm font-extrabold tracking-[0.04em] text-slate-900 whitespace-nowrap sm:text-base">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <ShindokaLogo size={isCompactLayout ? 28 : 30} className="shrink-0" />
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="font-[family-name:var(--font-brand)] text-sm font-extrabold tracking-[0.04em] text-slate-950 whitespace-nowrap sm:text-[15px]">
                     SHINDOKA
                   </span>
-                  <span className="hidden text-xs text-slate-300 md:inline" aria-hidden="true">
-                    ·
+                  <span className="hidden text-slate-300 sm:inline" aria-hidden="true">
+                    /
+                  </span>
+                  <span className="hidden truncate text-xs text-slate-500 lg:inline">
+                    {activeGroupTitle}
+                  </span>
+                  <span className="hidden text-slate-300 lg:inline" aria-hidden="true">
+                    /
                   </span>
                   <span
-                    className={`truncate text-[11px] font-medium text-slate-500 sm:text-xs sm:font-semibold sm:text-slate-600 ${
-                      isCompactLayout ? 'max-w-[140px]' : 'hidden max-w-[240px] md:inline'
+                    className={`truncate text-xs font-semibold text-slate-700 ${
+                      isCompactLayout ? 'max-w-[130px] text-[11px]' : 'hidden max-w-[220px] sm:inline'
                     }`}
                   >
                     {activeNavTitle}
@@ -783,6 +801,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
               </div>
             </div>
 
+            {/* Zona 2: Utilitas & Profil Sesi */}
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
@@ -792,7 +811,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                   void loadParticipantsList(1, filter, pageSize);
                   setStatusBanner('Data dashboard berhasil disegarkan.');
                 }}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap ${
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 whitespace-nowrap ${
                   isTouchDevice ? 'min-h-[42px] min-w-[42px] px-2.5' : 'h-9 px-3'
                 }`}
                 title="Segarkan Data"
@@ -806,7 +825,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenVerifyRoute(activePreviewIjazah.qrKey)}
-                  className="hidden h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap xl:inline-flex"
+                  className="hidden h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 whitespace-nowrap xl:inline-flex"
                 >
                   <QrCode className="h-3.5 w-3.5" />
                   Cek QR
@@ -821,8 +840,8 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                   isTouchDevice ? 'min-h-[42px] min-w-[42px] px-2.5' : 'h-9 px-3'
                 } ${
                   hasCloudAdmin
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
-                    : 'border-slate-300 bg-slate-50 text-slate-800 hover:bg-slate-100'
+                    ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/80'
+                    : 'border-slate-200 bg-slate-50 text-slate-800 hover:border-slate-300 hover:bg-slate-100'
                 }`}
               >
                 {hasCloudAdmin ? (
@@ -830,19 +849,16 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                     <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
                     {!isCompactLayout && (
                       <span className="hidden max-w-[140px] truncate sm:inline">
-                        {supabaseRpcAdmin?.displayName ||
-                          supabaseRpcAdmin?.email ||
-                          supabaseUser?.email ||
-                          'Admin'}
+                        {activeAccountLabel}
                       </span>
                     )}
                   </>
                 ) : (
                   <>
-                    <KeyRound className="h-3.5 w-3.5 shrink-0 text-[#1E3A5F]" />
+                    <KeyRound className="h-3.5 w-3.5 shrink-0 text-slate-700" />
                     {!isCompactLayout && (
                       <span className="hidden max-w-[130px] truncate sm:inline">
-                        {tempAdmin ? `Lokal: ${tempAdmin.username}` : 'Login Admin'}
+                        {activeAccountLabel}
                       </span>
                     )}
                   </>
@@ -854,7 +870,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                 onClick={onLogout}
                 title="Keluar Admin"
                 aria-label="Keluar Admin"
-                className={`inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:border-red-300 hover:bg-red-50 hover:text-red-700 ${
+                className={`inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:border-red-300 hover:bg-red-50 hover:text-red-700 ${
                   isTouchDevice ? 'min-h-[42px] min-w-[42px] px-2.5' : 'h-9 px-2.5'
                 }`}
               >
@@ -878,100 +894,118 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
           {sidebarOpen && !effectivePinned && (
             <div
               onClick={() => setSidebarOpen(false)}
-              className="fixed inset-0 z-30 bg-black/35 backdrop-blur-[1px]"
+              className="fixed inset-0 z-30 bg-slate-950/30 backdrop-blur-[1px]"
             />
           )}
 
-          {/* Sidebar Adaptif: pinned di komputer, drawer sentuh di tablet/HP/mode desktop HP */}
+          {/* Sidebar Adaptif: pinned rail di desktop, drawer sentuh di tablet/HP */}
           <aside
             onMouseEnter={openHoverSidebar}
             onMouseLeave={scheduleCloseSidebar}
             className={`${
               effectivePinned
-                ? 'sticky top-16 h-[calc(100dvh-4rem)] w-[264px] shrink-0 border-r border-slate-200 bg-white'
+                ? 'sticky top-16 h-[calc(100dvh-4rem)] w-[264px] shrink-0 border-r border-slate-200/90 bg-white'
                 : `fixed left-0 z-40 w-[min(290px,86vw)] border-r border-slate-200 bg-white shadow-xl transition-transform duration-200 ${
                     isCompactLayout
                       ? 'top-14 h-[calc(100dvh-3.5rem)] pb-[env(safe-area-inset-bottom)]'
                       : 'top-16 h-[calc(100dvh-4rem)]'
                   } ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`
-            } overflow-y-auto px-3.5 py-4`}
+            } flex flex-col justify-between overflow-y-auto px-3.5 py-4`}
           >
-            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3">
-              <span className="text-xs font-semibold text-slate-600">
-                Menu Admin
-              </span>
-              <div className="flex items-center gap-1">
-                {isDesktopWide && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextPin = !effectivePinned;
-                      setSidebarPinned(nextPin);
-                      setSidebarOpen(nextPin);
-                    }}
-                    title={effectivePinned ? 'Sembunyikan menu (auto-hide)' : 'Sematkan menu'}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-                  >
-                    {effectivePinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
-                  </button>
-                )}
-                {!effectivePinned && (
-                  <button
-                    type="button"
-                    onClick={() => setSidebarOpen(false)}
-                    className={`inline-flex items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 ${
-                      isTouchDevice ? 'min-h-[40px] min-w-[40px]' : 'h-8 w-8'
-                    }`}
-                    aria-label="Tutup menu"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                )}
+            <div>
+              <div className="mb-3.5 flex items-center justify-between border-b border-slate-100 px-1.5 pb-3">
+                <span className="text-xs font-semibold text-slate-500">
+                  Navigasi Workspace
+                </span>
+                <div className="flex items-center gap-1">
+                  {isDesktopWide && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextPin = !effectivePinned;
+                        setSidebarPinned(nextPin);
+                        setSidebarOpen(nextPin);
+                      }}
+                      title={effectivePinned ? 'Sembunyikan sidebar (auto-hide)' : 'Sematkan sidebar'}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-900"
+                    >
+                      {effectivePinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+                    </button>
+                  )}
+                  {!effectivePinned && (
+                    <button
+                      type="button"
+                      onClick={() => setSidebarOpen(false)}
+                      className={`inline-flex items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 ${
+                        isTouchDevice ? 'min-h-[40px] min-w-[40px]' : 'h-7 w-7'
+                      }`}
+                      aria-label="Tutup menu"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
               </div>
+
+              <nav aria-label="Menu utama admin" className="space-y-5 pb-4">
+                {navGroups.map((group) => (
+                  <div key={group.title}>
+                    <p className="mb-1.5 px-2.5 text-[11px] font-semibold tracking-[0.01em] text-slate-400">
+                      {group.title}
+                    </p>
+                    <div className="space-y-0.5">
+                      {group.items.map((item) => {
+                        const active = activeTab === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => handleSelectMenu(item.id)}
+                            className={`group flex w-full items-center justify-between gap-2 rounded-lg px-2.5 text-left text-[13px] font-medium transition-colors ${
+                              isTouchDevice ? 'min-h-[44px] py-2' : 'h-9'
+                            } ${
+                              active
+                                ? 'bg-slate-900 font-semibold text-white'
+                                : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-950'
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              <span
+                                className={
+                                  active
+                                    ? 'text-white'
+                                    : 'text-slate-400 transition-colors group-hover:text-slate-700'
+                                }
+                              >
+                                {item.icon}
+                              </span>
+                              <span className="truncate">{item.label}</span>
+                            </span>
+                            {item.badge !== undefined && (
+                              <span
+                                className={`font-mono text-[11px] font-semibold tabular-nums ${
+                                  active ? 'text-amber-300' : 'text-slate-500'
+                                }`}
+                              >
+                                {item.badge}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </nav>
             </div>
 
-            <nav className="space-y-5 pb-6">
-              {navGroups.map((group) => (
-                <div key={group.title}>
-                  <p className="mb-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    {group.title}
-                  </p>
-                  <div className="space-y-1">
-                    {group.items.map((item) => {
-                      const active = activeTab === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => handleSelectMenu(item.id)}
-                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 text-left text-xs font-semibold transition-colors ${
-                            isTouchDevice ? 'min-h-[44px] py-2' : 'h-9'
-                          } ${
-                            active
-                              ? 'bg-[#1E3A5F] text-white'
-                              : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
-                          }`}
-                        >
-                          <span className="flex min-w-0 items-center gap-2.5">
-                            {item.icon}
-                            <span className="truncate">{item.label}</span>
-                          </span>
-                          {item.badge !== undefined && (
-                            <span
-                              className={`font-mono text-[11px] font-semibold tabular-nums ${
-                                active ? 'text-amber-300' : 'text-[#1E3A5F]'
-                              }`}
-                            >
-                              {item.badge}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </nav>
+            {/* Sidebar Footer Workspace Info (unboxed, anti-slop) */}
+            <div className="mt-4 border-t border-slate-100 px-2 pt-3 text-[11px] leading-relaxed text-slate-500">
+              <p className="truncate font-semibold text-slate-800">{eventDoc.title}</p>
+              <p className="truncate text-slate-500">
+                {activeAccountLabel} · {hasCloudAdmin ? 'Sinkron Cloud' : 'Sesi Lokal'}
+              </p>
+            </div>
           </aside>
 
           {/* Konten Utama */}
@@ -979,32 +1013,47 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
             className={`min-w-0 flex-1 ${
               isCompactLayout
                 ? 'px-3 py-4 pb-24'
-                : 'px-4 py-5 sm:px-6 lg:px-8 lg:py-6'
+                : 'px-4 py-5 sm:px-6 lg:px-8 lg:py-7'
             }`}
           >
-            <div className="mx-auto max-w-[1360px] space-y-5">
-              {/* Header Halaman Kontekstual (hanya untuk panel tanpa <h1> internal) */}
+            <div className="mx-auto max-w-[1400px] space-y-6">
+              {/* Header Halaman Kontekstual untuk panel tanpa <h1> internal */}
               {(activeTab === 'members' ||
                 activeTab === 'member-input' ||
                 activeTab === 'ijazah-data' ||
                 activeTab === 'ijazah-editor' ||
-                activeTab === 'ijazah-drive') && (
-                <div className="flex flex-col gap-2 border-b border-slate-200 pb-4 sm:flex-row sm:items-end sm:justify-between">
-                  <div>
-                    <h1 className="font-[family-name:var(--font-display)] text-xl font-bold tracking-[-0.02em] text-slate-900 sm:text-2xl">
+                activeTab === 'ijazah-drive' ||
+                activeTab === 'admin-accounts') && (
+                <div className="flex flex-col gap-3 border-b border-slate-200/80 pb-5 sm:flex-row sm:items-end sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-slate-500">{activeGroupTitle}</p>
+                    <h1 className="mt-1 font-[family-name:var(--font-display)] text-xl font-bold tracking-[-0.025em] text-slate-950 [text-wrap:balance] sm:text-2xl">
                       {activeNavTitle}
                     </h1>
-                    <p className="mt-0.5 text-xs text-slate-600 sm:text-sm">
+                    <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-600 sm:text-sm">
                       {TAB_DESCRIPTIONS[activeTab]}
                     </p>
                   </div>
-                  <div className="flex items-center gap-3 text-xs text-slate-500 tabular-nums">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 tabular-nums">
                     <span>
-                      Ijazah Dimuat: <strong className="font-semibold text-slate-900">{ijazahParticipants.length}</strong>
+                      Sertifikat:{' '}
+                      <strong className="font-mono font-semibold text-slate-900">
+                        {totalParticipantsCount ?? participants.length}
+                      </strong>
                     </span>
                     <span aria-hidden="true">·</span>
                     <span>
-                      Antrian: <strong className="font-semibold text-slate-900">{queueItems.length}</strong>
+                      Ijazah Dimuat:{' '}
+                      <strong className="font-mono font-semibold text-slate-900">
+                        {ijazahParticipants.length}
+                      </strong>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      Antrian:{' '}
+                      <strong className="font-mono font-semibold text-slate-900">
+                        {queueItems.length}
+                      </strong>
                     </span>
                   </div>
                 </div>
@@ -1076,7 +1125,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={onOpenSupabaseLoginModal}
-                    className="font-semibold text-[#1E3A5F] hover:underline whitespace-nowrap"
+                    className="font-semibold text-slate-900 underline-offset-2 hover:underline whitespace-nowrap shrink-0"
                   >
                     Masuk Admin Supabase
                   </button>
@@ -1607,7 +1656,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={() => handleSelectMenu('admin-accounts')}
-                      className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#1E3A5F] px-4 text-xs font-semibold text-white hover:bg-[#162C49] whitespace-nowrap"
+                      className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
                     >
                       <UserPlus className="h-4 w-4" />
                       Buka Akun Admin
@@ -1661,7 +1710,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                     type="button"
                     onClick={() => handleSelectMenu(item.id)}
                     className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
-                      active ? 'text-[#1E3A5F]' : 'text-slate-500 hover:text-slate-900'
+                      active ? 'text-slate-950' : 'text-slate-400 hover:text-slate-900'
                     }`}
                   >
                     {item.icon}
@@ -1673,7 +1722,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                 type="button"
                 onClick={() => setSidebarOpen((v) => !v)}
                 className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
-                  sidebarOpen ? 'text-[#1E3A5F]' : 'text-slate-500 hover:text-slate-900'
+                  sidebarOpen ? 'text-slate-950' : 'text-slate-400 hover:text-slate-900'
                 }`}
               >
                 <Menu className="h-[18px] w-[18px]" />

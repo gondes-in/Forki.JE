@@ -354,15 +354,15 @@ export const GenerateDriveBatchPanel: React.FC<GenerateDriveBatchPanelProps> = (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
       {/* Kiri: Preview Langsung & Unduhan Satuan */}
       <div className="space-y-4 lg:col-span-6">
-        <div className="rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6">
+        <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
           <div className="mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-            <h3 className="text-sm font-bold text-[#0F1114]">
+            <h3 className="text-sm font-semibold text-slate-900">
               Preview Langsung Ijazah
             </h3>
             <select
               value={selectedPreviewParticipant.id}
               onChange={(e) => onSelectPreviewParticipant(e.target.value)}
-              className="h-9 max-w-full rounded-lg border border-neutral-300 bg-white px-3 text-xs font-medium text-neutral-900 focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900 sm:max-w-[260px]"
+              className="h-9 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 sm:max-w-[260px]"
             >
               {participants.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -373,27 +373,27 @@ export const GenerateDriveBatchPanel: React.FC<GenerateDriveBatchPanelProps> = (
             </select>
           </div>
 
-          <div className="flex justify-center rounded-xl border border-neutral-200 bg-[#F2F2EF] p-4 sm:p-5">
+          <div className="flex justify-center rounded-xl border border-slate-200 bg-slate-100/80 p-4 sm:p-5">
             {renderingPreview ? (
-              <div className="flex aspect-[707/1000] w-full max-w-[440px] items-center justify-center rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-neutral-600">
+              <div className="flex aspect-[707/1000] w-full max-w-[440px] items-center justify-center rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-600">
                 Merender Canvas...
               </div>
             ) : previewDataUrl ? (
               <img
                 src={previewDataUrl}
                 alt={`Preview ijazah ${selectedPreviewParticipant.nama}`}
-                className="w-full max-w-[440px] rounded-lg border border-neutral-300 bg-white shadow-sm"
+                className="w-full max-w-[440px] rounded-lg border border-slate-300 bg-white shadow-sm"
               />
             ) : null}
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-neutral-200 pt-4">
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4">
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 disabled={singleLoading !== null}
                 onClick={() => void handleSingleDownload('png')}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 disabled:opacity-50"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
               >
                 <ImageIcon className="h-3.5 w-3.5" />
                 {singleLoading === 'png' ? 'Memproses...' : 'Unduh PNG'}
@@ -402,7 +402,7 @@ export const GenerateDriveBatchPanel: React.FC<GenerateDriveBatchPanelProps> = (
                 type="button"
                 disabled={singleLoading !== null}
                 onClick={() => void handleSingleDownload('pdf')}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0F1114] px-3.5 text-xs font-semibold text-white hover:bg-neutral-800 disabled:opacity-50"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
               >
                 <FileDown className="h-3.5 w-3.5" />
                 {singleLoading === 'pdf' ? 'Memproses...' : 'Unduh PDF'}
@@ -428,12 +428,12 @@ export const GenerateDriveBatchPanel: React.FC<GenerateDriveBatchPanelProps> = (
       {/* Kanan: ZIP Massal, Upload Google Drive & Excel Daftar Link */}
       <div className="space-y-4 lg:col-span-6">
         {/* Unduh ZIP Massal */}
-        <div className="rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6">
-          <h3 className="flex items-center gap-2 text-sm font-bold text-[#0F1114]">
+        <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
             <Archive className="h-4 w-4 text-red-800" />
             Unduh Arsip ZIP Massal (<span className="tabular-nums">{targetParticipants.length}</span> Peserta)
           </h3>
-          <p className="mt-1 text-xs leading-relaxed text-neutral-600">
+          <p className="mt-1 text-xs leading-relaxed text-slate-600">
             Semua file dirender langsung menjadi PDF melalui HTML5 Canvas di browser dengan nama <code className="font-mono">{'{Nama}'}.pdf</code> (otomatis memakai <code className="font-mono">{'{Nama} - {No}'}.pdf</code> bila ada nama ganda).
           </p>
 
@@ -442,7 +442,7 @@ export const GenerateDriveBatchPanel: React.FC<GenerateDriveBatchPanelProps> = (
               type="button"
               disabled={zipProgress.running || targetParticipants.length === 0}
               onClick={() => void handleBulkZip()}
-              className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0F1114] px-4 text-xs font-semibold text-white hover:bg-neutral-800 disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex h-10 items-center gap-2 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
             >
               <Download className="h-4 w-4" />
               {zipProgress.running
@@ -454,7 +454,7 @@ export const GenerateDriveBatchPanel: React.FC<GenerateDriveBatchPanelProps> = (
               type="button"
               disabled={participants.length === 0}
               onClick={handleExportExcelLinks}
-              className="inline-flex h-10 items-center gap-2 rounded-lg border border-neutral-300 bg-white px-4 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
             >
               <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
               Download Excel Daftar Link
@@ -463,13 +463,13 @@ export const GenerateDriveBatchPanel: React.FC<GenerateDriveBatchPanelProps> = (
 
           {zipProgress.running && (
             <div className="mt-4">
-              <div className="mb-1.5 flex justify-between text-[11px] font-medium text-neutral-600 tabular-nums">
+              <div className="mb-1.5 flex justify-between text-[11px] font-medium text-slate-600 tabular-nums">
                 <span className="truncate">{zipProgress.label}</span>
                 <span>
                   {zipProgress.done}/{zipProgress.total}
                 </span>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-neutral-200">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
                 <div
                   className="h-full bg-red-800 transition-all"
                   style={{
@@ -482,21 +482,21 @@ export const GenerateDriveBatchPanel: React.FC<GenerateDriveBatchPanelProps> = (
         </div>
 
         {/* Upload Google Drive & Ekspor Daftar Link */}
-        <div className="rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6">
+        <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h3 className="flex items-center gap-2 text-sm font-bold text-[#0F1114]">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                 <CloudUpload className="h-4 w-4 text-red-800" />
                 Generate, Upload ke Google Drive &amp; Ekspor Excel Link
               </h3>
-              <p className="mt-1 text-xs leading-relaxed text-neutral-600">
+              <p className="mt-1 text-xs leading-relaxed text-slate-600">
                 Unggah PDF ber-QR ke folder Google Drive Anda, aktifkan izin baca publik, simpan tautan ke Supabase, dan ekspor Excel Daftar Link.
               </p>
             </div>
           </div>
 
           {/* Koneksi Google Drive */}
-          <div className="mt-4 rounded-xl border border-neutral-200 bg-[#F8F8F6] p-4">
+          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
             {driveSession ? (
               <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <div className="text-xs">
@@ -537,7 +537,7 @@ export const GenerateDriveBatchPanel: React.FC<GenerateDriveBatchPanelProps> = (
                   type="button"
                   disabled={driveConnecting}
                   onClick={() => void handleConnectDrive()}
-                  className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-[#0F1114] px-3.5 text-xs font-semibold text-white hover:bg-neutral-800 disabled:opacity-50 whitespace-nowrap"
+                  className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
                 >
                   <Link2 className="h-3.5 w-3.5" />
                   {driveConnecting ? 'Menghubungkan...' : 'Hubungkan Google Drive'}

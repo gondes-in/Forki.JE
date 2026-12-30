@@ -7,6 +7,7 @@ import {
   Eye,
   FileDown,
   FileSpreadsheet,
+  FolderOpen,
   Loader2,
   Pencil,
   Plus,
@@ -31,6 +32,7 @@ import {
 import { paginateArray } from '../lib/listPagination';
 import { parseSpreadsheetFile } from '../lib/spreadsheetParser';
 import { buildCertificatesXlsxBytes, triggerXlsxDownload } from '../lib/xlsxExporter';
+import { GoogleDriveTemplatePickerModal } from './GoogleDriveTemplatePickerModal';
 import { PaginationBar } from './PaginationBar';
 
 export type ParticipantFilter = 'all' | 'queue' | 'pending' | 'printed' | 'downloaded';
@@ -139,6 +141,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   const [editForm, setEditForm] = useState<CsvParticipantInput>(EMPTY_CERT_FORM);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const [driveImportOpen, setDriveImportOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const tableSectionRef = useRef<HTMLDivElement | null>(null);
 
@@ -294,10 +297,8 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
     onClearSearch();
   };
 
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !onImportParticipants) return;
+  const processImportFile = async (file: File) => {
+    if (!onImportParticipants) return;
     setImportError(null);
     setImporting(true);
     setImportProgress(null);
@@ -315,12 +316,22 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
       await onImportParticipants(mapped, (done, totalRows) => {
         setImportProgress({ done, total: totalRows });
       });
+      onStatusMessage?.(
+        `${mapped.length.toLocaleString('id-ID')} data sertifikat berhasil diimpor.`
+      );
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'Gagal mengimpor file CSV / Excel.');
     } finally {
       setImporting(false);
       setImportProgress(null);
     }
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await processImportFile(file);
   };
 
   const handleDownloadTemplateXlsx = () => {
@@ -382,6 +393,15 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                 {importProgress
                   ? `${importProgress.done}/${importProgress.total}`
                   : 'Impor CSV / Excel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setDriveImportOpen(true)}
+                disabled={importing}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#1E3A5F]/30 bg-[#1E3A5F]/8 px-3.5 text-xs font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F]/15 disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                <FolderOpen className="h-4 w-4" aria-hidden="true" />
+                Ambil dari Drive
               </button>
               <button
                 type="button"
@@ -622,15 +642,26 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
             {total === 0 && isAdmin && (
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
                 {onImportParticipants && (
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={importing}
-                    className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1E3A5F] px-5 text-sm font-semibold text-white hover:bg-[#162C49] disabled:opacity-60"
-                  >
-                    <Upload className="h-4 w-4" aria-hidden="true" />
-                    Impor CSV / Excel Sertifikat
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={importing}
+                      className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1E3A5F] px-5 text-sm font-semibold text-white hover:bg-[#162C49] disabled:opacity-60 whitespace-nowrap"
+                    >
+                      <Upload className="h-4 w-4" aria-hidden="true" />
+                      Impor CSV / Excel Sertifikat
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDriveImportOpen(true)}
+                      disabled={importing}
+                      className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#1E3A5F]/30 bg-[#1E3A5F]/8 px-4 text-sm font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F]/15 disabled:opacity-60 whitespace-nowrap"
+                    >
+                      <FolderOpen className="h-4 w-4" aria-hidden="true" />
+                      Ambil dari Drive
+                    </button>
+                  </>
                 )}
                 {onSeedDemoParticipants && (
                   <button
@@ -1286,6 +1317,15 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
             </form>
           </div>
         </div>
+      )}
+      {driveImportOpen && onImportParticipants && (
+        <GoogleDriveTemplatePickerModal
+          title="Ambil Spreadsheet / CSV Sertifikat dari Google Drive"
+          targetLabel="Impor Data Sertifikat"
+          fileCategory="database"
+          onSelectFile={processImportFile}
+          onClose={() => setDriveImportOpen(false)}
+        />
       )}
     </div>
   );
