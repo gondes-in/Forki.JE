@@ -808,6 +808,16 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
               </section>
             </div>
           )
+        ) : isLookingUp ? (
+          <div className="flex flex-col items-center justify-center py-28 text-center">
+            <Loader2 className="h-10 w-10 animate-spin text-neutral-950" />
+            <p className="mt-3 text-sm font-semibold text-neutral-900">
+              Memuat data sertifikat...
+            </p>
+            <p className="mt-1 text-xs text-neutral-500">
+              Mohon tunggu sebentar sementara sistem memverifikasi nomor sertifikat Anda.
+            </p>
+          </div>
         ) : !participant ? (
           <section className="mx-auto max-w-md">
             <h1
