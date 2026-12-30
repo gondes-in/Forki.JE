@@ -67,6 +67,7 @@ interface TemplateEditorProps {
   memberCardTemplates: MemberCardTemplates;
   previewParticipant: Participant | null;
   isAdmin: boolean;
+  isLoadingTemplates?: boolean;
   onSaveTemplateUpdates: (payload: SaveTemplateUpdatesPayload) => Promise<void>;
   onOpenCardEditor?: () => void;
   activeView?: 'member' | 'certificate';
@@ -120,6 +121,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   memberCardTemplates,
   previewParticipant,
   isAdmin,
+  isLoadingTemplates = false,
   onSaveTemplateUpdates,
   onOpenCardEditor,
   activeView,
@@ -425,10 +427,34 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
       );
 
       stageAssetValue(assetId, dataUrl);
+
+      if (isAdmin) {
+        const scope: 'member' | 'certificate' =
+          assetId === 'memberCardFront' || assetId === 'memberCardBack' ? 'member' : 'certificate';
+        const label = ASSET_LABELS[assetId];
+        const nextSettings =
+          assetId === 'templateBg'
+            ? buildConfigForTemplateBgSave(config, dataUrl, DEFAULT_CERT_CONFIG.theme)
+            : undefined;
+        setProcessingKey(null);
+        setSavingTarget(assetId);
+        await onSaveTemplateUpdates({
+          assetChanges: [{ assetId, action: 'upsert', dataUrl }],
+          nextSettings,
+          successMessage: `Template baru (${label}) berhasil disimpan & menggantikan desain sebelumnya.`,
+        });
+        const savedTime = formatSavedTimeLabel(new Date());
+        setLastSavedAt((prev) => ({ ...prev, [scope]: savedTime }));
+      }
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Gagal memproses gambar.');
+      setUploadError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal memproses atau menyimpan gambar. Klik tombol Simpan untuk mencoba ulang.'
+      );
     } finally {
       setProcessingKey(null);
+      setSavingTarget(null);
       e.target.value = '';
     }
   };
@@ -594,8 +620,8 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             {templateTab === 'member'
-              ? 'Unggah pembaruan desain tampak depan & belakang kartu anggota, periksa pratinjau, lalu simpan ke cloud agar langsung dipakai seluruh sistem.'
-              : 'Unggah desain sertifikat tampak depan & belakang, atur posisi nama & QR, periksa pratinjau, lalu simpan ke cloud agar semua laptop panitia memakai desain yang sama.'}
+              ? 'Unggah gambar baru tampak depan atau belakang untuk langsung mengganti & menyimpan template kartu anggota ke cloud.'
+              : 'Unggah gambar baru tampak depan atau belakang untuk langsung mengganti & menyimpan template sertifikat ke cloud. Pengaturan posisi teks & QR disimpan lewat Simpan & Sinkronkan.'}
           </p>
         </div>
 
@@ -777,6 +803,13 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
 
       {templateTab === 'member' ? (
         <div className="space-y-5">
+          {isLoadingTemplates && (
+            <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-medium text-slate-600">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#7D0606]" aria-hidden="true" />
+              <span>Memuat template tersimpan dari cloud…</span>
+            </div>
+          )}
+
           {uploadError && (
             <div
               role="alert"
@@ -1096,6 +1129,13 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
         </div>
       ) : (
         <>
+          {isLoadingTemplates && (
+            <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-medium text-slate-600">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#1E3A5F]" aria-hidden="true" />
+              <span>Memuat template tersimpan dari cloud…</span>
+            </div>
+          )}
+
           {uploadError && (
             <div
               role="alert"
@@ -1217,9 +1257,9 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   )}
                 </div>
                 <p className="text-[11px] leading-relaxed text-slate-500">
-                  Mendukung ukuran A4 Potret maupun A4 Lanskap secara otomatis. Klik{' '}
-                  <strong>Simpan Depan</strong> atau <strong>Simpan &amp; Sinkronkan</strong> untuk
-                  menerapkan ke semua laptop panitia.
+                  Mendukung ukuran A4 Potret maupun A4 Lanskap secara otomatis. Gambar baru yang
+                  diunggah langsung menggantikan desain lama dan tersimpan ke cloud untuk semua
+                  perangkat.
                 </p>
 
                 <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">

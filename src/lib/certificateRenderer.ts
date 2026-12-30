@@ -567,8 +567,10 @@ export async function renderCertificateToCanvas(
     }
 
     // 5. Exam Date & Location ("Telah lulus ujian pada tanggal <examDate> di <examCity>" at y=68.55..70.00)
-    maskRect(46.0, 68.2, 40.4, 2.2);
-    drawLine(46.3, 63.5, 69.9);
+    if (maskSamplePlaceholders) {
+      maskRect(46.0, 68.2, 40.4, 2.2);
+      drawLine(46.3, 63.5, 69.9);
+    }
     drawFittedCenterText(
       fields.examDate,
       canvasWidth * 0.549,
@@ -585,7 +587,9 @@ export async function renderCertificateToCanvas(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('di', canvasWidth * 0.649, canvasHeight * 0.691);
-    drawLine(66.3, 85.4, 69.9);
+    if (maskSamplePlaceholders) {
+      drawLine(66.3, 85.4, 69.9);
+    }
     drawFittedCenterText(
       fields.examCity,
       canvasWidth * 0.758,
@@ -618,7 +622,9 @@ export async function renderCertificateToCanvas(
     }
 
     // 7. Issued Place & Date ("Di keluarkan di <issuedAt>" — "Di keluarkan di" ends at ~59.2, value at 59.69..84.49, y=74.19..75.56)
-    maskRect(59.4, 73.9, 26.8, 2.1);
+    if (maskSamplePlaceholders) {
+      maskRect(59.4, 73.9, 26.8, 2.1);
+    }
     if (fields.issuedAt) {
       drawFittedLeftText(
         fields.issuedAt,

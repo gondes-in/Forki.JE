@@ -319,6 +319,8 @@ function MainApp() {
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [isRefreshingHeader, setIsRefreshingHeader] = useState(false);
   const supabaseLoggedInRef = useRef(false);
+  const supabaseTemplatesLoadedForRef = useRef<string | null>(null);
+  const [isLoadingTemplates, setIsLoadingTemplates] = useState(false);
 
   const toggleSidebarPin = useCallback(() => {
     setSidebarPinned((prev) => {
@@ -512,30 +514,35 @@ function MainApp() {
 
   // Load event settings & template images once on event activation
   const loadEventTemplateAssets = useCallback(async (eventId: string) => {
-    const [settings, bg, bgBack, logo, sig1, sig2, cardFront, cardBack] = await Promise.all([
-      loadCertificateSettings(eventId).catch(() => null),
-      loadTemplateAsset(eventId, 'templateBg').catch(() => null),
-      loadTemplateAsset(eventId, 'templateBgBack').catch(() => null),
-      loadTemplateAsset(eventId, 'logo').catch(() => null),
-      loadTemplateAsset(eventId, 'signature1').catch(() => null),
-      loadTemplateAsset(eventId, 'signature2').catch(() => null),
-      loadTemplateAsset(eventId, 'memberCardFront').catch(() => null),
-      loadTemplateAsset(eventId, 'memberCardBack').catch(() => null),
-    ]);
-    setCertConfig((prev) => ({
-      ...prev,
-      ...(settings || {}),
-      customBgDataUrl: bg,
-      customBgBackDataUrl: bgBack,
-      logoDataUrl: logo,
-      signature1DataUrl: sig1,
-      signature2DataUrl: sig2,
-      hasCustomBg: Boolean(bg || settings?.hasCustomBg),
-    }));
-    setMemberCardTemplates({
-      frontDataUrl: cardFront,
-      backDataUrl: cardBack,
-    });
+    setIsLoadingTemplates(true);
+    try {
+      const [settings, bg, bgBack, logo, sig1, sig2, cardFront, cardBack] = await Promise.all([
+        loadCertificateSettings(eventId).catch(() => null),
+        loadTemplateAsset(eventId, 'templateBg').catch(() => null),
+        loadTemplateAsset(eventId, 'templateBgBack').catch(() => null),
+        loadTemplateAsset(eventId, 'logo').catch(() => null),
+        loadTemplateAsset(eventId, 'signature1').catch(() => null),
+        loadTemplateAsset(eventId, 'signature2').catch(() => null),
+        loadTemplateAsset(eventId, 'memberCardFront').catch(() => null),
+        loadTemplateAsset(eventId, 'memberCardBack').catch(() => null),
+      ]);
+      setCertConfig((prev) => ({
+        ...prev,
+        ...(settings || {}),
+        customBgDataUrl: bg,
+        customBgBackDataUrl: bgBack,
+        logoDataUrl: logo,
+        signature1DataUrl: sig1,
+        signature2DataUrl: sig2,
+        hasCustomBg: Boolean(bg || settings?.hasCustomBg),
+      }));
+      setMemberCardTemplates({
+        frontDataUrl: cardFront,
+        backDataUrl: cardBack,
+      });
+    } finally {
+      setIsLoadingTemplates(false);
+    }
   }, []);
 
   const handleSaveTemplateUpdates = useCallback(
@@ -861,11 +868,14 @@ function MainApp() {
           }
         } else {
           supabaseLoggedInRef.current = false;
+          supabaseTemplatesLoadedForRef.current = null;
           setUser(null);
           setActiveEvent(null);
           setCurrentMember(null);
           setPendingMember(null);
           setOwnedEvents([]);
+          setCertConfig(DEFAULT_CERT_CONFIG);
+          setMemberCardTemplates({ frontDataUrl: null, backDataUrl: null });
           setBootstrappingAdmin(false);
         }
       });
@@ -938,6 +948,15 @@ function MainApp() {
     });
     return unsub;
   }, [openEventWorkspace, loadEventTemplateAssets]);
+
+  // Automatically load saved certificate & KTA templates on login/reload in Supabase mode
+  useEffect(() => {
+    if (!isSupabaseMode() || !activeEvent?.eventId || !currentMember) return;
+    const key = `${currentMember.uid}:${activeEvent.eventId}`;
+    if (supabaseTemplatesLoadedForRef.current === key) return;
+    supabaseTemplatesLoadedForRef.current = key;
+    void loadEventTemplateAssets(activeEvent.eventId);
+  }, [activeEvent?.eventId, currentMember, loadEventTemplateAssets]);
 
   // Real-time lightweight listener on 1 single event doc (totalParticipants & printedCount)
   useEffect(() => {
@@ -1184,6 +1203,7 @@ function MainApp() {
       await signOutUser();
     }
     supabaseLoggedInRef.current = false;
+    supabaseTemplatesLoadedForRef.current = null;
     setActiveTab('members');
     setActiveEvent(null);
     setCurrentMember(null);
@@ -1193,6 +1213,8 @@ function MainApp() {
     setAdminMembers([]);
     setActiveParticipant(null);
     setRecentHistory([]);
+    setCertConfig(DEFAULT_CERT_CONFIG);
+    setMemberCardTemplates({ frontDataUrl: null, backDataUrl: null });
     if (isSupabaseMode()) {
       void syncSupabasePortalConfig();
     }
@@ -2199,6 +2221,7 @@ function MainApp() {
                 memberCardTemplates={memberCardTemplates}
                 previewParticipant={enrichedActiveParticipant || enrichedTableItems[0] || null}
                 isAdmin={isAdmin}
+                isLoadingTemplates={isLoadingTemplates}
                 onOpenCardEditor={() => setActiveTab('member-input')}
                 onSaveTemplateUpdates={handleSaveTemplateUpdates}
               />
