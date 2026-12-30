@@ -6,6 +6,7 @@ import {
   normalizeQrKey,
 } from './shindokaNormalizer';
 import {
+  buildSupabaseRpcHeaders,
   callSupabaseRpc,
   getSupabaseSessionToken,
   isSupabaseConfigured,
@@ -319,6 +320,31 @@ function forkiCertRowToShindokaParticipant(
   };
 }
 
+async function callPublicSupabaseRpc<T>(
+  functionName: string,
+  params: Record<string, unknown>
+): Promise<T> {
+  if (isSupabaseConfigured()) {
+    return callSupabaseRpc<T>(functionName, params);
+  }
+  const cfg = await resolveSupabaseEnvConfig();
+  if (!cfg) {
+    throw new Error(
+      'Konfigurasi Supabase belum tersedia. Periksa VITE_SUPABASE_URL atau public/config.json.'
+    );
+  }
+  const res = await fetch(`${cfg.url}/rest/v1/rpc/${encodeURIComponent(functionName)}`, {
+    method: 'POST',
+    headers: buildSupabaseRpcHeaders(cfg.anonKey),
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(errText || `RPC ${functionName} gagal (HTTP ${res.status}).`);
+  }
+  return (await res.json()) as T;
+}
+
 /**
  * Mode Verifikasi Publik (?no=KODE):
  * Mencari di public.ijazah dan otomatis fallback ke RPC forki_lookup_certificate_by_code
@@ -330,6 +356,7 @@ export async function fetchIjazahByQrKey(rawNoParam: string): Promise<ShindokaPa
   if (!cleanRaw && !normalizedKey) return null;
 
   const client = await getShindokaSupabaseClient();
+  const hasEnvConfig = Boolean(await resolveSupabaseEnvConfig()) || isSupabaseConfigured();
   let ijazahError: Error | null = null;
   let rpcError: Error | null = null;
 
@@ -365,9 +392,9 @@ export async function fetchIjazahByQrKey(rawNoParam: string): Promise<ShindokaPa
     );
   }
 
-  if (isSupabaseConfigured()) {
+  if (hasEnvConfig) {
     try {
-      const rpcRow = await callSupabaseRpc<Record<string, unknown> | null>(
+      const rpcRow = await callPublicSupabaseRpc<Record<string, unknown> | null>(
         'forki_lookup_certificate_by_code',
         { p_code: cleanRaw || normalizedKey }
       );
@@ -376,7 +403,7 @@ export async function fetchIjazahByQrKey(rawNoParam: string): Promise<ShindokaPa
       }
 
       if (normalizedKey && normalizedKey !== cleanRaw) {
-        const rpcFallback = await callSupabaseRpc<Record<string, unknown> | null>(
+        const rpcFallback = await callPublicSupabaseRpc<Record<string, unknown> | null>(
           'forki_lookup_certificate_by_code',
           { p_code: normalizedKey }
         );
@@ -390,7 +417,7 @@ export async function fetchIjazahByQrKey(rawNoParam: string): Promise<ShindokaPa
     }
   }
 
-  if (ijazahError && (!isSupabaseConfigured() || rpcError)) {
+  if (ijazahError && (!hasEnvConfig || rpcError)) {
     throw rpcError || ijazahError;
   }
 
@@ -417,6 +444,7 @@ export async function searchIjazahByName(
   const cleanWilayah = normalizeCellText(options?.wilayah);
 
   const client = await getShindokaSupabaseClient();
+  const hasEnvConfig = Boolean(await resolveSupabaseEnvConfig()) || isSupabaseConfigured();
   let ijazahError: Error | null = null;
   let rpcError: Error | null = null;
   const mergedMap = new Map<string, ShindokaParticipant>();
@@ -461,9 +489,9 @@ export async function searchIjazahByName(
     );
   }
 
-  if (isSupabaseConfigured()) {
+  if (hasEnvConfig) {
     try {
-      const rpcRows = await callSupabaseRpc<Array<Record<string, unknown>>>(
+      const rpcRows = await callPublicSupabaseRpc<Array<Record<string, unknown>>>(
         'forki_lookup_certificates_by_name',
         {
           p_name: clean.toLowerCase(),
@@ -479,7 +507,7 @@ export async function searchIjazahByName(
     }
   }
 
-  if (mergedMap.size === 0 && ijazahError && (!isSupabaseConfigured() || rpcError)) {
+  if (mergedMap.size === 0 && ijazahError && (!hasEnvConfig || rpcError)) {
     throw rpcError || ijazahError;
   }
 

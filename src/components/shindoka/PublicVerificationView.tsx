@@ -1,25 +1,96 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  Download,
   ExternalLink,
   FileText,
-  UserCheck,
+  Loader2,
 } from 'lucide-react';
+import type { CertificateConfig, Participant, TemplateAssetId } from '../../types';
 import type { ShindokaParticipant } from '../../types/shindoka';
-import { fetchIjazahByQrKey } from '../../lib/shindokaSupabase';
 import {
-  getGoogleDrivePdfOpenUrl,
-  getGoogleDrivePhotoThumbnailUrl,
-  normalizeQrKey,
-} from '../../lib/shindokaNormalizer';
+  type CertificateOrientation,
+  DEFAULT_CERT_CONFIG,
+  downloadCertificatePdf,
+  generateCertificateDataUrl,
+  resolveCertificateOrientation,
+} from '../../lib/certificateRenderer';
+import {
+  loadCertificateSettings,
+  loadTemplateAsset,
+  recordParticipantDownload,
+} from '../../lib/firestoreService';
+import { fetchIjazahByQrKey } from '../../lib/shindokaSupabase';
+import { getGoogleDrivePdfOpenUrl, normalizeQrKey } from '../../lib/shindokaNormalizer';
 import { ShindokaLogo } from './ShindokaLogo';
 
 interface PublicVerificationViewProps {
   rawQueryNo: string;
   onBackToGenerator?: () => void;
   backLabel?: string;
+}
+
+const DEFAULT_PUBLIC_EVENT_ID = 'acara-utama';
+
+function readLocalCertSettings(eventId: string): Partial<CertificateConfig> | null {
+  try {
+    const raw = window.localStorage.getItem(`shindoka_cert_settings_v1:${eventId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CertificateConfig>;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function readLocalTemplateAsset(eventId: string, assetId: TemplateAssetId): string | null {
+  try {
+    const val = window.localStorage.getItem(`shindoka_template_asset_v1:${eventId}:${assetId}`);
+    return val && val.startsWith('data:image/') ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+function shindokaToCertificateParticipant(record: ShindokaParticipant): Participant {
+  const code = record.nomorIjazah || record.qrKey || '';
+  const organizerText =
+    record.dikeluarkan && record.padaTanggal
+      ? `${record.dikeluarkan}, ${record.padaTanggal}`
+      : record.dikeluarkan || record.padaTanggal || '';
+
+  return {
+    barcodeKey: record.qrKey || code,
+    eventId: DEFAULT_PUBLIC_EVENT_ID,
+    barcode: code,
+    name: record.nama || '',
+    nameLower: (record.nama || '').toLowerCase(),
+    ttl: record.ttl || '',
+    institution: record.pengcab || '',
+    category: record.sabuk || record.tingkatSabuk || '',
+    award: record.kyu || '',
+    certificateNumber: record.nomorIjazah || code,
+    eventName: record.tanggalUjian || '',
+    organizer: organizerText,
+    isPrinted: false,
+    printCount: 0,
+    printedAt: '',
+    printedAtDate: null,
+    printedByUid: '',
+    printedByOfficerId: '',
+    printedByName: '',
+    printedBy: '',
+    isDownloaded: false,
+    downloadCount: 0,
+    downloadedAt: '',
+    downloadedAtDate: null,
+    isInPrintQueue: false,
+    printQueueStatus: 'none',
+    printQueuedAt: '',
+    printQueuedAtDate: null,
+  };
 }
 
 export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
@@ -30,20 +101,56 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
   const normalizedKey = normalizeQrKey(rawQueryNo);
   const [loading, setLoading] = useState(true);
   const [record, setRecord] = useState<ShindokaParticipant | null>(null);
+  const [certConfig, setCertConfig] = useState<CertificateConfig>(DEFAULT_CERT_CONFIG);
+  const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
+  const [previewOrientation, setPreviewOrientation] =
+    useState<CertificateOrientation>('portrait');
+  const [isRendering, setIsRendering] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [photoFailed, setPhotoFailed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setErrorMsg(null);
-    setPhotoFailed(false);
+    setNoticeMsg(null);
+    setPreviewDataUrl(null);
 
-    fetchIjazahByQrKey(rawQueryNo)
-      .then((data) => {
-        if (!cancelled) {
-          setRecord(data);
-        }
+    Promise.all([
+      fetchIjazahByQrKey(rawQueryNo),
+      Promise.all([
+        loadCertificateSettings(DEFAULT_PUBLIC_EVENT_ID).catch(() => null),
+        loadTemplateAsset(DEFAULT_PUBLIC_EVENT_ID, 'templateBg').catch(() => null),
+        loadTemplateAsset(DEFAULT_PUBLIC_EVENT_ID, 'templateBgBack').catch(() => null),
+        loadTemplateAsset(DEFAULT_PUBLIC_EVENT_ID, 'logo').catch(() => null),
+        loadTemplateAsset(DEFAULT_PUBLIC_EVENT_ID, 'signature1').catch(() => null),
+        loadTemplateAsset(DEFAULT_PUBLIC_EVENT_ID, 'signature2').catch(() => null),
+      ]),
+    ])
+      .then(([data, [settings, bg, bgBack, logo, sig1, sig2]]) => {
+        if (cancelled) return;
+        setRecord(data);
+        const localSettings = readLocalCertSettings(DEFAULT_PUBLIC_EVENT_ID);
+        const resolvedBg = bg ?? readLocalTemplateAsset(DEFAULT_PUBLIC_EVENT_ID, 'templateBg');
+        const resolvedBgBack =
+          bgBack ?? readLocalTemplateAsset(DEFAULT_PUBLIC_EVENT_ID, 'templateBgBack');
+        const resolvedLogo = logo ?? readLocalTemplateAsset(DEFAULT_PUBLIC_EVENT_ID, 'logo');
+        const resolvedSig1 =
+          sig1 ?? readLocalTemplateAsset(DEFAULT_PUBLIC_EVENT_ID, 'signature1');
+        const resolvedSig2 =
+          sig2 ?? readLocalTemplateAsset(DEFAULT_PUBLIC_EVENT_ID, 'signature2');
+
+        setCertConfig({
+          ...DEFAULT_CERT_CONFIG,
+          ...(settings || localSettings || {}),
+          customBgDataUrl: resolvedBg,
+          customBgBackDataUrl: resolvedBgBack,
+          logoDataUrl: resolvedLogo,
+          signature1DataUrl: resolvedSig1,
+          signature2DataUrl: resolvedSig2,
+          hasCustomBg: Boolean(resolvedBg || settings?.hasCustomBg || localSettings?.hasCustomBg),
+        });
       })
       .catch((err) => {
         if (!cancelled) {
@@ -59,14 +166,65 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
     };
   }, [rawQueryNo]);
 
-  const photoThumbUrl = record ? getGoogleDrivePhotoThumbnailUrl(record.fotoDriveUrl, 800) : '';
+  const certParticipant = useMemo(
+    () => (record ? shindokaToCertificateParticipant(record) : null),
+    [record]
+  );
+
+  useEffect(() => {
+    if (!certParticipant) {
+      setPreviewDataUrl(null);
+      return;
+    }
+    let cancelled = false;
+    setIsRendering(true);
+    void (async () => {
+      try {
+        const [orientation, url] = await Promise.all([
+          resolveCertificateOrientation(certConfig),
+          generateCertificateDataUrl(certConfig, certParticipant),
+        ]);
+        if (!cancelled) {
+          setPreviewOrientation(orientation);
+          setPreviewDataUrl(url);
+        }
+      } catch {
+        if (!cancelled) {
+          setErrorMsg('Gagal menyiapkan pratinjau sertifikat.');
+        }
+      } finally {
+        if (!cancelled) setIsRendering(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [certParticipant, certConfig]);
+
+  const handleDownloadPdf = async () => {
+    if (!certParticipant) return;
+    setIsDownloading(true);
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    try {
+      await downloadCertificatePdf(certConfig, certParticipant);
+      await recordParticipantDownload(DEFAULT_PUBLIC_EVENT_ID, certParticipant).catch(() => null);
+      setNoticeMsg('Sertifikat PDF berhasil diunduh ke perangkat Anda.');
+    } catch {
+      setErrorMsg('Gagal mengunduh PDF. Pastikan koneksi internet stabil dan coba lagi.');
+    } finally {
+      setIsDownloading(false);
+    }
+  };
+
   const pdfOpenUrl = record ? getGoogleDrivePdfOpenUrl(record.pdfDriveUrl) : '';
 
   return (
     <div className="min-h-dvh bg-[#F8F8F6] text-[#0F1114]">
       {/* Top Bar Bersih */}
       <header className="border-b border-neutral-200 bg-white">
-        <div className="mx-auto flex h-16 max-w-xl items-center justify-between gap-4 px-4 sm:px-6">
+        <div className="mx-auto flex h-16 max-w-3xl items-center justify-between gap-4 px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             <ShindokaLogo size={32} className="shrink-0" />
             <span className="truncate font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.04em] text-[#0F1114]">
@@ -86,9 +244,9 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
         </div>
       </header>
 
-      {/* Kartu Verifikasi Resmi */}
-      <main className="mx-auto max-w-xl px-4 py-6 sm:px-6 sm:py-10">
-        <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+      {/* Kartu Verifikasi Resmi: Foto Sertifikat & Unduh PDF */}
+      <main className="mx-auto max-w-3xl px-4 py-6 sm:px-6 sm:py-9">
+        <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-xs">
           {loading ? (
             <div className="px-6 py-12 text-center">
               <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-neutral-200 border-t-red-800" />
@@ -99,7 +257,7 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
                 {normalizedKey || rawQueryNo}
               </p>
             </div>
-          ) : errorMsg ? (
+          ) : errorMsg && !record ? (
             <div className="px-6 py-10 text-center">
               <AlertTriangle className="mx-auto h-9 w-9 text-amber-600" />
               <h1 className="mt-3 font-[family-name:var(--font-display)] text-lg font-bold text-neutral-950">
@@ -143,79 +301,78 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
                 </span>
               </div>
 
-              <div className="p-5 sm:p-7">
-                {/* Pas Foto + Identitas Utama */}
-                <div className="flex flex-col items-center gap-5 border-b border-neutral-200 pb-6 sm:flex-row sm:items-start">
-                  <div className="aspect-[3/4] w-28 shrink-0 overflow-hidden rounded-xl border border-neutral-200 bg-neutral-100">
-                    {photoThumbUrl && !photoFailed ? (
-                      <img
-                        src={photoThumbUrl}
-                        alt={`Pas foto ${record.nama}`}
-                        referrerPolicy="no-referrer"
-                        onError={() => setPhotoFailed(true)}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full flex-col items-center justify-center p-2 text-center text-neutral-400">
-                        <UserCheck className="h-7 w-7" />
-                        <span className="mt-1.5 text-[10px] font-semibold tracking-wide">
-                          PAS FOTO
-                        </span>
-                      </div>
-                    )}
+              <div className="space-y-4 p-4 sm:p-6">
+                {noticeMsg && (
+                  <div
+                    role="status"
+                    className="flex items-start gap-2.5 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs sm:text-sm text-emerald-950"
+                  >
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+                    <span>{noticeMsg}</span>
                   </div>
+                )}
 
-                  <div className="min-w-0 flex-1 text-center sm:text-left">
-                    <p className="text-xs font-medium text-neutral-500">
-                      Pemegang Ijazah Resmi
-                    </p>
-                    <h1 className="mt-1 font-[family-name:var(--font-display)] text-xl font-bold leading-snug text-neutral-950">
-                      {record.nama || '-'}
-                    </h1>
-                    <p className="mt-1.5 text-sm font-bold text-red-800">
-                      {record.tingkatSabuk || record.sabuk || '-'}
-                    </p>
-                    <p className="mt-2 font-mono text-xs tabular-nums text-neutral-500">
-                      QR Key: {record.qrKey}
-                    </p>
+                {errorMsg && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2.5 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-xs sm:text-sm text-red-900"
+                  >
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
+
+                {/* Foto Sertifikatnya Saja (seperti FORKI) */}
+                <div className="overflow-hidden rounded-xl border border-neutral-200 bg-neutral-100 p-2 sm:p-3">
+                  <div
+                    className={`relative w-full overflow-hidden rounded-lg bg-white shadow-xs ${
+                      previewOrientation === 'portrait'
+                        ? 'mx-auto aspect-[210/297] max-w-[520px]'
+                        : 'aspect-[297/210]'
+                    }`}
+                  >
+                    {isRendering || !previewDataUrl ? (
+                      <div className="flex h-full items-center justify-center gap-2 text-xs text-neutral-500">
+                        <Loader2 className="h-4 w-4 animate-spin text-[#0F1114]" aria-hidden="true" />
+                        Menyiapkan pratinjau sertifikat…
+                      </div>
+                    ) : (
+                      <img
+                        src={previewDataUrl}
+                        alt={`Sertifikat Ijazah ${record.nama}`}
+                        className="h-full w-full object-contain"
+                      />
+                    )}
                   </div>
                 </div>
 
-                {/* Tabel Spesifikasi Data Resmi */}
-                <dl className="mt-2 divide-y divide-neutral-100 text-xs sm:text-[13px]">
-                  <DetailRow label="Nomor Ijazah" value={record.nomorIjazah} mono />
-                  <DetailRow label="Tempat, Tanggal Lahir" value={record.ttl} />
-                  <DetailRow label="Alamat" value={record.alamat} />
-                  <DetailRow label="Pengcab" value={record.pengcab} />
-                  <DetailRow label="Tingkat Sabuk" value={record.tingkatSabuk || record.sabuk} />
-                  <DetailRow label="Tanggal Ujian" value={record.tanggalUjian} />
-                  <DetailRow
-                    label="Dikeluarkan & Tanggal"
-                    value={
-                      record.dikeluarkan || record.padaTanggal
-                        ? `${record.dikeluarkan || '-'}${record.padaTanggal ? `, ${record.padaTanggal}` : ''}`
-                        : '-'
-                    }
-                  />
-                </dl>
+                {/* Tombol Unduh PDF ke Perangkat (seperti FORKI) */}
+                <div className="space-y-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadPdf()}
+                    disabled={isDownloading || isRendering || !previewDataUrl}
+                    className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-[#0F1114] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#23272D] disabled:opacity-55"
+                  >
+                    {isDownloading ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Download className="h-4 w-4 text-[#EAB308]" aria-hidden="true" />
+                    )}
+                    Unduh PDF ke Perangkat
+                  </button>
 
-                {/* Tombol Dokumen PDF */}
-                <div className="mt-6 border-t border-neutral-100 pt-5">
-                  {pdfOpenUrl ? (
+                  {pdfOpenUrl && (
                     <a
                       href={pdfOpenUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-red-800 px-5 text-sm font-semibold text-white hover:bg-red-900"
+                      className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-neutral-300 bg-white px-4 text-xs font-semibold text-neutral-800 hover:border-neutral-400 hover:bg-neutral-50"
                     >
-                      <FileText className="h-4 w-4" />
-                      Lihat / Unduh PDF Ijazah
-                      <ExternalLink className="h-3.5 w-3.5" />
+                      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                      Buka Arsip PDF Google Drive
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                     </a>
-                  ) : (
-                    <p className="rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-3 text-center text-xs text-neutral-600">
-                      Tautan PDF ijazah Google Drive belum ditautkan pada data ini.
-                    </p>
                   )}
                 </div>
               </div>
@@ -230,22 +387,3 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
     </div>
   );
 };
-
-interface DetailRowProps {
-  label: string;
-  value: string;
-  mono?: boolean;
-}
-
-const DetailRow: React.FC<DetailRowProps> = ({ label, value, mono }) => (
-  <div className="flex flex-col gap-1 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
-    <dt className="shrink-0 font-medium text-neutral-500">{label}</dt>
-    <dd
-      className={`text-left font-semibold text-neutral-950 sm:text-right ${
-        mono ? 'font-mono text-xs tabular-nums' : ''
-      }`}
-    >
-      {value || '-'}
-    </dd>
-  </div>
-);
