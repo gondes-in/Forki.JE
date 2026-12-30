@@ -816,7 +816,18 @@ export async function lookupParticipantByBarcode(
   eventId: string,
   rawBarcode: string
 ): Promise<Participant | null> {
-  const cleaned = rawBarcode.trim();
+  let cleaned = rawBarcode.trim();
+  if (/^https?:\/\//i.test(cleaned)) {
+    try {
+      const parsed = new URL(cleaned);
+      const fromQuery = parsed.searchParams.get('no') || parsed.searchParams.get('code');
+      if (fromQuery) {
+        cleaned = fromQuery.trim();
+      }
+    } catch {
+      // fallback to raw string
+    }
+  }
   const key = sanitizeId(cleaned, 80);
   if (!cleaned || !key) return null;
 

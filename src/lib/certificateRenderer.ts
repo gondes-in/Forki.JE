@@ -2,6 +2,8 @@ import { jsPDF } from 'jspdf';
 import type { CertificateConfig, Participant } from '../types';
 import { resolveCertificateBarcodeValue } from './certificateUtils';
 import { generateQrWithLogoDataUrl } from './qrWithLogo';
+import { buildVerificationUrl } from './shindokaNormalizer';
+import { loadVerifyBaseUrl } from './shindokaPreset';
 import {
   buildIjazahFieldData,
   CERT_HEIGHT,
@@ -882,10 +884,12 @@ export async function renderCertificateToCanvas(
     }
   }
 
-  // QR Verification Code ONLY (clean QR box centered between Left TTD & Right TTD — no certificate number text below)
+  // QR Verification Code (encodes full ?no= verification URL so scanning opens the certificate page directly)
   if (config.showQrCode && (participant.barcode || participant.certificateNumber)) {
     try {
-      const payload = resolveCertificateBarcodeValue(participant);
+      const rawCode = resolveCertificateBarcodeValue(participant);
+      const verifyBase = loadVerifyBaseUrl();
+      const payload = verifyBase ? buildVerificationUrl(verifyBase, rawCode) : rawCode;
       const qrDataUrl = await generateQrWithLogoDataUrl(payload, {
         width: 420,
         margin: 1,

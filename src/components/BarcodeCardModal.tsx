@@ -4,6 +4,8 @@ import { Download, Printer, X } from 'lucide-react';
 import type { Participant } from '../types';
 import { resolveCertificateBarcodeValue } from '../lib/certificateUtils';
 import { generateQrWithLogoDataUrl } from '../lib/qrWithLogo';
+import { buildVerificationUrl } from '../lib/shindokaNormalizer';
+import { loadVerifyBaseUrl } from '../lib/shindokaPreset';
 
 interface CardAssets {
   key: string;
@@ -54,10 +56,12 @@ export const BarcodeCardModal: React.FC<BarcodeCardModalProps> = ({
 
     const load = async () => {
       const next: Record<string, CardAssets> = {};
+      const verifyBase = loadVerifyBaseUrl();
       for (const p of participants.slice(0, 60)) {
         const code = resolveCertificateBarcodeValue(p);
+        const qrPayload = verifyBase ? buildVerificationUrl(verifyBase, code) : code;
         try {
-          const qrUrl = await generateQrWithLogoDataUrl(code, {
+          const qrUrl = await generateQrWithLogoDataUrl(qrPayload, {
             width: 360,
             margin: 1,
             darkColor: '#0F172A',
