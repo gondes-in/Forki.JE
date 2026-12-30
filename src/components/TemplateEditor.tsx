@@ -37,7 +37,15 @@ import {
   DEFAULT_LANDSCAPE_QR_SIZE,
   DEFAULT_LANDSCAPE_QR_X,
   DEFAULT_LANDSCAPE_QR_Y,
+  shouldRenderIjazahLayout,
 } from '../lib/certificateLayout';
+import {
+  DRAGGABLE_ELEMENT_LABELS,
+  type DraggableCertElement,
+  applyDragPosition,
+  detectDraggableElement,
+  extractFirstFileFromDrop,
+} from '../lib/certificateDrag';
 import { DEFAULT_FORKI_VALID_UNTIL } from '../lib/forkiMemberUtils';
 import { compressImageToDataUrl } from '../lib/imageCompress';
 import {
@@ -148,6 +156,11 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   const [savingTarget, setSavingTarget] = useState<
     TemplateAssetId | 'member-all' | 'certificate-all' | null
   >(null);
+  const [dragOverAsset, setDragOverAsset] = useState<TemplateAssetId | null>(null);
+  const dragDepthRef = useRef<Partial<Record<TemplateAssetId, number>>>({});
+  const [activeDragElement, setActiveDragElement] = useState<DraggableCertElement | null>(null);
+  const [hoveredDragElement, setHoveredDragElement] = useState<DraggableCertElement | null>(null);
+  const activeDragPointerIdRef = useRef<number | null>(null);
 
   const [previewName, setPreviewName] = useState('');
   const [previewCertNumber, setPreviewCertNumber] = useState('');
@@ -399,12 +412,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
     setDraftMemberTemplates(next.memberCardTemplates);
   };
 
-  const handleStageUpload = async (
-    e: React.ChangeEvent<HTMLInputElement>,
-    assetId: TemplateAssetId
-  ) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const processAndUploadFile = async (file: File, assetId: TemplateAssetId) => {
     setUploadError(null);
     setProcessingKey(assetId);
 
@@ -450,14 +458,144 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
       setUploadError(
         err instanceof Error
           ? err.message
-          : 'Gagal memproses atau menyimpan gambar. Klik tombol Simpan untuk mencoba ulang.'
+          : 'Gagal memproses atau menyimpan gambar. Klik tombol Simpan Pembaharuan untuk mencoba ulang.'
       );
     } finally {
       setProcessingKey(null);
       setSavingTarget(null);
+    }
+  };
+
+  const handleStageUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    assetId: TemplateAssetId
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      await processAndUploadFile(file, assetId);
+    } finally {
       e.target.value = '';
     }
   };
+
+  const getDropZoneHandlers = (assetId: TemplateAssetId) => ({
+    onDragEnter: (e: React.DragEvent<HTMLDivElement>) => {
+      if (!isAdmin || isBusy) return;
+      if (!e.dataTransfer.types.includes('Files')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dragDepthRef.current[assetId] = (dragDepthRef.current[assetId] ?? 0) + 1;
+      setDragOverAsset(assetId);
+    },
+    onDragOver: (e: React.DragEvent<HTMLDivElement>) => {
+      if (!isAdmin || isBusy) return;
+      if (!e.dataTransfer.types.includes('Files')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'copy';
+      if (dragOverAsset !== assetId) setDragOverAsset(assetId);
+    },
+    onDragLeave: (e: React.DragEvent<HTMLDivElement>) => {
+      if (!e.dataTransfer.types.includes('Files')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const nextDepth = Math.max(0, (dragDepthRef.current[assetId] ?? 1) - 1);
+      dragDepthRef.current[assetId] = nextDepth;
+      if (nextDepth === 0 && dragOverAsset === assetId) {
+        setDragOverAsset(null);
+      }
+    },
+    onDrop: (e: React.DragEvent<HTMLDivElement>) => {
+      if (!e.dataTransfer.types.includes('Files')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dragDepthRef.current[assetId] = 0;
+      setDragOverAsset(null);
+      if (!isAdmin || isBusy) return;
+      const file = extractFirstFileFromDrop(e.dataTransfer);
+      if (!file) return;
+      if (!file.type.startsWith('image/')) {
+        setUploadError('Format file harus berupa gambar (JPG, PNG, atau WebP).');
+        return;
+      }
+      void processAndUploadFile(file, assetId);
+    },
+  });
+
+  const isCurrentIjazahSheet = shouldRenderIjazahLayout(
+    draftConfig,
+    previewOrientation,
+    draftConfig.theme === 'ijazah' || Boolean(draftConfig.customBgDataUrl)
+  );
+
+  const getCanvasPointerPct = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const xPct = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+    const yPct = ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100;
+    return { xPct, yPct };
+  };
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!isAdmin || isBusy || e.button !== 0) return;
+    const { xPct, yPct } = getCanvasPointerPct(e);
+    const hit = detectDraggableElement(
+      xPct,
+      yPct,
+      draftConfig,
+      previewDims.width,
+      previewDims.height,
+      isCurrentIjazahSheet
+    );
+    if (!hit) return;
+    e.preventDefault();
+    activeDragPointerIdRef.current = e.pointerId;
+    setActiveDragElement(hit);
+    setHoveredDragElement(hit);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const patch = applyDragPosition(hit, xPct, yPct);
+    setDraftConfig((prev) => ({ ...prev, ...patch }));
+  };
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!isAdmin || isBusy) return;
+    const { xPct, yPct } = getCanvasPointerPct(e);
+    if (activeDragElement && activeDragPointerIdRef.current === e.pointerId) {
+      e.preventDefault();
+      const patch = applyDragPosition(activeDragElement, xPct, yPct);
+      setDraftConfig((prev) => ({ ...prev, ...patch }));
+      return;
+    }
+    const hit = detectDraggableElement(
+      xPct,
+      yPct,
+      draftConfig,
+      previewDims.width,
+      previewDims.height,
+      isCurrentIjazahSheet
+    );
+    setHoveredDragElement(hit);
+  };
+
+  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (activeDragPointerIdRef.current === e.pointerId) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      activeDragPointerIdRef.current = null;
+      setActiveDragElement(null);
+    }
+  };
+
+  const renderDragDropOverlay = (assetId: TemplateAssetId) =>
+    dragOverAsset === assetId ? (
+      <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-[#1E3A5F]/80 px-4 text-center text-white backdrop-blur-[1px]">
+        <CloudUpload className="h-8 w-8" aria-hidden="true" />
+        <p className="text-xs font-semibold">Lepaskan gambar untuk mengganti {ASSET_LABELS[assetId]}</p>
+      </div>
+    ) : null;
 
   const handleStageRemoveAsset = (assetId: TemplateAssetId) => {
     setUploadError(null);
@@ -885,12 +1023,19 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   </div>
                 </div>
                 <div
-                  className="overflow-hidden rounded-xl border border-slate-300 bg-slate-100 shadow-sm"
+                  {...getDropZoneHandlers('memberCardFront')}
+                  className={`relative overflow-hidden rounded-xl border bg-slate-100 shadow-sm transition-colors ${
+                    dragOverAsset === 'memberCardFront'
+                      ? 'border-2 border-dashed border-[#7D0606] ring-2 ring-[#7D0606]/20'
+                      : 'border-slate-300'
+                  }`}
                   style={{ aspectRatio: '1600 / 1011' }}
                 >
+                  {renderDragDropOverlay('memberCardFront')}
                   <img
                     src={draftMemberTemplates.frontDataUrl || FORKI_CARD_TEMPLATE_URL}
                     alt="Desain Tampak Depan Kartu Anggota FORKI"
+                    draggable={false}
                     className="block h-full w-full bg-white object-contain"
                   />
                 </div>
@@ -1004,13 +1149,20 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   </div>
                 </div>
                 <div
-                  className="flex items-center justify-center overflow-hidden rounded-xl border border-dashed border-slate-300 bg-slate-50"
+                  {...getDropZoneHandlers('memberCardBack')}
+                  className={`relative flex items-center justify-center overflow-hidden rounded-xl border border-dashed bg-slate-50 transition-colors ${
+                    dragOverAsset === 'memberCardBack'
+                      ? 'border-2 border-[#1E3A5F] ring-2 ring-[#1E3A5F]/20'
+                      : 'border-slate-300'
+                  }`}
                   style={{ aspectRatio: '1600 / 1011' }}
                 >
+                  {renderDragDropOverlay('memberCardBack')}
                   {draftMemberTemplates.backDataUrl ? (
                     <img
                       src={draftMemberTemplates.backDataUrl}
                       alt="Desain Tampak Belakang Kartu Anggota FORKI"
+                      draggable={false}
                       className="block h-full w-full bg-white object-contain"
                     />
                   ) : (
@@ -1778,18 +1930,62 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
               </div>
 
               <div
-                className={`overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shadow-sm ${
-                  previewOrientation === 'portrait' ? 'mx-auto max-w-[520px]' : ''
-                }`}
+                {...getDropZoneHandlers('templateBg')}
+                className={`relative overflow-hidden rounded-lg border bg-slate-100 shadow-sm transition-colors ${
+                  dragOverAsset === 'templateBg'
+                    ? 'border-2 border-dashed border-[#7D0606] ring-2 ring-[#7D0606]/20'
+                    : 'border-slate-200'
+                } ${previewOrientation === 'portrait' ? 'mx-auto max-w-[520px]' : ''}`}
               >
+                {renderDragDropOverlay('templateBg')}
+                {activeDragElement && (
+                  <div className="pointer-events-none absolute top-2 left-1/2 z-10 -translate-x-1/2 rounded-md bg-slate-900/85 px-2.5 py-1 font-mono text-[11px] font-semibold text-white shadow">
+                    {DRAGGABLE_ELEMENT_LABELS[activeDragElement]}
+                    {activeDragElement === 'qr'
+                      ? ` · X ${draftConfig.qrX}% · Y ${draftConfig.qrY}%`
+                      : activeDragElement === 'certificateNumber'
+                        ? ` · Y ${draftConfig.certificateNumberY ?? 16}%`
+                        : activeDragElement === 'name'
+                          ? ` · Y ${draftConfig.nameY}%`
+                          : activeDragElement === 'institution'
+                            ? ` · Y ${draftConfig.institutionY}%`
+                            : ` · Y ${draftConfig.detailY}%`}
+                  </div>
+                )}
                 <canvas
                   ref={canvasRef}
                   width={previewDims.width}
                   height={previewDims.height}
-                  className="block h-auto w-full"
+                  onPointerDown={handleCanvasPointerDown}
+                  onPointerMove={handleCanvasPointerMove}
+                  onPointerUp={handleCanvasPointerUp}
+                  onPointerCancel={handleCanvasPointerUp}
+                  onPointerLeave={() => {
+                    if (!activeDragElement) setHoveredDragElement(null);
+                  }}
+                  className={`block h-auto w-full select-none ${
+                    activeDragElement
+                      ? 'cursor-grabbing touch-none'
+                      : hoveredDragElement && isAdmin
+                        ? 'cursor-grab'
+                        : ''
+                  }`}
                   aria-label="Pratinjau template sertifikat tampak depan"
                 />
               </div>
+              {isAdmin && (
+                <p
+                  className={`mt-2 text-[11px] text-slate-500 ${
+                    previewOrientation === 'portrait' ? 'text-center' : ''
+                  }`}
+                >
+                  Seret &amp; lepas file gambar ke area pratinjau untuk mengganti template, atau seret{' '}
+                  {isCurrentIjazahSheet
+                    ? 'QR Code langsung di gambar'
+                    : 'QR Code, Nomor, Nama, Instansi, atau Predikat langsung di gambar'}{' '}
+                  untuk mengatur posisi.
+                </p>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -1901,10 +2097,14 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
 
               {draftConfig.customBgBackDataUrl ? (
                 <div
-                  className={`overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shadow-sm ${
-                    previewOrientation === 'portrait' ? 'mx-auto max-w-[520px]' : ''
-                  }`}
+                  {...getDropZoneHandlers('templateBgBack')}
+                  className={`relative overflow-hidden rounded-lg border bg-slate-100 shadow-sm transition-colors ${
+                    dragOverAsset === 'templateBgBack'
+                      ? 'border-2 border-dashed border-[#1E3A5F] ring-2 ring-[#1E3A5F]/20'
+                      : 'border-slate-200'
+                  } ${previewOrientation === 'portrait' ? 'mx-auto max-w-[520px]' : ''}`}
                 >
+                  {renderDragDropOverlay('templateBgBack')}
                   <canvas
                     ref={backCanvasRef}
                     width={previewDims.width}
@@ -1915,17 +2115,21 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                 </div>
               ) : (
                 <div
-                  className={`flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 px-6 text-center ${
-                    previewOrientation === 'portrait' ? 'mx-auto max-w-[520px]' : ''
-                  }`}
+                  {...getDropZoneHandlers('templateBgBack')}
+                  className={`relative flex flex-col items-center justify-center overflow-hidden rounded-lg border border-dashed bg-slate-50 px-6 text-center transition-colors ${
+                    dragOverAsset === 'templateBgBack'
+                      ? 'border-2 border-[#1E3A5F] ring-2 ring-[#1E3A5F]/20'
+                      : 'border-slate-300'
+                  } ${previewOrientation === 'portrait' ? 'mx-auto max-w-[520px]' : ''}`}
                   style={{ aspectRatio: `${previewDims.width} / ${previewDims.height}` }}
                 >
+                  {renderDragDropOverlay('templateBgBack')}
                   <FileBadge2 className="h-10 w-10 text-slate-300" aria-hidden="true" />
                   <p className="mt-2 text-xs font-semibold text-slate-600">
                     Belum ada desain tampak belakang sertifikat
                   </p>
                   <p className="mt-1 max-w-sm text-[11px] text-slate-500">
-                    Unggah gambar tampak belakang (misalnya daftar nilai atau jadwal materi) agar sertifikat PDF otomatis mencetak 2 halaman.
+                    Seret &amp; lepas gambar tampak belakang ke kotak ini atau klik tombol Upload agar sertifikat PDF otomatis mencetak 2 halaman.
                   </p>
                 </div>
               )}
