@@ -246,7 +246,12 @@ function formatAuthError(err: unknown): string {
 function getInitialPortalCode(): string {
   try {
     const params = new URLSearchParams(window.location.search);
-    const raw = params.get('code') || params.get('cert') || params.get('barcode') || '';
+    const raw =
+      params.get('no') ||
+      params.get('code') ||
+      params.get('cert') ||
+      params.get('barcode') ||
+      '';
     return extractCleanCodeFromUrl(raw);
   } catch {
     return '';
@@ -258,7 +263,12 @@ function isInitialPortalMode(): boolean {
     const params = new URLSearchParams(window.location.search);
     return (
       params.get('portal') === '1' ||
-      Boolean(params.get('code') || params.get('cert') || params.get('barcode'))
+      Boolean(
+        params.get('no') ||
+          params.get('code') ||
+          params.get('cert') ||
+          params.get('barcode')
+      )
     );
   } catch {
     return false;
