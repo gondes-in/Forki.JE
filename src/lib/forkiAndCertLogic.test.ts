@@ -27,6 +27,12 @@ import { computeQrLogoLayout, generateQrWithLogoDataUrl } from './qrWithLogo';
 import { buildBatchCertificatesPdfFilename } from './certificateRenderer';
 import { matrixToSpreadsheetRows, parseDelimitedText } from './spreadsheetParser';
 import { readLocalCertTtlMap, saveLocalCertTtlEntries } from './firestoreService';
+import {
+  clearSavedNavState,
+  readSavedNavState,
+  resolveTabForRole,
+  writeSavedNavState,
+} from './navState';
 import type { ForkiMember, Participant } from '../types';
 
 test('parseForkiValidUntilDate parses Indonesian, numeric, and Month-Year formats', () => {
@@ -638,5 +644,39 @@ test('parseDelimitedText skips top title banner rows in CSV and semicolon-delimi
   assert.equal(mappedSemi?.name, 'BUDI SANTOSO');
   assert.equal(mappedSemi?.ttl, 'JEPARA, 10 MARET 2015');
 });
+
+test('navState persists active tab/sub-tab across refresh and respects role boundaries', () => {
+  const storeMap = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => storeMap.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      storeMap.set(k, v);
+    },
+    removeItem: (k: string) => {
+      storeMap.delete(k);
+    },
+  };
+
+  assert.equal(readSavedNavState(mockStorage), null);
+  assert.equal(resolveTabForRole(null, 'admin'), 'members');
+  assert.equal(resolveTabForRole(null, 'panitia'), 'queue');
+
+  writeSavedNavState(
+    { activeTab: 'template', templateSubTab: 'certificate', settingsSubTab: 'admin' },
+    mockStorage
+  );
+  const restored = readSavedNavState(mockStorage);
+  assert.deepEqual(restored, {
+    activeTab: 'template',
+    templateSubTab: 'certificate',
+    settingsSubTab: 'admin',
+  });
+  assert.equal(resolveTabForRole(restored, 'admin'), 'template');
+  assert.equal(resolveTabForRole(restored, 'panitia'), 'queue');
+
+  clearSavedNavState(mockStorage);
+  assert.equal(readSavedNavState(mockStorage), null);
+});
+
 
 

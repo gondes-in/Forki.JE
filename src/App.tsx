@@ -127,6 +127,14 @@ import {
   normalizePortalQrCode,
   resolvePortalQrLabel,
 } from './lib/portalQr';
+import {
+  clearSavedNavState,
+  readSavedNavState,
+  resolveTabForRole,
+  writeSavedNavState,
+  type SettingsSubTab,
+  type TemplateSubTab,
+} from './lib/navState';
 
 const STORAGE_LAST_EVENT = 'sertifikat_lomba_last_event';
 const STORAGE_SIDEBAR_PINNED = 'forki_admin_sidebar_pinned';
@@ -140,8 +148,6 @@ const CLOSED_CONFIRM: ConfirmDialogState = {
 };
 
 type NavGroup = 'FORKI JEPARA' | 'Sertifikat Lomba' | 'Template' | 'Pengaturan Sistem';
-type TemplateSubTab = 'member' | 'certificate';
-type SettingsSubTab = 'qr' | 'admin' | 'database';
 
 const NAV_ITEMS: Array<{
   id: AppTab;
@@ -296,10 +302,16 @@ function MainApp() {
   const [gateBusy, setGateBusy] = useState(false);
   const [gateError, setGateError] = useState<string | null>(null);
 
-  // Workspace state (Admin lands on Data Anggota by default)
-  const [activeTab, setActiveTab] = useState<AppTab>('members');
-  const [templateSubTab, setTemplateSubTab] = useState<TemplateSubTab>('member');
-  const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('qr');
+  // Workspace state (restores current tab across browser refresh; defaults to Data Anggota on fresh login)
+  const [activeTab, setActiveTab] = useState<AppTab>(
+    () => readSavedNavState()?.activeTab || 'members'
+  );
+  const [templateSubTab, setTemplateSubTab] = useState<TemplateSubTab>(
+    () => readSavedNavState()?.templateSubTab || 'member'
+  );
+  const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>(
+    () => readSavedNavState()?.settingsSubTab || 'qr'
+  );
   const [expandedGroups, setExpandedGroups] = useState<Record<NavGroup, boolean>>({
     'FORKI JEPARA': true,
     'Sertifikat Lomba': true,
@@ -668,7 +680,12 @@ function MainApp() {
           setCurrentMember(member);
           setActiveEvent(ev);
           setPendingMember(null);
-          setActiveTab(member.role === 'admin' ? 'members' : 'queue');
+          const savedNav = readSavedNavState();
+          setActiveTab(resolveTabForRole(savedNav, member.role));
+          if (savedNav) {
+            setTemplateSubTab(savedNav.templateSubTab);
+            setSettingsSubTab(savedNav.settingsSubTab);
+          }
         } else if (isSuperOrOwner) {
           // Ensure owner/superadmin always has an active profile object in memory
           const adminMember: MemberDoc = member || {
@@ -684,7 +701,12 @@ function MainApp() {
           setCurrentMember(adminMember);
           setActiveEvent(ev);
           setPendingMember(null);
-          setActiveTab(adminMember.role === 'admin' ? 'members' : 'queue');
+          const savedNav = readSavedNavState();
+          setActiveTab(resolveTabForRole(savedNav, adminMember.role));
+          if (savedNav) {
+            setTemplateSubTab(savedNav.templateSubTab);
+            setSettingsSubTab(savedNav.settingsSubTab);
+          }
         } else if (member && !member.active) {
           setPendingMember(member);
           setPendingEventId(eventId);
@@ -874,7 +896,12 @@ function MainApp() {
           setBootstrappingAdmin(false);
           if (!supabaseLoggedInRef.current) {
             supabaseLoggedInRef.current = true;
-            setActiveTab('members');
+            const savedNav = readSavedNavState();
+            setActiveTab(resolveTabForRole(savedNav, 'admin'));
+            if (savedNav) {
+              setTemplateSubTab(savedNav.templateSubTab);
+              setSettingsSubTab(savedNav.settingsSubTab);
+            }
           }
         } else {
           supabaseLoggedInRef.current = false;
@@ -1185,10 +1212,18 @@ function MainApp() {
     }
   }, [activeEvent?.eventId, certConfig, ensureMemberTtlMap, isDownloadingAllPdf]);
 
+  // Persist active tab & sub-tab in sessionStorage while signed into the workspace
+  useEffect(() => {
+    if (!user || !activeEvent || !currentMember) return;
+    writeSavedNavState({ activeTab, templateSubTab, settingsSubTab });
+  }, [user, activeEvent, currentMember, activeTab, templateSubTab, settingsSubTab]);
+
   // Auth actions
   const handleSignIn = async () => {
     setIsSigningIn(true);
     setAuthNotice(null);
+    clearSavedNavState();
+    setActiveTab('members');
     try {
       await signInWithGoogle();
     } catch (err) {
@@ -1200,6 +1235,8 @@ function MainApp() {
 
   const handleLoginAdminPassword = async (username: string, password: string) => {
     setAuthNotice(null);
+    clearSavedNavState();
+    setActiveTab('members');
     try {
       await signInWithAdminPassword(username, password);
     } catch (err) {
@@ -1232,9 +1269,12 @@ function MainApp() {
     if (isSupabaseMode() || auth?.currentUser) {
       await signOutUser();
     }
+    clearSavedNavState();
     supabaseLoggedInRef.current = false;
     supabaseTemplatesLoadedForRef.current = null;
     setActiveTab('members');
+    setTemplateSubTab('member');
+    setSettingsSubTab('qr');
     setActiveEvent(null);
     setCurrentMember(null);
     setPendingMember(null);
