@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ClipboardPaste,
   FileSpreadsheet,
+  FolderOpen,
   Loader2,
   Plus,
   RotateCcw,
@@ -46,6 +47,7 @@ import { triggerXlsxDownload } from '../lib/xlsxExporter';
 import { setForkiMemberPhotoCache } from './ForkiMemberAvatar';
 import { FORKI_CARD_TEMPLATE_URL, ForkiMemberCard } from './ForkiMemberCard';
 import { ForkiPhotoCropModal } from './ForkiPhotoCropModal';
+import { GoogleDrivePickerModal } from './GoogleDrivePickerModal';
 
 interface ForkiCardEditorProps {
   isAdmin: boolean;
@@ -121,6 +123,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [pasteError, setPasteError] = useState<string | null>(null);
+  const [driveOpen, setDriveOpen] = useState(false);
   const [cardResetNonce, setCardResetNonce] = useState(0);
 
   const previewMember = useMemo<ForkiMember>(() => {
@@ -276,10 +279,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
     onStatusMessage?.(msg);
   };
 
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const importSpreadsheetFile = async (file: File) => {
     setImporting(true);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -293,6 +293,13 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
       setImporting(false);
       setImportProgress(null);
     }
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await importSpreadsheetFile(file);
   };
 
   const handleImportPaste = async (e: React.FormEvent) => {
@@ -388,6 +395,16 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
                 <Upload className="h-3.5 w-3.5" aria-hidden="true" />
               )}
               {importProgress ? `${importProgress.done}/${importProgress.total}` : 'Impor CSV / Excel'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDriveOpen(true)}
+              disabled={importing}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white active:border-[#1E3A5F] disabled:opacity-60 whitespace-nowrap"
+            >
+              <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              Ambil dari Drive
             </button>
 
             <button
@@ -926,6 +943,15 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
           </div>
         </div>
       )}
+
+      <GoogleDrivePickerModal
+        isOpen={driveOpen}
+        mode="spreadsheet"
+        title="Ambil Data Atlet dari Google Drive"
+        description="Pilih file Google Sheets, Excel (.xlsx/.xls), atau CSV berisi data anggota KTA."
+        onClose={() => setDriveOpen(false)}
+        onPickFile={importSpreadsheetFile}
+      />
     </div>
   );
 };

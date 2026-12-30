@@ -9,6 +9,7 @@ import {
   Eye,
   FileDown,
   FileSpreadsheet,
+  FolderOpen,
   Loader2,
   MapPin,
   Pencil,
@@ -45,6 +46,7 @@ import { matchesParticipantSearch, paginateArray } from '../lib/listPagination';
 import { parseSpreadsheetFile } from '../lib/spreadsheetParser';
 import { buildCertificatesXlsxBytes, triggerXlsxDownload } from '../lib/xlsxExporter';
 import { PaginationBar } from './PaginationBar';
+import { GoogleDrivePickerModal } from './GoogleDrivePickerModal';
 
 export type ParticipantFilter = 'all' | 'queue' | 'pending' | 'printed' | 'downloaded';
 
@@ -160,6 +162,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   const [editForm, setEditForm] = useState<CsvParticipantInput>(EMPTY_CERT_FORM);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const [driveOpen, setDriveOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const tableSectionRef = useRef<HTMLDivElement | null>(null);
 
@@ -444,10 +447,8 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
     }
   };
 
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !onImportParticipants) return;
+  const importSpreadsheetFile = async (file: File) => {
+    if (!onImportParticipants) return;
     setImportError(null);
     setImporting(true);
     setImportProgress(null);
@@ -471,6 +472,13 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
       setImporting(false);
       setImportProgress(null);
     }
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await importSpreadsheetFile(file);
   };
 
   const handleDownloadTemplateXlsx = () => {
@@ -533,6 +541,15 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                 {importProgress
                   ? `${importProgress.done}/${importProgress.total}`
                   : 'Impor CSV / Excel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setDriveOpen(true)}
+                disabled={importing}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white active:border-[#1E3A5F] disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                <FolderOpen className="h-4 w-4" aria-hidden="true" />
+                Ambil dari Drive
               </button>
               <button
                 type="button"
@@ -1753,6 +1770,15 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
           </div>
         </div>
       )}
+
+      <GoogleDrivePickerModal
+        isOpen={driveOpen}
+        mode="spreadsheet"
+        title="Ambil Data Sertifikat dari Google Drive"
+        description="Pilih file Google Sheets, Excel (.xlsx/.xls), atau CSV berisi data sertifikat."
+        onClose={() => setDriveOpen(false)}
+        onPickFile={importSpreadsheetFile}
+      />
     </div>
   );
 };

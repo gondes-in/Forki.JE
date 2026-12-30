@@ -6,6 +6,7 @@ import {
   CloudUpload,
   Download,
   FileBadge2,
+  FolderOpen,
   IdCard,
   ImagePlus,
   Loader2,
@@ -65,6 +66,7 @@ import {
   revertSingleAssetDraft,
 } from '../lib/templateDraftState';
 import { FORKI_CARD_TEMPLATE_URL } from './ForkiMemberCard';
+import { GoogleDrivePickerModal } from './GoogleDrivePickerModal';
 
 interface SaveTemplateUpdatesPayload {
   assetChanges: AssetChange[];
@@ -165,6 +167,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   const [isCanvasHovered, setIsCanvasHovered] = useState(false);
   const activeDragPointerIdRef = useRef<number | null>(null);
   const dragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const [driveTargetAsset, setDriveTargetAsset] = useState<TemplateAssetId | null>(null);
 
   const [previewName, setPreviewName] = useState('');
   const [previewCertNumber, setPreviewCertNumber] = useState('');
@@ -1096,6 +1099,17 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   </label>
                 )}
                 {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setDriveTargetAsset('memberCardFront')}
+                    disabled={isBusy}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                    Ambil dari Drive
+                  </button>
+                )}
+                {isAdmin && (
                   <>
                     <button
                       type="button"
@@ -1232,6 +1246,17 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                       className="sr-only"
                     />
                   </label>
+                )}
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setDriveTargetAsset('memberCardBack')}
+                    disabled={isBusy}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                    Ambil dari Drive
+                  </button>
                 )}
                 {isAdmin && (
                   <>
@@ -1452,6 +1477,17 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                       className="sr-only"
                     />
                   </label>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setDriveTargetAsset('templateBg')}
+                      disabled={isBusy}
+                      className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] disabled:opacity-60 whitespace-nowrap"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                      Ambil dari Drive
+                    </button>
+                  )}
                   {draftConfig.customBgDataUrl && isAdmin && (
                     <button
                       type="button"
@@ -2082,6 +2118,17 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                 </label>
               )}
               {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setDriveTargetAsset('templateBg')}
+                  disabled={isBusy}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] disabled:opacity-60 whitespace-nowrap"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                  Ambil dari Drive
+                </button>
+              )}
+              {isAdmin && (
                 <>
                   <button
                     type="button"
@@ -2231,6 +2278,17 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                 </label>
               )}
               {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setDriveTargetAsset('templateBgBack')}
+                  disabled={isBusy}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] disabled:opacity-60 whitespace-nowrap"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                  Ambil dari Drive
+                </button>
+              )}
+              {isAdmin && (
                 <>
                   <button
                     type="button"
@@ -2287,6 +2345,26 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
       </div>
         </>
       )}
+
+      <GoogleDrivePickerModal
+        isOpen={driveTargetAsset !== null}
+        mode="image"
+        title={
+          driveTargetAsset
+            ? `Ambil ${ASSET_LABELS[driveTargetAsset]} dari Google Drive`
+            : 'Ambil Gambar Template dari Google Drive'
+        }
+        description="Pilih file gambar JPG, PNG, atau WebP. Gambar yang dipilih langsung menggantikan desain saat ini dan disimpan ke cloud."
+        onClose={() => setDriveTargetAsset(null)}
+        onPickFile={async (file) => {
+          if (!driveTargetAsset) return;
+          if (!file.type.startsWith('image/')) {
+            setUploadError('Format file dari Google Drive harus berupa gambar (JPG, PNG, atau WebP).');
+            return;
+          }
+          await processAndUploadFile(file, driveTargetAsset);
+        }}
+      />
     </div>
   );
 };
