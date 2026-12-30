@@ -488,7 +488,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
 
   const handleSaveSingleAsset = async (assetId: TemplateAssetId) => {
     if (!isAdmin) return;
-    const changes = buildAssetChanges(
+    let changes = buildAssetChanges(
       [assetId],
       config,
       draftConfig,
@@ -504,7 +504,12 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
         )
       : undefined;
 
-    if (changes.length === 0 && !isTemplateBg) return;
+    if (changes.length === 0) {
+      const currentVal = getTemplateAssetValue(assetId, draftConfig, draftMemberTemplates);
+      if (currentVal) {
+        changes = [{ assetId, action: 'upsert', dataUrl: currentVal }];
+      }
+    }
 
     const scope: 'member' | 'certificate' =
       assetId === 'memberCardFront' || assetId === 'memberCardBack' ? 'member' : 'certificate';
@@ -512,7 +517,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
     const isDelete = changes[0]?.action === 'delete';
     const successMessage = isDelete
       ? `Pembaruan ${label} (kembali ke bawaan/dihapus) berhasil disimpan ke cloud.`
-      : `Pembaruan ${label} berhasil disimpan & disinkronkan ke cloud.`;
+      : `Pembaharuan ${label} berhasil disimpan & disinkronkan ke cloud.`;
 
     setUploadError(null);
     setSavingTarget(assetId);
@@ -534,28 +539,37 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   };
 
   const handleSaveMemberAll = async () => {
-    if (!isAdmin || !draftDiff.hasUnsavedMemberTemplates) return;
-    const changes = buildAssetChanges(
+    if (!isAdmin) return;
+    let changes = buildAssetChanges(
       MEMBER_CARD_ASSET_IDS,
       config,
       draftConfig,
       memberCardTemplates,
       draftMemberTemplates
     );
-    if (changes.length === 0) return;
+    if (changes.length === 0) {
+      for (const assetId of MEMBER_CARD_ASSET_IDS) {
+        const val = getTemplateAssetValue(assetId, draftConfig, draftMemberTemplates);
+        if (val) changes.push({ assetId, action: 'upsert', dataUrl: val });
+      }
+    }
 
     const successMessage =
       changes.length === 2
-        ? 'Pembaruan desain depan & belakang kartu anggota berhasil disimpan ke cloud.'
-        : `Pembaruan ${ASSET_LABELS[changes[0].assetId]} berhasil disimpan ke cloud.`;
+        ? 'Pembaharuan desain depan & belakang kartu anggota berhasil disimpan ke cloud.'
+        : changes.length === 1
+          ? `Pembaharuan ${ASSET_LABELS[changes[0].assetId]} berhasil disimpan ke cloud.`
+          : 'Desain kartu anggota sudah tersimpan & sinkron di cloud.';
 
     setUploadError(null);
     setSavingTarget('member-all');
     try {
-      await onSaveTemplateUpdates({
-        assetChanges: changes,
-        successMessage,
-      });
+      if (changes.length > 0) {
+        await onSaveTemplateUpdates({
+          assetChanges: changes,
+          successMessage,
+        });
+      }
       const savedTime = formatSavedTimeLabel(new Date());
       setLastSavedAt((prev) => ({ ...prev, member: savedTime }));
     } catch (err) {
@@ -568,7 +582,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   };
 
   const handleSaveCertificateAll = async () => {
-    if (!isAdmin || !draftDiff.hasUnsavedCertificateTemplates) return;
+    if (!isAdmin) return;
     const changes = buildAssetChanges(
       CERTIFICATE_ASSET_IDS,
       config,
@@ -576,13 +590,13 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
       memberCardTemplates,
       draftMemberTemplates
     );
-    const shouldSaveSettings = draftDiff.hasUnsavedCertSettings;
+    const shouldSaveSettings = draftDiff.hasUnsavedCertSettings || changes.length === 0;
     const successMessage =
-      changes.length > 0 && shouldSaveSettings
-        ? 'Pembaruan desain & pengaturan sertifikat berhasil disimpan ke cloud.'
+      changes.length > 0 && draftDiff.hasUnsavedCertSettings
+        ? 'Pembaharuan desain & pengaturan sertifikat berhasil disimpan ke cloud.'
         : changes.length > 0
-          ? 'Pembaruan gambar template sertifikat berhasil disimpan ke cloud.'
-          : 'Pengaturan template sertifikat berhasil disimpan & disinkronkan ke cloud.';
+          ? 'Pembaharuan gambar template sertifikat berhasil disimpan ke cloud.'
+          : 'Pengaturan & template sertifikat berhasil disimpan & disinkronkan ke cloud.';
 
     setUploadError(null);
     setSavingTarget('certificate-all');
@@ -620,8 +634,8 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             {templateTab === 'member'
-              ? 'Unggah gambar baru tampak depan atau belakang untuk langsung mengganti & menyimpan template kartu anggota ke cloud.'
-              : 'Unggah gambar baru tampak depan atau belakang untuk langsung mengganti & menyimpan template sertifikat ke cloud. Pengaturan posisi teks & QR disimpan lewat Simpan & Sinkronkan.'}
+              ? 'Unggah gambar baru tampak depan atau belakang untuk mengganti desain kartu anggota. Gunakan tombol Simpan Pembaharuan kapan saja untuk menyimpan ulang ke cloud.'
+              : 'Unggah gambar baru tampak depan atau belakang untuk mengganti desain sertifikat. Gunakan tombol Simpan Pembaharuan untuk menyimpan/menyinkronkan desain & posisi teks ke cloud.'}
           </p>
         </div>
 
@@ -633,25 +647,23 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleSaveMemberAll()}
-                    disabled={!draftDiff.hasUnsavedMemberTemplates || isBusy}
+                    disabled={isBusy}
                     className={`inline-flex h-10 items-center gap-2 rounded-lg px-4 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
                       draftDiff.hasUnsavedMemberTemplates
                         ? 'bg-[#7D0606] text-white hover:bg-[#5C0404]'
-                        : 'border border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed'
-                    }`}
+                        : 'border border-[#7D0606]/40 bg-white text-[#7D0606] hover:bg-[#7D0606]/5'
+                    } ${isBusy ? 'cursor-not-allowed opacity-60' : ''}`}
                   >
                     {savingTarget === 'member-all' ? (
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    ) : draftDiff.hasUnsavedMemberTemplates ? (
-                      <CloudUpload className="h-4 w-4" aria-hidden="true" />
                     ) : (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                      <CloudUpload className="h-4 w-4" aria-hidden="true" />
                     )}
                     {savingTarget === 'member-all'
                       ? 'Menyimpan...'
                       : draftDiff.hasUnsavedMemberTemplates
-                        ? `Simpan Desain KTA (${draftDiff.memberPendingCount})`
-                        : 'Tersimpan'}
+                        ? `Simpan Pembaharuan (${draftDiff.memberPendingCount})`
+                        : 'Simpan Pembaharuan'}
                   </button>
                   {draftDiff.hasUnsavedMemberTemplates && (
                     <button
@@ -690,25 +702,23 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleSaveCertificateAll()}
-                    disabled={!draftDiff.hasUnsavedCertificateTemplates || isBusy}
+                    disabled={isBusy}
                     className={`inline-flex h-10 items-center gap-2 rounded-lg px-4 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
                       draftDiff.hasUnsavedCertificateTemplates
                         ? 'bg-[#1E3A5F] text-white hover:bg-[#162C49] active:bg-[#0E1F36]'
-                        : 'border border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed'
-                    }`}
+                        : 'border border-[#1E3A5F]/40 bg-white text-[#1E3A5F] hover:bg-[#1E3A5F]/5'
+                    } ${isBusy ? 'cursor-not-allowed opacity-60' : ''}`}
                   >
                     {savingTarget === 'certificate-all' ? (
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    ) : draftDiff.hasUnsavedCertificateTemplates ? (
-                      <CloudUpload className="h-4 w-4" aria-hidden="true" />
                     ) : (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                      <CloudUpload className="h-4 w-4" aria-hidden="true" />
                     )}
                     {savingTarget === 'certificate-all'
                       ? 'Menyimpan...'
                       : draftDiff.hasUnsavedCertificateTemplates
-                        ? `Simpan & Sinkronkan (${draftDiff.certificatePendingCount})`
-                        : 'Tersimpan'}
+                        ? `Simpan Pembaharuan (${draftDiff.certificatePendingCount})`
+                        : 'Simpan Pembaharuan'}
                   </button>
                   {draftDiff.hasUnsavedCertificateTemplates && (
                     <button
@@ -827,7 +837,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
             >
               <span>
                 Ada {draftDiff.memberPendingCount} pembaruan desain kartu anggota yang belum disimpan ke cloud. Periksa pratinjau lalu klik{' '}
-                <strong>Simpan Desain KTA</strong>.
+                <strong>Simpan Pembaharuan</strong>.
               </span>
             </div>
           ) : lastSavedAt.member ? (
@@ -906,30 +916,36 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                     />
                   </label>
                 )}
-                {isAdmin && memberDirtyFront && (
+                {isAdmin && (
                   <>
                     <button
                       type="button"
                       onClick={() => void handleSaveSingleAsset('memberCardFront')}
                       disabled={isBusy}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3.5 text-xs font-semibold text-white hover:bg-[#162C49] whitespace-nowrap"
+                      className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        memberDirtyFront
+                          ? 'bg-[#1E3A5F] text-white hover:bg-[#162C49]'
+                          : 'border border-[#1E3A5F]/40 bg-white text-[#1E3A5F] hover:bg-[#1E3A5F]/5'
+                      } ${isBusy ? 'cursor-not-allowed opacity-60' : ''}`}
                     >
                       {savingTarget === 'memberCardFront' ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                       ) : (
                         <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
                       )}
-                      {savingTarget === 'memberCardFront' ? 'Menyimpan...' : 'Simpan Depan'}
+                      {savingTarget === 'memberCardFront' ? 'Menyimpan...' : 'Simpan Pembaharuan'}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleRevertAsset('memberCardFront')}
-                      disabled={isBusy}
-                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                    >
-                      <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      Batal
-                    </button>
+                    {memberDirtyFront && (
+                      <button
+                        type="button"
+                        onClick={() => handleRevertAsset('memberCardFront')}
+                        disabled={isBusy}
+                        className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                      >
+                        <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Batal
+                      </button>
+                    )}
                   </>
                 )}
                 <a
@@ -1031,30 +1047,36 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                     />
                   </label>
                 )}
-                {isAdmin && memberDirtyBack && (
+                {isAdmin && (
                   <>
                     <button
                       type="button"
                       onClick={() => void handleSaveSingleAsset('memberCardBack')}
                       disabled={isBusy}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#7D0606] px-3.5 text-xs font-semibold text-white hover:bg-[#5C0404] whitespace-nowrap"
+                      className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        memberDirtyBack
+                          ? 'bg-[#7D0606] text-white hover:bg-[#5C0404]'
+                          : 'border border-[#7D0606]/40 bg-white text-[#7D0606] hover:bg-[#7D0606]/5'
+                      } ${isBusy ? 'cursor-not-allowed opacity-60' : ''}`}
                     >
                       {savingTarget === 'memberCardBack' ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                       ) : (
                         <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
                       )}
-                      {savingTarget === 'memberCardBack' ? 'Menyimpan...' : 'Simpan Belakang'}
+                      {savingTarget === 'memberCardBack' ? 'Menyimpan...' : 'Simpan Pembaharuan'}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleRevertAsset('memberCardBack')}
-                      disabled={isBusy}
-                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                    >
-                      <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      Batal
-                    </button>
+                    {memberDirtyBack && (
+                      <button
+                        type="button"
+                        onClick={() => handleRevertAsset('memberCardBack')}
+                        disabled={isBusy}
+                        className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                      >
+                        <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Batal
+                      </button>
+                    )}
                   </>
                 )}
                 <button
@@ -1153,7 +1175,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
             >
               <span>
                 Ada {draftDiff.certificatePendingCount} pembaruan template sertifikat yang belum disimpan ke cloud. Periksa pratinjau lalu klik{' '}
-                <strong>Simpan &amp; Sinkronkan</strong>.
+                <strong>Simpan Pembaharuan</strong>.
               </span>
             </div>
           ) : lastSavedAt.certificate ? (
@@ -1788,30 +1810,36 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   />
                 </label>
               )}
-              {isAdmin && certDirtyFront && (
+              {isAdmin && (
                 <>
                   <button
                     type="button"
                     onClick={() => void handleSaveSingleAsset('templateBg')}
                     disabled={isBusy}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3.5 text-xs font-semibold text-white hover:bg-[#162C49] whitespace-nowrap"
+                    className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      certDirtyFront
+                        ? 'bg-[#1E3A5F] text-white hover:bg-[#162C49]'
+                        : 'border border-[#1E3A5F]/40 bg-white text-[#1E3A5F] hover:bg-[#1E3A5F]/5'
+                    } ${isBusy ? 'cursor-not-allowed opacity-60' : ''}`}
                   >
                     {savingTarget === 'templateBg' ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                     ) : (
                       <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
-                    {savingTarget === 'templateBg' ? 'Menyimpan...' : 'Simpan Depan'}
+                    {savingTarget === 'templateBg' ? 'Menyimpan...' : 'Simpan Pembaharuan'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleRevertAsset('templateBg')}
-                    disabled={isBusy}
-                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                  >
-                    <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    Batal
-                  </button>
+                  {certDirtyFront && (
+                    <button
+                      type="button"
+                      onClick={() => handleRevertAsset('templateBg')}
+                      disabled={isBusy}
+                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                    >
+                      <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Batal
+                    </button>
+                  )}
                 </>
               )}
               <button
@@ -1923,30 +1951,36 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   />
                 </label>
               )}
-              {isAdmin && certDirtyBack && (
+              {isAdmin && (
                 <>
                   <button
                     type="button"
                     onClick={() => void handleSaveSingleAsset('templateBgBack')}
                     disabled={isBusy}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#7D0606] px-3.5 text-xs font-semibold text-white hover:bg-[#5C0404] whitespace-nowrap"
+                    className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      certDirtyBack
+                        ? 'bg-[#7D0606] text-white hover:bg-[#5C0404]'
+                        : 'border border-[#7D0606]/40 bg-white text-[#7D0606] hover:bg-[#7D0606]/5'
+                    } ${isBusy ? 'cursor-not-allowed opacity-60' : ''}`}
                   >
                     {savingTarget === 'templateBgBack' ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                     ) : (
                       <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
-                    {savingTarget === 'templateBgBack' ? 'Menyimpan...' : 'Simpan Belakang'}
+                    {savingTarget === 'templateBgBack' ? 'Menyimpan...' : 'Simpan Pembaharuan'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleRevertAsset('templateBgBack')}
-                    disabled={isBusy}
-                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                  >
-                    <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    Batal
-                  </button>
+                  {certDirtyBack && (
+                    <button
+                      type="button"
+                      onClick={() => handleRevertAsset('templateBgBack')}
+                      disabled={isBusy}
+                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                    >
+                      <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Batal
+                    </button>
+                  )}
                 </>
               )}
               <button
