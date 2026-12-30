@@ -2106,23 +2106,23 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                         />
                       </div>
                       <div>
-                        <label className="flex justify-between text-[11px] font-medium text-slate-600">
-                          <span>Ukuran Font</span>
-                          <span className="font-mono tabular-nums">{activeStyle.fontSize}px</span>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Ukuran Font (px)
                         </label>
                         <input
-                          type="range"
-                          min={14}
-                          max={150}
+                          type="number"
+                          min={8}
+                          max={200}
                           value={activeStyle.fontSize}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const val = parseInt(e.target.value, 10);
                             onChange(
                               applyFieldStylePatch(config, activeKey, {
-                                fontSize: Number(e.target.value),
+                                fontSize: Number.isNaN(val) ? 14 : Math.max(8, Math.min(200, val)),
                               })
-                            )
-                          }
-                          className="mt-1 w-full accent-[#7D0606]"
+                            );
+                          }}
+                          className="h-8 w-full rounded-md border border-slate-300 px-2.5 text-xs text-slate-800 focus:border-[#7D0606] focus:outline-none"
                         />
                       </div>
                       <div>
