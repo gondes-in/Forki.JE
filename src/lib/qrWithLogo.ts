@@ -1,6 +1,17 @@
 import QRCode from 'qrcode';
 
-export const DEFAULT_QR_LOGO_URL = '/assets/aistudio/1000000352_bf104512.png';
+export const SHINDOKA_QR_LOGO_DATA_URL = `data:image/svg+xml;utf8,${encodeURIComponent(
+  `<svg width="200" height="200" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <circle cx="100" cy="100" r="95" fill="#FFFFFF" stroke="#D90B0B" stroke-width="8"/>
+    <circle cx="100" cy="100" r="61" fill="#FFFFFF" stroke="#D90B0B" stroke-width="11"/>
+    <rect x="75" y="42" width="12" height="116" fill="#D90B0B"/>
+    <rect x="113" y="42" width="12" height="116" fill="#D90B0B"/>
+    <rect x="42" y="94" width="36" height="12" fill="#D90B0B"/>
+    <rect x="122" y="94" width="36" height="12" fill="#D90B0B"/>
+  </svg>`
+)}`;
+
+export const DEFAULT_QR_LOGO_URL = SHINDOKA_QR_LOGO_DATA_URL;
 
 export interface QrLogoLayout {
   badgeX: number;
@@ -51,7 +62,7 @@ export interface GenerateQrWithLogoOptions {
 }
 
 /**
- * Render a scannable QR code with the FORKI JEPARA shield logo centered cleanly inside.
+ * Render a scannable QR code with the SHINDOKA seal logo centered cleanly inside.
  * Falls back to plain high-ECC QR data URL if logo loading or canvas is unavailable.
  */
 export async function generateQrWithLogoDataUrl(

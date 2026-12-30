@@ -895,6 +895,7 @@ export async function renderCertificateToCanvas(
         margin: 1,
         darkColor: '#0F1114',
         lightColor: '#FFFFFF',
+        logoUrl: config.logoDataUrl || undefined,
       });
       const qrImg = await loadImage(qrDataUrl);
       const placement = computeCertificateQrPlacement(canvasWidth, canvasHeight, config);
