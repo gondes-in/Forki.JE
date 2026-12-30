@@ -35,7 +35,6 @@ import type {
   Participant,
   PrintPayload,
   PrintQueueItem,
-  TemplateAssetId,
 } from './types';
 import {
   auth,
@@ -101,6 +100,11 @@ import {
   downloadAllCertificatesPdf,
   resolveCertificateOrientation,
 } from './lib/certificateRenderer';
+import {
+  type AssetChange,
+  extractCertSettingsSnapshot,
+  mergeSavedAssetIntoState,
+} from './lib/templateDraftState';
 import { AuthLanding } from './components/AuthLanding';
 import { ParticipantPortal } from './components/ParticipantPortal';
 import { EventGate } from './components/EventGate';
@@ -533,6 +537,99 @@ function MainApp() {
       backDataUrl: cardBack,
     });
   }, []);
+
+  const handleSaveTemplateUpdates = useCallback(
+    async ({
+      assetChanges,
+      nextSettings,
+      successMessage,
+    }: {
+      assetChanges: AssetChange[];
+      nextSettings?: CertificateConfig;
+      successMessage: string;
+    }) => {
+      if (!activeEvent) {
+        throw new Error('Tidak ada acara aktif untuk menyimpan template.');
+      }
+      const eventId = activeEvent.eventId;
+      const completedChanges: AssetChange[] = [];
+      let settingsSaved = false;
+
+      const applyCompletedToState = () => {
+        if (completedChanges.length === 0 && !settingsSaved) return;
+        const hasCertChange =
+          settingsSaved ||
+          completedChanges.some(
+            (c) => c.assetId !== 'memberCardFront' && c.assetId !== 'memberCardBack'
+          );
+        if (hasCertChange) {
+          setCertConfig((prev) => {
+            let mergedCert = prev;
+            for (const change of completedChanges) {
+              if (change.assetId !== 'memberCardFront' && change.assetId !== 'memberCardBack') {
+                mergedCert = mergeSavedAssetIntoState(
+                  change.assetId,
+                  change.action === 'upsert' ? change.dataUrl : null,
+                  mergedCert,
+                  memberCardTemplates
+                ).certConfig;
+              }
+            }
+            if (settingsSaved && nextSettings) {
+              const snap = extractCertSettingsSnapshot(nextSettings);
+              mergedCert = {
+                ...mergedCert,
+                ...snap,
+              };
+            }
+            return mergedCert;
+          });
+        }
+        if (
+          completedChanges.some(
+            (c) => c.assetId === 'memberCardFront' || c.assetId === 'memberCardBack'
+          )
+        ) {
+          setMemberCardTemplates((prev) => {
+            let mergedMember = prev;
+            for (const change of completedChanges) {
+              if (change.assetId === 'memberCardFront' || change.assetId === 'memberCardBack') {
+                mergedMember = mergeSavedAssetIntoState(
+                  change.assetId,
+                  change.action === 'upsert' ? change.dataUrl : null,
+                  certConfig,
+                  mergedMember
+                ).memberCardTemplates;
+              }
+            }
+            return mergedMember;
+          });
+        }
+      };
+
+      try {
+        for (const change of assetChanges) {
+          if (change.action === 'upsert' && change.dataUrl) {
+            await saveTemplateAsset(eventId, change.assetId, change.dataUrl);
+          } else {
+            await deleteTemplateAsset(eventId, change.assetId);
+          }
+          completedChanges.push(change);
+        }
+        if (nextSettings) {
+          await saveCertificateSettings(eventId, nextSettings);
+          settingsSaved = true;
+        }
+        applyCompletedToState();
+        setStatusBanner(successMessage);
+      } catch (err) {
+        // Keep local persisted state synchronized with any step that already succeeded before failure.
+        applyCompletedToState();
+        throw err;
+      }
+    },
+    [activeEvent, certConfig, memberCardTemplates]
+  );
 
   const openEventWorkspace = useCallback(
     async (eventId: string, signedInUser: User) => {
@@ -2102,47 +2199,8 @@ function MainApp() {
                 memberCardTemplates={memberCardTemplates}
                 previewParticipant={enrichedActiveParticipant || enrichedTableItems[0] || null}
                 isAdmin={isAdmin}
-                onChange={setCertConfig}
-                onMemberCardTemplatesChange={setMemberCardTemplates}
                 onOpenCardEditor={() => setActiveTab('member-input')}
-                onRequestSaveSettings={() =>
-                  setConfirmState({
-                    isOpen: true,
-                    title: 'Simpan & Sinkronkan Pengaturan Template?',
-                    description:
-                      'Seluruh laptop panitia akan otomatis memakai desain, posisi nama, dan QR yang sama.',
-                    confirmLabel: 'Simpan Sekarang',
-                    tone: 'primary',
-                    onConfirm: async () => {
-                      await saveCertificateSettings(activeEvent.eventId, certConfig);
-                      setStatusBanner('Pengaturan template sertifikat berhasil disinkronkan ke cloud.');
-                    },
-                  })
-                }
-                onUploadCloudAsset={async (assetId: TemplateAssetId, dataUrl: string) => {
-                  await saveTemplateAsset(activeEvent.eventId, assetId, dataUrl);
-                  if (assetId === 'templateBg') {
-                    await saveCertificateSettings(activeEvent.eventId, {
-                      ...certConfig,
-                      theme: 'custom',
-                      hasCustomBg: true,
-                    });
-                  } else if (assetId === 'memberCardFront') {
-                    setMemberCardTemplates((prev) => ({ ...prev, frontDataUrl: dataUrl }));
-                  } else if (assetId === 'memberCardBack') {
-                    setMemberCardTemplates((prev) => ({ ...prev, backDataUrl: dataUrl }));
-                  }
-                  setStatusBanner('Gambar template berhasil disimpan & disinkronkan ke semua laptop.');
-                }}
-                onDeleteCloudAsset={async (assetId: TemplateAssetId) => {
-                  await deleteTemplateAsset(activeEvent.eventId, assetId);
-                  if (assetId === 'memberCardFront') {
-                    setMemberCardTemplates((prev) => ({ ...prev, frontDataUrl: null }));
-                  } else if (assetId === 'memberCardBack') {
-                    setMemberCardTemplates((prev) => ({ ...prev, backDataUrl: null }));
-                  }
-                  setStatusBanner('Gambar template dihapus dari cloud.');
-                }}
+                onSaveTemplateUpdates={handleSaveTemplateUpdates}
               />
             )}
 

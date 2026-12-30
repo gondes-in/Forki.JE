@@ -369,7 +369,16 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
       const img = await loadImage(backTemplateUrl);
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, FORKI_CARD_WIDTH, FORKI_CARD_HEIGHT);
-      ctx.drawImage(img, 0, 0, FORKI_CARD_WIDTH, FORKI_CARD_HEIGHT);
+      const scale = Math.min(FORKI_CARD_WIDTH / img.width, FORKI_CARD_HEIGHT / img.height);
+      const drawW = img.width * scale;
+      const drawH = img.height * scale;
+      ctx.drawImage(
+        img,
+        (FORKI_CARD_WIDTH - drawW) / 2,
+        (FORKI_CARD_HEIGHT - drawH) / 2,
+        drawW,
+        drawH
+      );
       const a = document.createElement('a');
       a.href = canvas.toDataURL('image/png');
       a.download = `Kartu_FORKI_${member.memberKey}_Belakang.png`;
@@ -446,7 +455,7 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
           <img
             src={backTemplateUrl}
             alt="Desain Tampak Belakang Kartu Anggota FORKI Kabupaten Jepara"
-            className="block h-full w-full object-cover"
+            className="block h-full w-full bg-white object-contain"
             draggable={false}
           />
         </div>

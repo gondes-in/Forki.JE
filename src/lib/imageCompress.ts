@@ -155,13 +155,22 @@ export async function compressImageToDataUrl(
       if (out.length <= maxChars) return out;
     }
 
-    const minWidth = targetAspect ? 240 : 800;
-    for (const scale of [1, 0.82, 0.68, 0.56]) {
+    const minWidth = targetAspect ? 240 : 600;
+    for (const scale of [1, 0.85, 0.72, 0.6, 0.48, 0.38]) {
       const w = Math.max(minWidth, Math.round(width * scale));
       const h = Math.max(1, Math.round(w / outAspect));
       for (const q of [0.88, 0.78, 0.68, 0.55]) {
         const out = tryEncode('image/jpeg', q, w, h);
         if (out.length <= maxChars) return out;
+      }
+    }
+
+    for (const scale of [0.6, 0.48, 0.38]) {
+      const w = Math.max(minWidth, Math.round(width * scale));
+      const h = Math.max(1, Math.round(w / outAspect));
+      for (const q of [0.8, 0.65, 0.5]) {
+        const out = tryEncode('image/webp', q, w, h);
+        if (out.startsWith('data:image/webp') && out.length <= maxChars) return out;
       }
     }
   } finally {

@@ -921,7 +921,7 @@ export async function renderCertificateBackToCanvas(
     const img = await loadImage(backBgDataUrl);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    const scale = Math.max(width / img.width, height / img.height);
+    const scale = Math.min(width / img.width, height / img.height);
     const w = img.width * scale;
     const h = img.height * scale;
     ctx.drawImage(img, (width - w) / 2, (height - h) / 2, w, h);

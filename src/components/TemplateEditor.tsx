@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  CheckCircle2,
   CloudUpload,
   Download,
   FileBadge2,
@@ -10,6 +11,8 @@ import {
   Loader2,
   RotateCcw,
   Trash2,
+  Undo2,
+  X,
 } from 'lucide-react';
 import type {
   CertificateConfig,
@@ -19,8 +22,6 @@ import type {
   TemplateAssetId,
 } from '../types';
 import {
-  CERT_HEIGHT,
-  CERT_WIDTH,
   type CertificateOrientation,
   DEFAULT_CERT_CONFIG,
   DEFAULT_CERTIFICATE_TEMPLATE_URL,
@@ -39,18 +40,34 @@ import {
 } from '../lib/certificateLayout';
 import { DEFAULT_FORKI_VALID_UNTIL } from '../lib/forkiMemberUtils';
 import { compressImageToDataUrl } from '../lib/imageCompress';
+import {
+  type AssetChange,
+  CERTIFICATE_ASSET_IDS,
+  MEMBER_CARD_ASSET_IDS,
+  applyAssetValueToDraft,
+  areCertSettingsEqual,
+  buildAssetChanges,
+  buildConfigForTemplateBgSave,
+  computeTemplateDraftDiff,
+  extractCertSettingsSnapshot,
+  formatSavedTimeLabel,
+  getTemplateAssetValue,
+  revertSingleAssetDraft,
+} from '../lib/templateDraftState';
 import { FORKI_CARD_TEMPLATE_URL } from './ForkiMemberCard';
+
+interface SaveTemplateUpdatesPayload {
+  assetChanges: AssetChange[];
+  nextSettings?: CertificateConfig;
+  successMessage: string;
+}
 
 interface TemplateEditorProps {
   config: CertificateConfig;
   memberCardTemplates: MemberCardTemplates;
   previewParticipant: Participant | null;
   isAdmin: boolean;
-  onChange: (next: CertificateConfig) => void;
-  onMemberCardTemplatesChange: (next: MemberCardTemplates) => void;
-  onRequestSaveSettings: () => void;
-  onUploadCloudAsset: (assetId: TemplateAssetId, dataUrl: string) => Promise<void>;
-  onDeleteCloudAsset: (assetId: TemplateAssetId) => Promise<void>;
+  onSaveTemplateUpdates: (payload: SaveTemplateUpdatesPayload) => Promise<void>;
   onOpenCardEditor?: () => void;
   activeView?: 'member' | 'certificate';
 }
@@ -88,16 +105,22 @@ const FIELD_MAPPING_ROWS: Array<[string, string]> = [
   ['FOTO', 'Foto anggota dari menu Input & Kartu / Anggota'],
 ];
 
+const ASSET_LABELS: Record<TemplateAssetId, string> = {
+  templateBg: 'desain depan sertifikat',
+  templateBgBack: 'desain belakang sertifikat',
+  logo: 'logo sertifikat',
+  signature1: 'tanda tangan 1',
+  signature2: 'tanda tangan 2',
+  memberCardFront: 'desain depan kartu anggota',
+  memberCardBack: 'desain belakang kartu anggota',
+};
+
 export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   config,
   memberCardTemplates,
   previewParticipant,
   isAdmin,
-  onChange,
-  onMemberCardTemplatesChange,
-  onRequestSaveSettings,
-  onUploadCloudAsset,
-  onDeleteCloudAsset,
+  onSaveTemplateUpdates,
   onOpenCardEditor,
   activeView,
 }) => {
@@ -106,14 +129,106 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   const setTemplateTab = setInternalTab;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const backCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // Local draft mirrors persisted cloud props until Admin clicks Save.
+  const [draftConfig, setDraftConfig] = useState<CertificateConfig>(config);
+  const [draftMemberTemplates, setDraftMemberTemplates] =
+    useState<MemberCardTemplates>(memberCardTemplates);
+  const prevSavedConfigRef = useRef<CertificateConfig>(config);
+  const prevSavedMemberRef = useRef<MemberCardTemplates>(memberCardTemplates);
+
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [uploadingKey, setUploadingKey] = useState<TemplateAssetId | null>(null);
+  const [lastSavedAt, setLastSavedAt] = useState<{
+    member: string | null;
+    certificate: string | null;
+  }>({ member: null, certificate: null });
+  const [processingKey, setProcessingKey] = useState<TemplateAssetId | null>(null);
+  const [savingTarget, setSavingTarget] = useState<
+    TemplateAssetId | 'member-all' | 'certificate-all' | null
+  >(null);
+
   const [previewName, setPreviewName] = useState('');
   const [previewCertNumber, setPreviewCertNumber] = useState('');
   const [previewTtl, setPreviewTtl] = useState('');
   const [previewOrientation, setPreviewOrientation] = useState<CertificateOrientation>(() =>
     config.theme === 'ijazah' ? 'portrait' : 'landscape'
   );
+
+  // Sync incoming cloud updates into non-dirty draft fields (e.g. initial load / Refresh Data / post-save).
+  useEffect(() => {
+    const prevCert = prevSavedConfigRef.current;
+    const prevMember = prevSavedMemberRef.current;
+    prevSavedConfigRef.current = config;
+    prevSavedMemberRef.current = memberCardTemplates;
+
+    if (prevCert === config && prevMember === memberCardTemplates) return;
+
+    setDraftConfig((currentDraft) => {
+      let next = currentDraft;
+      if (areCertSettingsEqual(prevCert, currentDraft)) {
+        const savedSnap = extractCertSettingsSnapshot(config);
+        next = { ...next, ...savedSnap };
+      }
+      for (const assetId of CERTIFICATE_ASSET_IDS) {
+        const prevVal = getTemplateAssetValue(assetId, prevCert, prevMember);
+        const curVal = getTemplateAssetValue(assetId, currentDraft, draftMemberTemplates);
+        const nextVal = getTemplateAssetValue(assetId, config, memberCardTemplates);
+        if (prevVal === curVal && prevVal !== nextVal) {
+          if (assetId === 'templateBg') {
+            next = { ...next, customBgDataUrl: nextVal, hasCustomBg: Boolean(nextVal) };
+          } else if (assetId === 'templateBgBack') {
+            next = { ...next, customBgBackDataUrl: nextVal };
+          } else if (assetId === 'logo') {
+            next = { ...next, logoDataUrl: nextVal };
+          } else if (assetId === 'signature1') {
+            next = { ...next, signature1DataUrl: nextVal };
+          } else if (assetId === 'signature2') {
+            next = { ...next, signature2DataUrl: nextVal };
+          }
+        }
+      }
+      return next;
+    });
+
+    setDraftMemberTemplates((currentDraft) => {
+      let next = currentDraft;
+      for (const assetId of MEMBER_CARD_ASSET_IDS) {
+        const prevVal = getTemplateAssetValue(assetId, prevCert, prevMember);
+        const curVal = getTemplateAssetValue(assetId, draftConfig, currentDraft);
+        const nextVal = getTemplateAssetValue(assetId, config, memberCardTemplates);
+        if (prevVal === curVal && prevVal !== nextVal) {
+          if (assetId === 'memberCardFront') {
+            next = { ...next, frontDataUrl: nextVal };
+          } else if (assetId === 'memberCardBack') {
+            next = { ...next, backDataUrl: nextVal };
+          }
+        }
+      }
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config, memberCardTemplates]);
+
+  const draftDiff = useMemo(
+    () =>
+      computeTemplateDraftDiff(config, draftConfig, memberCardTemplates, draftMemberTemplates),
+    [config, draftConfig, memberCardTemplates, draftMemberTemplates]
+  );
+
+  // Warn before closing/reloading browser tab if unsaved template changes exist.
+  useEffect(() => {
+    const hasAnyUnsaved =
+      draftDiff.hasUnsavedMemberTemplates || draftDiff.hasUnsavedCertificateTemplates;
+    if (!hasAnyUnsaved) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [draftDiff.hasUnsavedMemberTemplates, draftDiff.hasUnsavedCertificateTemplates]);
+
+  const isBusy = processingKey !== null || savingTarget !== null;
 
   const previewDims = useMemo(
     () => getCertificateDimensions(previewOrientation),
@@ -169,14 +284,14 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
 
   const handleDownloadMemberFront = () => {
     triggerDataDownload(
-      memberCardTemplates.frontDataUrl || FORKI_CARD_TEMPLATE_URL,
+      draftMemberTemplates.frontDataUrl || FORKI_CARD_TEMPLATE_URL,
       'Template_Kartu_Anggota_Depan_FORKI_Jepara.png'
     );
   };
 
   const handleDownloadMemberBack = () => {
     const src =
-      memberCardTemplates.backDataUrl ||
+      draftMemberTemplates.backDataUrl ||
       buildBlankTemplatePng(
         1600,
         1011,
@@ -188,8 +303,11 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   };
 
   const handleDownloadCertFront = () => {
-    if (config.theme === 'custom' && config.customBgDataUrl) {
-      triggerDataDownload(config.customBgDataUrl, 'Template_Sertifikat_Depan_FORKI_Jepara.png');
+    if (draftConfig.theme === 'custom' && draftConfig.customBgDataUrl) {
+      triggerDataDownload(
+        draftConfig.customBgDataUrl,
+        'Template_Sertifikat_Depan_FORKI_Jepara.png'
+      );
       return;
     }
     const canvas = canvasRef.current;
@@ -200,7 +318,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
       );
       return;
     }
-    if (config.theme === 'ijazah') {
+    if (draftConfig.theme === 'ijazah') {
       triggerDataDownload(
         DEFAULT_CERTIFICATE_TEMPLATE_URL,
         'Template_Ijazah_SHINDOKA_FORKI_Jepara.jpg'
@@ -214,7 +332,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
         ? 'FORKI KABUPATEN JEPARA  •  Ukuran A4 Potret 1754 x 2480 px (Daftar Nilai / Materi)'
         : 'FORKI KABUPATEN JEPARA  •  Ukuran A4 Lanskap 2480 x 1754 px (Daftar Nilai / Materi)';
     const src =
-      config.customBgBackDataUrl ||
+      draftConfig.customBgBackDataUrl ||
       buildBlankTemplatePng(
         previewDims.width,
         previewDims.height,
@@ -242,35 +360,51 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   useEffect(() => {
     if (templateTab !== 'certificate') return;
     let active = true;
-    void resolveCertificateOrientation(config).then((o) => {
+    void resolveCertificateOrientation(draftConfig).then((o) => {
       if (active) setPreviewOrientation(o);
     });
     const canvas = canvasRef.current;
     if (canvas) {
-      void renderCertificateToCanvas(canvas, config, sample).then((renderedOrientation) => {
+      void renderCertificateToCanvas(canvas, draftConfig, sample).then((renderedOrientation) => {
         if (active) setPreviewOrientation(renderedOrientation);
       });
     }
     return () => {
       active = false;
     };
-  }, [config, sample, templateTab]);
+  }, [draftConfig, sample, templateTab]);
 
   useEffect(() => {
     if (templateTab !== 'certificate') return;
     const backCanvas = backCanvasRef.current;
     if (!backCanvas) return;
-    void renderCertificateBackToCanvas(backCanvas, config.customBgBackDataUrl, previewOrientation);
-  }, [config.customBgBackDataUrl, previewOrientation, templateTab]);
+    void renderCertificateBackToCanvas(
+      backCanvas,
+      draftConfig.customBgBackDataUrl,
+      previewOrientation
+    );
+  }, [draftConfig.customBgBackDataUrl, previewOrientation, templateTab]);
 
-  const handleUpload = async (
+  const stageAssetValue = (assetId: TemplateAssetId, dataUrl: string | null) => {
+    const next = applyAssetValueToDraft(
+      assetId,
+      dataUrl,
+      draftConfig,
+      draftMemberTemplates,
+      DEFAULT_CERT_CONFIG.theme
+    );
+    setDraftConfig(next.certConfig);
+    setDraftMemberTemplates(next.memberCardTemplates);
+  };
+
+  const handleStageUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
     assetId: TemplateAssetId
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadError(null);
-    setUploadingKey(assetId);
+    setProcessingKey(assetId);
 
     try {
       const isFullPage =
@@ -290,67 +424,166 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
           : { maxWidth: 800, maxChars: 280_000, preferPng: true }
       );
 
-      if (isAdmin) {
-        await onUploadCloudAsset(assetId, dataUrl);
-      }
-
-      if (assetId === 'templateBg') {
-        onChange({ ...config, theme: 'custom', customBgDataUrl: dataUrl, hasCustomBg: true });
-      } else if (assetId === 'templateBgBack') {
-        onChange({ ...config, customBgBackDataUrl: dataUrl });
-      } else if (assetId === 'memberCardFront') {
-        onMemberCardTemplatesChange({ ...memberCardTemplates, frontDataUrl: dataUrl });
-      } else if (assetId === 'memberCardBack') {
-        onMemberCardTemplatesChange({ ...memberCardTemplates, backDataUrl: dataUrl });
-      } else if (assetId === 'logo') {
-        onChange({ ...config, logoDataUrl: dataUrl });
-      } else if (assetId === 'signature1') {
-        onChange({ ...config, signature1DataUrl: dataUrl });
-      } else {
-        onChange({ ...config, signature2DataUrl: dataUrl });
-      }
+      stageAssetValue(assetId, dataUrl);
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Gagal mengunggah gambar.');
+      setUploadError(err instanceof Error ? err.message : 'Gagal memproses gambar.');
     } finally {
-      setUploadingKey(null);
+      setProcessingKey(null);
       e.target.value = '';
     }
   };
 
-  const handleRemoveAsset = async (assetId: TemplateAssetId) => {
+  const handleStageRemoveAsset = (assetId: TemplateAssetId) => {
     setUploadError(null);
-    setUploadingKey(assetId);
-    try {
-      if (isAdmin) await onDeleteCloudAsset(assetId);
-      if (assetId === 'templateBg') {
-        onChange({
-          ...config,
-          theme: DEFAULT_CERT_CONFIG.theme,
-          customBgDataUrl: null,
-          hasCustomBg: false,
-          qrX: DEFAULT_IJAZAH_QR_X,
-          qrY: DEFAULT_IJAZAH_QR_Y,
-          qrSize: DEFAULT_IJAZAH_QR_SIZE,
-        });
-      } else if (assetId === 'templateBgBack') {
-        onChange({ ...config, customBgBackDataUrl: null });
-      } else if (assetId === 'memberCardFront') {
-        onMemberCardTemplatesChange({ ...memberCardTemplates, frontDataUrl: null });
-      } else if (assetId === 'memberCardBack') {
-        onMemberCardTemplatesChange({ ...memberCardTemplates, backDataUrl: null });
-      } else if (assetId === 'logo') {
-        onChange({ ...config, logoDataUrl: null });
-      } else if (assetId === 'signature1') {
-        onChange({ ...config, signature1DataUrl: null });
-      } else {
-        onChange({ ...config, signature2DataUrl: null });
-      }
-    } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Gagal menghapus gambar.');
-    } finally {
-      setUploadingKey(null);
+    stageAssetValue(assetId, null);
+  };
+
+  const handleRevertAsset = (assetId: TemplateAssetId) => {
+    setUploadError(null);
+    const reverted = revertSingleAssetDraft(
+      assetId,
+      config,
+      draftConfig,
+      memberCardTemplates,
+      draftMemberTemplates
+    );
+    setDraftConfig(reverted.certConfig);
+    setDraftMemberTemplates(reverted.memberCardTemplates);
+  };
+
+  const handleRevertScope = (scope: 'member' | 'certificate') => {
+    setUploadError(null);
+    if (scope === 'member') {
+      setDraftMemberTemplates(memberCardTemplates);
+    } else {
+      setDraftConfig(config);
     }
   };
+
+  const handleSaveSingleAsset = async (assetId: TemplateAssetId) => {
+    if (!isAdmin) return;
+    const changes = buildAssetChanges(
+      [assetId],
+      config,
+      draftConfig,
+      memberCardTemplates,
+      draftMemberTemplates
+    );
+    const isTemplateBg = assetId === 'templateBg';
+    const nextSettings = isTemplateBg
+      ? buildConfigForTemplateBgSave(
+          config,
+          draftConfig.customBgDataUrl,
+          DEFAULT_CERT_CONFIG.theme
+        )
+      : undefined;
+
+    if (changes.length === 0 && !isTemplateBg) return;
+
+    const scope: 'member' | 'certificate' =
+      assetId === 'memberCardFront' || assetId === 'memberCardBack' ? 'member' : 'certificate';
+    const label = ASSET_LABELS[assetId];
+    const isDelete = changes[0]?.action === 'delete';
+    const successMessage = isDelete
+      ? `Pembaruan ${label} (kembali ke bawaan/dihapus) berhasil disimpan ke cloud.`
+      : `Pembaruan ${label} berhasil disimpan & disinkronkan ke cloud.`;
+
+    setUploadError(null);
+    setSavingTarget(assetId);
+    try {
+      await onSaveTemplateUpdates({
+        assetChanges: changes,
+        nextSettings,
+        successMessage,
+      });
+      const savedTime = formatSavedTimeLabel(new Date());
+      setLastSavedAt((prev) => ({ ...prev, [scope]: savedTime }));
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : `Gagal menyimpan pembaruan ${label}.`
+      );
+    } finally {
+      setSavingTarget(null);
+    }
+  };
+
+  const handleSaveMemberAll = async () => {
+    if (!isAdmin || !draftDiff.hasUnsavedMemberTemplates) return;
+    const changes = buildAssetChanges(
+      MEMBER_CARD_ASSET_IDS,
+      config,
+      draftConfig,
+      memberCardTemplates,
+      draftMemberTemplates
+    );
+    if (changes.length === 0) return;
+
+    const successMessage =
+      changes.length === 2
+        ? 'Pembaruan desain depan & belakang kartu anggota berhasil disimpan ke cloud.'
+        : `Pembaruan ${ASSET_LABELS[changes[0].assetId]} berhasil disimpan ke cloud.`;
+
+    setUploadError(null);
+    setSavingTarget('member-all');
+    try {
+      await onSaveTemplateUpdates({
+        assetChanges: changes,
+        successMessage,
+      });
+      const savedTime = formatSavedTimeLabel(new Date());
+      setLastSavedAt((prev) => ({ ...prev, member: savedTime }));
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'Gagal menyimpan pembaruan desain kartu anggota.'
+      );
+    } finally {
+      setSavingTarget(null);
+    }
+  };
+
+  const handleSaveCertificateAll = async () => {
+    if (!isAdmin || !draftDiff.hasUnsavedCertificateTemplates) return;
+    const changes = buildAssetChanges(
+      CERTIFICATE_ASSET_IDS,
+      config,
+      draftConfig,
+      memberCardTemplates,
+      draftMemberTemplates
+    );
+    const shouldSaveSettings = draftDiff.hasUnsavedCertSettings;
+    const successMessage =
+      changes.length > 0 && shouldSaveSettings
+        ? 'Pembaruan desain & pengaturan sertifikat berhasil disimpan ke cloud.'
+        : changes.length > 0
+          ? 'Pembaruan gambar template sertifikat berhasil disimpan ke cloud.'
+          : 'Pengaturan template sertifikat berhasil disimpan & disinkronkan ke cloud.';
+
+    setUploadError(null);
+    setSavingTarget('certificate-all');
+    try {
+      await onSaveTemplateUpdates({
+        assetChanges: changes,
+        nextSettings: shouldSaveSettings ? draftConfig : undefined,
+        successMessage,
+      });
+      const savedTime = formatSavedTimeLabel(new Date());
+      setLastSavedAt((prev) => ({ ...prev, certificate: savedTime }));
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'Gagal menyimpan pembaruan template sertifikat.'
+      );
+    } finally {
+      setSavingTarget(null);
+    }
+  };
+
+  const memberDirtyFront = draftDiff.dirtyAssets.memberCardFront;
+  const memberDirtyBack = draftDiff.dirtyAssets.memberCardBack;
+  const certDirtyFront = draftDiff.dirtyAssets.templateBg;
+  const certDirtyBack = draftDiff.dirtyAssets.templateBgBack;
+  const certDirtyLogo = draftDiff.dirtyAssets.logo;
+  const certDirtySig1 = draftDiff.dirtyAssets.signature1;
+  const certDirtySig2 = draftDiff.dirtyAssets.signature2;
 
   return (
     <div className="space-y-6">
@@ -361,70 +594,140 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             {templateTab === 'member'
-              ? 'Foto resmi di bawah ini digunakan otomatis sebagai template data yang muncul setelah scan barcode dan memasukkan No. Registrasi.'
-              : 'Unggah gambar template sertifikat tampak depan & belakang, atur posisi nama & QR, lalu simpan ke cloud agar semua laptop panitia memakai desain yang sama persis.'}
+              ? 'Unggah pembaruan desain tampak depan & belakang kartu anggota, periksa pratinjau, lalu simpan ke cloud agar langsung dipakai seluruh sistem.'
+              : 'Unggah desain sertifikat tampak depan & belakang, atur posisi nama & QR, periksa pratinjau, lalu simpan ke cloud agar semua laptop panitia memakai desain yang sama.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {templateTab === 'member' ? (
             <>
+              {isAdmin && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveMemberAll()}
+                    disabled={!draftDiff.hasUnsavedMemberTemplates || isBusy}
+                    className={`inline-flex h-10 items-center gap-2 rounded-lg px-4 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      draftDiff.hasUnsavedMemberTemplates
+                        ? 'bg-[#7D0606] text-white hover:bg-[#5C0404]'
+                        : 'border border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed'
+                    }`}
+                  >
+                    {savingTarget === 'member-all' ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : draftDiff.hasUnsavedMemberTemplates ? (
+                      <CloudUpload className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                    )}
+                    {savingTarget === 'member-all'
+                      ? 'Menyimpan...'
+                      : draftDiff.hasUnsavedMemberTemplates
+                        ? `Simpan Desain KTA (${draftDiff.memberPendingCount})`
+                        : 'Tersimpan'}
+                  </button>
+                  {draftDiff.hasUnsavedMemberTemplates && (
+                    <button
+                      type="button"
+                      onClick={() => handleRevertScope('member')}
+                      disabled={isBusy}
+                      className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    >
+                      <Undo2 className="h-4 w-4" aria-hidden="true" />
+                      Batal
+                    </button>
+                  )}
+                </>
+              )}
               <button
                 type="button"
                 onClick={handleDownloadMemberFront}
-                className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#7D0606] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#5C0404] whitespace-nowrap shrink-0"
+                className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
               >
-                <Download className="h-4 w-4" aria-hidden="true" />
-                Unduh Template Depan
+                <Download className="h-4 w-4 text-[#7D0606]" aria-hidden="true" />
+                Unduh Depan
               </button>
               <button
                 type="button"
                 onClick={handleDownloadMemberBack}
-                className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+                className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
               >
                 <Download className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
-                Unduh Template Belakang
+                Unduh Belakang
               </button>
             </>
           ) : (
             <>
+              {isAdmin && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveCertificateAll()}
+                    disabled={!draftDiff.hasUnsavedCertificateTemplates || isBusy}
+                    className={`inline-flex h-10 items-center gap-2 rounded-lg px-4 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      draftDiff.hasUnsavedCertificateTemplates
+                        ? 'bg-[#1E3A5F] text-white hover:bg-[#162C49] active:bg-[#0E1F36]'
+                        : 'border border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed'
+                    }`}
+                  >
+                    {savingTarget === 'certificate-all' ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : draftDiff.hasUnsavedCertificateTemplates ? (
+                      <CloudUpload className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                    )}
+                    {savingTarget === 'certificate-all'
+                      ? 'Menyimpan...'
+                      : draftDiff.hasUnsavedCertificateTemplates
+                        ? `Simpan & Sinkronkan (${draftDiff.certificatePendingCount})`
+                        : 'Tersimpan'}
+                  </button>
+                  {draftDiff.hasUnsavedCertificateTemplates && (
+                    <button
+                      type="button"
+                      onClick={() => handleRevertScope('certificate')}
+                      disabled={isBusy}
+                      className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    >
+                      <Undo2 className="h-4 w-4" aria-hidden="true" />
+                      Batal
+                    </button>
+                  )}
+                </>
+              )}
               <button
                 type="button"
                 onClick={handleDownloadCertFront}
-                className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-semibold text-slate-700 transition-colors hover:border-[#7D0606] hover:bg-[#7D0606]/10 hover:text-[#7D0606] active:bg-[#7D0606] active:text-white active:border-[#7D0606] whitespace-nowrap shrink-0"
+                className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-semibold text-slate-700 transition-colors hover:border-[#7D0606] hover:bg-[#7D0606]/10 hover:text-[#7D0606] whitespace-nowrap shrink-0"
               >
                 <Download className="h-4 w-4" aria-hidden="true" />
-                Unduh Template Depan
+                Unduh Depan
               </button>
               <button
                 type="button"
                 onClick={handleDownloadCertBack}
-                className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-semibold text-slate-700 transition-colors hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white active:border-[#1E3A5F] whitespace-nowrap shrink-0"
+                className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-semibold text-slate-700 transition-colors hover:border-[#1E3A5F] hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] whitespace-nowrap shrink-0"
               >
                 <Download className="h-4 w-4" aria-hidden="true" />
-                Unduh Template Belakang
+                Unduh Belakang
               </button>
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={onRequestSaveSettings}
-                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1E3A5F] px-4 text-sm font-semibold text-white hover:bg-[#162C49] active:bg-[#0E1F36] whitespace-nowrap shrink-0"
-                >
-                  <CloudUpload className="h-4 w-4" aria-hidden="true" />
-                  Simpan &amp; Sinkronkan
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() =>
-                  onChange({
+                  setDraftConfig((prev) => ({
                     ...DEFAULT_CERT_CONFIG,
-                    customBgDataUrl: config.customBgDataUrl,
-                    customBgBackDataUrl: config.customBgBackDataUrl,
-                    hasCustomBg: config.hasCustomBg,
-                  })
+                    customBgDataUrl: prev.customBgDataUrl,
+                    customBgBackDataUrl: prev.customBgBackDataUrl,
+                    logoDataUrl: prev.logoDataUrl,
+                    signature1DataUrl: prev.signature1DataUrl,
+                    signature2DataUrl: prev.signature2DataUrl,
+                    hasCustomBg: prev.hasCustomBg,
+                  }))
                 }
-                className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-700 hover:border-[#7D0606] hover:bg-red-50 hover:text-[#7D0606] active:bg-[#7D0606] active:text-white active:border-[#7D0606] whitespace-nowrap shrink-0"
+                disabled={isBusy}
+                className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-700 hover:border-[#7D0606] hover:bg-red-50 hover:text-[#7D0606] whitespace-nowrap shrink-0"
               >
                 <RotateCcw className="h-4 w-4" aria-hidden="true" />
                 Reset Posisi
@@ -473,7 +776,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
       )}
 
       {templateTab === 'member' ? (
-        <div className="space-y-6">
+        <div className="space-y-5">
           {uploadError && (
             <div
               role="alert"
@@ -484,10 +787,33 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
             </div>
           )}
 
+          {draftDiff.hasUnsavedMemberTemplates ? (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900"
+            >
+              <span>
+                Ada {draftDiff.memberPendingCount} pembaruan desain kartu anggota yang belum disimpan ke cloud. Periksa pratinjau lalu klik{' '}
+                <strong>Simpan Desain KTA</strong>.
+              </span>
+            </div>
+          ) : lastSavedAt.member ? (
+            <p className="flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                Tersimpan ke cloud pukul <span className="font-mono tabular-nums">{lastSavedAt.member}</span>.
+              </span>
+            </p>
+          ) : null}
+
           {/* Front & Back Member Card Template Uploaders */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             {/* Member Card FRONT */}
-            <section className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5">
+            <section
+              className={`flex flex-col justify-between gap-4 rounded-xl border bg-white p-5 transition-colors ${
+                memberDirtyFront ? 'border-amber-300' : 'border-slate-200'
+              }`}
+            >
               <div>
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -498,24 +824,31 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                       Disarankan ukuran 1600 × 1011 px (JPG/PNG/WebP).
                     </p>
                   </div>
-                  <span
-                    className={`rounded-md px-2 py-1 text-[11px] font-semibold ${
-                      memberCardTemplates.frontDataUrl
-                        ? 'bg-sky-50 text-sky-700'
-                        : 'bg-emerald-50 text-emerald-700'
-                    }`}
-                  >
-                    {memberCardTemplates.frontDataUrl ? 'Kustom' : 'Bawaan'}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {memberDirtyFront && (
+                      <span className="rounded-md bg-amber-100 px-2 py-1 text-[11px] font-semibold text-amber-900">
+                        {memberDirtyFront === 'delete' ? 'Reset belum disimpan' : 'Belum disimpan'}
+                      </span>
+                    )}
+                    <span
+                      className={`rounded-md px-2 py-1 text-[11px] font-semibold ${
+                        draftMemberTemplates.frontDataUrl
+                          ? 'bg-sky-50 text-sky-700'
+                          : 'bg-emerald-50 text-emerald-700'
+                      }`}
+                    >
+                      {draftMemberTemplates.frontDataUrl ? 'Kustom' : 'Bawaan'}
+                    </span>
+                  </div>
                 </div>
                 <div
                   className="overflow-hidden rounded-xl border border-slate-300 bg-slate-100 shadow-sm"
                   style={{ aspectRatio: '1600 / 1011' }}
                 >
                   <img
-                    src={memberCardTemplates.frontDataUrl || FORKI_CARD_TEMPLATE_URL}
+                    src={draftMemberTemplates.frontDataUrl || FORKI_CARD_TEMPLATE_URL}
                     alt="Desain Tampak Depan Kartu Anggota FORKI"
-                    className="block h-full w-full object-cover"
+                    className="block h-full w-full bg-white object-contain"
                   />
                 </div>
               </div>
@@ -523,37 +856,63 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 {isAdmin && (
                   <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-[#7D0606] px-3.5 text-xs font-semibold text-white hover:bg-[#5C0404] whitespace-nowrap">
-                    {uploadingKey === 'memberCardFront' ? (
+                    {processingKey === 'memberCardFront' ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                     ) : (
                       <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
-                    {memberCardTemplates.frontDataUrl
+                    {draftMemberTemplates.frontDataUrl
                       ? 'Ganti Tampak Depan'
                       : 'Upload Tampak Depan'}
                     <input
                       type="file"
                       accept="image/png,image/jpeg,image/webp"
-                      onChange={(e) => void handleUpload(e, 'memberCardFront')}
-                      disabled={uploadingKey !== null}
+                      onChange={(e) => void handleStageUpload(e, 'memberCardFront')}
+                      disabled={isBusy}
                       className="sr-only"
                     />
                   </label>
                 )}
+                {isAdmin && memberDirtyFront && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveSingleAsset('memberCardFront')}
+                      disabled={isBusy}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3.5 text-xs font-semibold text-white hover:bg-[#162C49] whitespace-nowrap"
+                    >
+                      {savingTarget === 'memberCardFront' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      {savingTarget === 'memberCardFront' ? 'Menyimpan...' : 'Simpan Depan'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRevertAsset('memberCardFront')}
+                      disabled={isBusy}
+                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                    >
+                      <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Batal
+                    </button>
+                  </>
+                )}
                 <a
-                  href={memberCardTemplates.frontDataUrl || FORKI_CARD_TEMPLATE_URL}
+                  href={draftMemberTemplates.frontDataUrl || FORKI_CARD_TEMPLATE_URL}
                   download="Template_Kartu_Anggota_Depan_FORKI.jpg"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
                   Unduh
                 </a>
-                {memberCardTemplates.frontDataUrl && isAdmin && (
+                {draftMemberTemplates.frontDataUrl && isAdmin && (
                   <button
                     type="button"
-                    onClick={() => void handleRemoveAsset('memberCardFront')}
-                    disabled={uploadingKey !== null}
-                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-red-700 hover:bg-red-50"
+                    onClick={() => handleStageRemoveAsset('memberCardFront')}
+                    disabled={isBusy}
+                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-red-700 hover:bg-red-50 whitespace-nowrap"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     Pakai Bawaan
@@ -563,7 +922,11 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
             </section>
 
             {/* Member Card BACK */}
-            <section className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5">
+            <section
+              className={`flex flex-col justify-between gap-4 rounded-xl border bg-white p-5 transition-colors ${
+                memberDirtyBack ? 'border-amber-300' : 'border-slate-200'
+              }`}
+            >
               <div>
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -574,25 +937,32 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                       Opsional · Ukuran 1600 × 1011 px (tata tertib, stempel, tanda tangan).
                     </p>
                   </div>
-                  <span
-                    className={`rounded-md px-2 py-1 text-[11px] font-semibold ${
-                      memberCardTemplates.backDataUrl
-                        ? 'bg-sky-50 text-sky-700'
-                        : 'bg-slate-100 text-slate-600'
-                    }`}
-                  >
-                    {memberCardTemplates.backDataUrl ? 'Aktif' : 'Belum diunggah'}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {memberDirtyBack && (
+                      <span className="rounded-md bg-amber-100 px-2 py-1 text-[11px] font-semibold text-amber-900">
+                        {memberDirtyBack === 'delete' ? 'Hapus belum disimpan' : 'Belum disimpan'}
+                      </span>
+                    )}
+                    <span
+                      className={`rounded-md px-2 py-1 text-[11px] font-semibold ${
+                        draftMemberTemplates.backDataUrl
+                          ? 'bg-sky-50 text-sky-700'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {draftMemberTemplates.backDataUrl ? 'Aktif' : 'Belum diunggah'}
+                    </span>
+                  </div>
                 </div>
                 <div
                   className="flex items-center justify-center overflow-hidden rounded-xl border border-dashed border-slate-300 bg-slate-50"
                   style={{ aspectRatio: '1600 / 1011' }}
                 >
-                  {memberCardTemplates.backDataUrl ? (
+                  {draftMemberTemplates.backDataUrl ? (
                     <img
-                      src={memberCardTemplates.backDataUrl}
+                      src={draftMemberTemplates.backDataUrl}
                       alt="Desain Tampak Belakang Kartu Anggota FORKI"
-                      className="block h-full w-full object-cover"
+                      className="block h-full w-full bg-white object-contain"
                     />
                   ) : (
                     <div className="px-6 text-center text-slate-500">
@@ -611,37 +981,63 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 {isAdmin && (
                   <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-[#1E3A5F] px-3.5 text-xs font-semibold text-white hover:bg-[#162C49] whitespace-nowrap">
-                    {uploadingKey === 'memberCardBack' ? (
+                    {processingKey === 'memberCardBack' ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                     ) : (
                       <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
-                    {memberCardTemplates.backDataUrl
+                    {draftMemberTemplates.backDataUrl
                       ? 'Ganti Tampak Belakang'
                       : 'Upload Tampak Belakang'}
                     <input
                       type="file"
                       accept="image/png,image/jpeg,image/webp"
-                      onChange={(e) => void handleUpload(e, 'memberCardBack')}
-                      disabled={uploadingKey !== null}
+                      onChange={(e) => void handleStageUpload(e, 'memberCardBack')}
+                      disabled={isBusy}
                       className="sr-only"
                     />
                   </label>
                 )}
+                {isAdmin && memberDirtyBack && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveSingleAsset('memberCardBack')}
+                      disabled={isBusy}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#7D0606] px-3.5 text-xs font-semibold text-white hover:bg-[#5C0404] whitespace-nowrap"
+                    >
+                      {savingTarget === 'memberCardBack' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      {savingTarget === 'memberCardBack' ? 'Menyimpan...' : 'Simpan Belakang'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRevertAsset('memberCardBack')}
+                      disabled={isBusy}
+                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                    >
+                      <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Batal
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={handleDownloadMemberBack}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
                   Unduh
                 </button>
-                {memberCardTemplates.backDataUrl && isAdmin && (
+                {draftMemberTemplates.backDataUrl && isAdmin && (
                   <button
                     type="button"
-                    onClick={() => void handleRemoveAsset('memberCardBack')}
-                    disabled={uploadingKey !== null}
-                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-red-700 hover:bg-red-50"
+                    onClick={() => handleStageRemoveAsset('memberCardBack')}
+                    disabled={isBusy}
+                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-red-700 hover:bg-red-50 whitespace-nowrap"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     Hapus
@@ -710,6 +1106,25 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
             </div>
           )}
 
+          {draftDiff.hasUnsavedCertificateTemplates ? (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900"
+            >
+              <span>
+                Ada {draftDiff.certificatePendingCount} pembaruan template sertifikat yang belum disimpan ke cloud. Periksa pratinjau lalu klik{' '}
+                <strong>Simpan &amp; Sinkronkan</strong>.
+              </span>
+            </div>
+          ) : lastSavedAt.certificate ? (
+            <p className="flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                Tersimpan ke cloud pukul <span className="font-mono tabular-nums">{lastSavedAt.certificate}</span>.
+              </span>
+            </p>
+          ) : null}
+
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         <div className="space-y-5 xl:col-span-5">
           {/* Theme & custom image upload */}
@@ -717,31 +1132,33 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
             <h2 className="text-sm font-semibold text-slate-900">Desain Sertifikat</h2>
             <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               {BUILTIN_THEMES.map((t) => {
-                const active = config.theme === t.id;
+                const active = draftConfig.theme === t.id;
                 return (
                   <button
                     key={t.id}
                     type="button"
                     onClick={() => {
                       if (t.id === 'ijazah') {
-                        onChange({
-                          ...config,
+                        setDraftConfig((prev) => ({
+                          ...prev,
                           theme: 'ijazah',
                           qrX: DEFAULT_IJAZAH_QR_X,
                           qrY: DEFAULT_IJAZAH_QR_Y,
                           qrSize: DEFAULT_IJAZAH_QR_SIZE,
-                        });
+                        }));
                       } else if (t.id === 'klasik' || t.id === 'modern' || t.id === 'akademik') {
-                        const wasIjazah = config.theme === 'ijazah';
-                        onChange({
-                          ...config,
-                          theme: t.id,
-                          qrX: wasIjazah ? DEFAULT_LANDSCAPE_QR_X : config.qrX,
-                          qrY: wasIjazah ? DEFAULT_LANDSCAPE_QR_Y : config.qrY,
-                          qrSize: wasIjazah ? DEFAULT_LANDSCAPE_QR_SIZE : config.qrSize,
+                        setDraftConfig((prev) => {
+                          const wasIjazah = prev.theme === 'ijazah';
+                          return {
+                            ...prev,
+                            theme: t.id,
+                            qrX: wasIjazah ? DEFAULT_LANDSCAPE_QR_X : prev.qrX,
+                            qrY: wasIjazah ? DEFAULT_LANDSCAPE_QR_Y : prev.qrY,
+                            qrSize: wasIjazah ? DEFAULT_LANDSCAPE_QR_SIZE : prev.qrSize,
+                          };
                         });
                       } else {
-                        onChange({ ...config, theme: t.id });
+                        setDraftConfig((prev) => ({ ...prev, theme: t.id }));
                       }
                     }}
                     className={`rounded-lg border p-3 text-left transition-colors ${
@@ -757,7 +1174,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
               })}
             </div>
 
-            {config.theme === 'ijazah' && (
+            {draftConfig.theme === 'ijazah' && (
               <div className="mt-4 space-y-2 border-t border-slate-100 pt-4">
                 <p className="text-[11px] leading-relaxed text-slate-600">
                   Template resmi <strong>A4 Potret</strong>: nomor ijazah, nama, pengcab,
@@ -767,29 +1184,31 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
               </div>
             )}
 
-            {config.theme === 'custom' && (
+            {draftConfig.theme === 'custom' && (
               <div className="mt-4 space-y-3 border-t border-slate-100 pt-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-[#1E3A5F] px-4 text-xs font-semibold text-white hover:bg-[#162C49] whitespace-nowrap">
-                    {uploadingKey === 'templateBg' ? (
+                    {processingKey === 'templateBg' ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                     ) : (
                       <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
-                    {config.customBgDataUrl ? 'Ganti Gambar Template' : 'Unggah Template JPG/PNG'}
+                    {draftConfig.customBgDataUrl
+                      ? 'Ganti Gambar Template'
+                      : 'Unggah Template JPG/PNG'}
                     <input
                       type="file"
                       accept="image/png,image/jpeg,image/webp"
-                      onChange={(e) => void handleUpload(e, 'templateBg')}
-                      disabled={uploadingKey !== null}
+                      onChange={(e) => void handleStageUpload(e, 'templateBg')}
+                      disabled={isBusy}
                       className="sr-only"
                     />
                   </label>
-                  {config.customBgDataUrl && isAdmin && (
+                  {draftConfig.customBgDataUrl && isAdmin && (
                     <button
                       type="button"
-                      onClick={() => void handleRemoveAsset('templateBg')}
-                      disabled={uploadingKey !== null}
+                      onClick={() => handleStageRemoveAsset('templateBg')}
+                      disabled={isBusy}
                       className="inline-flex h-10 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-red-700 hover:bg-red-50"
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -798,16 +1217,20 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   )}
                 </div>
                 <p className="text-[11px] leading-relaxed text-slate-500">
-                  Mendukung ukuran A4 Potret maupun A4 Lanskap secara otomatis dan langsung
-                  tersinkron ke semua laptop panitia.
+                  Mendukung ukuran A4 Potret maupun A4 Lanskap secara otomatis. Klik{' '}
+                  <strong>Simpan Depan</strong> atau <strong>Simpan &amp; Sinkronkan</strong> untuk
+                  menerapkan ke semua laptop panitia.
                 </p>
 
                 <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
                   <input
                     type="checkbox"
-                    checked={config.showBuiltinTextOnCustom}
+                    checked={draftConfig.showBuiltinTextOnCustom}
                     onChange={(e) =>
-                      onChange({ ...config, showBuiltinTextOnCustom: e.target.checked })
+                      setDraftConfig((prev) => ({
+                        ...prev,
+                        showBuiltinTextOnCustom: e.target.checked,
+                      }))
                     }
                     className="h-3.5 w-3.5 accent-[#1E3A5F]"
                   />
@@ -890,16 +1313,21 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                 <label className="flex justify-between text-[11px] font-medium text-slate-600">
                   <span>Posisi Nomor (Y)</span>
                   <span className="font-mono tabular-nums">
-                    {config.certificateNumberY ?? DEFAULT_CERT_CONFIG.certificateNumberY ?? 25}%
+                    {draftConfig.certificateNumberY ?? DEFAULT_CERT_CONFIG.certificateNumberY ?? 25}%
                   </span>
                 </label>
                 <input
                   type="range"
                   min={5}
                   max={85}
-                  value={config.certificateNumberY ?? DEFAULT_CERT_CONFIG.certificateNumberY ?? 25}
+                  value={
+                    draftConfig.certificateNumberY ?? DEFAULT_CERT_CONFIG.certificateNumberY ?? 25
+                  }
                   onChange={(e) =>
-                    onChange({ ...config, certificateNumberY: Number(e.target.value) })
+                    setDraftConfig((prev) => ({
+                      ...prev,
+                      certificateNumberY: Number(e.target.value),
+                    }))
                   }
                   className="mt-1 w-full accent-[#1E3A5F]"
                 />
@@ -908,7 +1336,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                 <label className="flex justify-between text-[11px] font-medium text-slate-600">
                   <span>Ukuran Nomor</span>
                   <span className="font-mono tabular-nums">
-                    {config.certificateNumberFontSize ??
+                    {draftConfig.certificateNumberFontSize ??
                       DEFAULT_CERT_CONFIG.certificateNumberFontSize ??
                       32}
                     px
@@ -919,12 +1347,15 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   min={18}
                   max={64}
                   value={
-                    config.certificateNumberFontSize ??
+                    draftConfig.certificateNumberFontSize ??
                     DEFAULT_CERT_CONFIG.certificateNumberFontSize ??
                     32
                   }
                   onChange={(e) =>
-                    onChange({ ...config, certificateNumberFontSize: Number(e.target.value) })
+                    setDraftConfig((prev) => ({
+                      ...prev,
+                      certificateNumberFontSize: Number(e.target.value),
+                    }))
                   }
                   className="mt-1 w-full accent-[#1E3A5F]"
                 />
@@ -932,98 +1363,112 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
               <div>
                 <label className="flex justify-between text-[11px] font-medium text-slate-600">
                   <span>Posisi Nama (Y)</span>
-                  <span className="font-mono tabular-nums">{config.nameY}%</span>
+                  <span className="font-mono tabular-nums">{draftConfig.nameY}%</span>
                 </label>
                 <input
                   type="range"
                   min={15}
                   max={80}
-                  value={config.nameY}
-                  onChange={(e) => onChange({ ...config, nameY: Number(e.target.value) })}
+                  value={draftConfig.nameY}
+                  onChange={(e) =>
+                    setDraftConfig((prev) => ({ ...prev, nameY: Number(e.target.value) }))
+                  }
                   className="mt-1 w-full accent-[#1E3A5F]"
                 />
               </div>
               <div>
                 <label className="flex justify-between text-[11px] font-medium text-slate-600">
                   <span>Ukuran Nama</span>
-                  <span className="font-mono tabular-nums">{config.nameFontSize}px</span>
+                  <span className="font-mono tabular-nums">{draftConfig.nameFontSize}px</span>
                 </label>
                 <input
                   type="range"
                   min={48}
                   max={160}
-                  value={config.nameFontSize}
-                  onChange={(e) => onChange({ ...config, nameFontSize: Number(e.target.value) })}
+                  value={draftConfig.nameFontSize}
+                  onChange={(e) =>
+                    setDraftConfig((prev) => ({ ...prev, nameFontSize: Number(e.target.value) }))
+                  }
                   className="mt-1 w-full accent-[#1E3A5F]"
                 />
               </div>
               <div>
                 <label className="flex justify-between text-[11px] font-medium text-slate-600">
                   <span>Posisi Instansi</span>
-                  <span className="font-mono tabular-nums">{config.institutionY}%</span>
+                  <span className="font-mono tabular-nums">{draftConfig.institutionY}%</span>
                 </label>
                 <input
                   type="range"
                   min={22}
                   max={88}
-                  value={config.institutionY}
-                  onChange={(e) => onChange({ ...config, institutionY: Number(e.target.value) })}
+                  value={draftConfig.institutionY}
+                  onChange={(e) =>
+                    setDraftConfig((prev) => ({ ...prev, institutionY: Number(e.target.value) }))
+                  }
                   className="mt-1 w-full accent-[#1E3A5F]"
                 />
               </div>
               <div>
                 <label className="flex justify-between text-[11px] font-medium text-slate-600">
                   <span>Posisi Predikat</span>
-                  <span className="font-mono tabular-nums">{config.detailY}%</span>
+                  <span className="font-mono tabular-nums">{draftConfig.detailY}%</span>
                 </label>
                 <input
                   type="range"
                   min={28}
                   max={92}
-                  value={config.detailY}
-                  onChange={(e) => onChange({ ...config, detailY: Number(e.target.value) })}
+                  value={draftConfig.detailY}
+                  onChange={(e) =>
+                    setDraftConfig((prev) => ({ ...prev, detailY: Number(e.target.value) }))
+                  }
                   className="mt-1 w-full accent-[#1E3A5F]"
                 />
               </div>
               <div>
                 <label className="flex justify-between text-[11px] font-medium text-slate-600">
                   <span>Posisi QR (X)</span>
-                  <span className="font-mono tabular-nums">{config.qrX}%</span>
+                  <span className="font-mono tabular-nums">{draftConfig.qrX}%</span>
                 </label>
                 <input
                   type="range"
                   min={4}
                   max={96}
-                  value={config.qrX}
-                  onChange={(e) => onChange({ ...config, qrX: Number(e.target.value) })}
+                  value={draftConfig.qrX}
+                  onChange={(e) =>
+                    setDraftConfig((prev) => ({ ...prev, qrX: Number(e.target.value) }))
+                  }
                   className="mt-1 w-full accent-[#1E3A5F]"
                 />
               </div>
               <div>
                 <label className="flex justify-between text-[11px] font-medium text-slate-600">
                   <span>Posisi QR (Y)</span>
-                  <span className="font-mono tabular-nums">{config.qrY}%</span>
+                  <span className="font-mono tabular-nums">{draftConfig.qrY}%</span>
                 </label>
                 <input
                   type="range"
                   min={6}
                   max={92}
-                  value={config.qrY}
-                  onChange={(e) => onChange({ ...config, qrY: Number(e.target.value) })}
+                  value={draftConfig.qrY}
+                  onChange={(e) =>
+                    setDraftConfig((prev) => ({ ...prev, qrY: Number(e.target.value) }))
+                  }
                   className="mt-1 w-full accent-[#1E3A5F]"
                 />
               </div>
               <div>
                 <label className="flex justify-between text-[11px] font-medium text-slate-600">
                   <span>Ukuran QR</span>
-                  <span className="font-mono tabular-nums">{config.qrSize}px</span>
+                  <span className="font-mono tabular-nums">{draftConfig.qrSize}px</span>
                 </label>
                 <input
                   type="range"
                   min={80}
                   max={300}
-                  value={config.qrSize}
-                  onChange={(e) => onChange({ ...config, qrSize: Number(e.target.value) })}
+                  value={draftConfig.qrSize}
+                  onChange={(e) =>
+                    setDraftConfig((prev) => ({ ...prev, qrSize: Number(e.target.value) }))
+                  }
                   className="mt-1 w-full accent-[#1E3A5F]"
                 />
               </div>
@@ -1034,11 +1479,13 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                 <div className="mt-1 flex items-center gap-2">
                   <input
                     type="color"
-                    value={config.nameColor}
-                    onChange={(e) => onChange({ ...config, nameColor: e.target.value })}
+                    value={draftConfig.nameColor}
+                    onChange={(e) =>
+                      setDraftConfig((prev) => ({ ...prev, nameColor: e.target.value }))
+                    }
                     className="h-8 w-10 cursor-pointer rounded border border-slate-300 bg-white p-0.5"
                   />
-                  <span className="font-mono text-xs text-slate-600">{config.nameColor}</span>
+                  <span className="font-mono text-xs text-slate-600">{draftConfig.nameColor}</span>
                 </div>
               </div>
             </div>
@@ -1047,8 +1494,10 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
               <label className="flex cursor-pointer items-center gap-2">
                 <input
                   type="checkbox"
-                  checked={config.showQrCode}
-                  onChange={(e) => onChange({ ...config, showQrCode: e.target.checked })}
+                  checked={draftConfig.showQrCode}
+                  onChange={(e) =>
+                    setDraftConfig((prev) => ({ ...prev, showQrCode: e.target.checked }))
+                  }
                   className="h-3.5 w-3.5 accent-[#1E3A5F]"
                 />
                 Tampilkan QR
@@ -1056,9 +1505,12 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
               <label className="flex cursor-pointer items-center gap-2">
                 <input
                   type="checkbox"
-                  checked={config.showCertificateNumber}
+                  checked={draftConfig.showCertificateNumber}
                   onChange={(e) =>
-                    onChange({ ...config, showCertificateNumber: e.target.checked })
+                    setDraftConfig((prev) => ({
+                      ...prev,
+                      showCertificateNumber: e.target.checked,
+                    }))
                   }
                   className="h-3.5 w-3.5 accent-[#1E3A5F]"
                 />
@@ -1067,8 +1519,10 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
               <label className="flex cursor-pointer items-center gap-2">
                 <input
                   type="checkbox"
-                  checked={config.showInstitution}
-                  onChange={(e) => onChange({ ...config, showInstitution: e.target.checked })}
+                  checked={draftConfig.showInstitution}
+                  onChange={(e) =>
+                    setDraftConfig((prev) => ({ ...prev, showInstitution: e.target.checked }))
+                  }
                   className="h-3.5 w-3.5 accent-[#1E3A5F]"
                 />
                 Asal instansi
@@ -1076,8 +1530,10 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
               <label className="flex cursor-pointer items-center gap-2">
                 <input
                   type="checkbox"
-                  checked={config.showAward}
-                  onChange={(e) => onChange({ ...config, showAward: e.target.checked })}
+                  checked={draftConfig.showAward}
+                  onChange={(e) =>
+                    setDraftConfig((prev) => ({ ...prev, showAward: e.target.checked }))
+                  }
                   className="h-3.5 w-3.5 accent-[#1E3A5F]"
                 />
                 Predikat / juara
@@ -1086,7 +1542,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
           </section>
 
           {/* Optional text fields when using built-in themes */}
-          {(config.theme !== 'custom' || config.showBuiltinTextOnCustom) && (
+          {(draftConfig.theme !== 'custom' || draftConfig.showBuiltinTextOnCustom) && (
             <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
               <h2 className="text-sm font-semibold text-slate-900">Teks &amp; Tanda Tangan</h2>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1094,8 +1550,10 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   <label className="block text-xs font-medium text-slate-700">Nama Acara</label>
                   <input
                     type="text"
-                    value={config.eventName}
-                    onChange={(e) => onChange({ ...config, eventName: e.target.value })}
+                    value={draftConfig.eventName}
+                    onChange={(e) =>
+                      setDraftConfig((prev) => ({ ...prev, eventName: e.target.value }))
+                    }
                     className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
                   />
                 </div>
@@ -1103,8 +1561,10 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   <label className="block text-xs font-medium text-slate-700">Penyelenggara</label>
                   <input
                     type="text"
-                    value={config.organizer}
-                    onChange={(e) => onChange({ ...config, organizer: e.target.value })}
+                    value={draftConfig.organizer}
+                    onChange={(e) =>
+                      setDraftConfig((prev) => ({ ...prev, organizer: e.target.value }))
+                    }
                     className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
                   />
                 </div>
@@ -1112,8 +1572,10 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   <label className="block text-xs font-medium text-slate-700">Judul</label>
                   <input
                     type="text"
-                    value={config.heading}
-                    onChange={(e) => onChange({ ...config, heading: e.target.value })}
+                    value={draftConfig.heading}
+                    onChange={(e) =>
+                      setDraftConfig((prev) => ({ ...prev, heading: e.target.value }))
+                    }
                     className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
                   />
                 </div>
@@ -1121,8 +1583,10 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   <label className="block text-xs font-medium text-slate-700">Subjudul</label>
                   <input
                     type="text"
-                    value={config.subtitle}
-                    onChange={(e) => onChange({ ...config, subtitle: e.target.value })}
+                    value={draftConfig.subtitle}
+                    onChange={(e) =>
+                      setDraftConfig((prev) => ({ ...prev, subtitle: e.target.value }))
+                    }
                     className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
                   />
                 </div>
@@ -1130,8 +1594,10 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   <label className="block text-xs font-medium text-slate-700">Kota &amp; Tanggal</label>
                   <input
                     type="text"
-                    value={config.cityAndDate}
-                    onChange={(e) => onChange({ ...config, cityAndDate: e.target.value })}
+                    value={draftConfig.cityAndDate}
+                    onChange={(e) =>
+                      setDraftConfig((prev) => ({ ...prev, cityAndDate: e.target.value }))
+                    }
                     className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
                   />
                 </div>
@@ -1139,8 +1605,10 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   <label className="block text-xs font-medium text-slate-700">Penandatangan 1</label>
                   <input
                     type="text"
-                    value={config.signatory1Name}
-                    onChange={(e) => onChange({ ...config, signatory1Name: e.target.value })}
+                    value={draftConfig.signatory1Name}
+                    onChange={(e) =>
+                      setDraftConfig((prev) => ({ ...prev, signatory1Name: e.target.value }))
+                    }
                     className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
                   />
                 </div>
@@ -1148,43 +1616,60 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   <label className="block text-xs font-medium text-slate-700">Jabatan 1</label>
                   <input
                     type="text"
-                    value={config.signatory1Title}
-                    onChange={(e) => onChange({ ...config, signatory1Title: e.target.value })}
+                    value={draftConfig.signatory1Title}
+                    onChange={(e) =>
+                      setDraftConfig((prev) => ({ ...prev, signatory1Title: e.target.value }))
+                    }
                     className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
                   />
                 </div>
               </div>
               <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
-                <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50">
-                  <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
-                  Logo
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={(e) => void handleUpload(e, 'logo')}
-                    className="sr-only"
-                  />
-                </label>
-                <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50">
-                  <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
-                  TTD 1
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={(e) => void handleUpload(e, 'signature1')}
-                    className="sr-only"
-                  />
-                </label>
-                <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50">
-                  <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
-                  TTD 2
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={(e) => void handleUpload(e, 'signature2')}
-                    className="sr-only"
-                  />
-                </label>
+                {(
+                  [
+                    { id: 'logo' as const, label: 'Logo', value: draftConfig.logoDataUrl, dirty: certDirtyLogo },
+                    { id: 'signature1' as const, label: 'TTD 1', value: draftConfig.signature1DataUrl, dirty: certDirtySig1 },
+                    { id: 'signature2' as const, label: 'TTD 2', value: draftConfig.signature2DataUrl, dirty: certDirtySig2 },
+                  ]
+                ).map((item) => (
+                  <div key={item.id} className="inline-flex items-center gap-1">
+                    <label
+                      className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap ${
+                        item.dirty
+                          ? 'border-amber-300 bg-amber-50 text-amber-900'
+                          : item.value
+                            ? 'border-sky-200 bg-sky-50 text-sky-800'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {processingKey === item.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      {item.label}
+                      {item.dirty ? ' *' : ''}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={(e) => void handleStageUpload(e, item.id)}
+                        disabled={isBusy}
+                        className="sr-only"
+                      />
+                    </label>
+                    {item.value && isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => handleStageRemoveAsset(item.id)}
+                        disabled={isBusy}
+                        aria-label={`Hapus ${item.label}`}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-red-50 hover:text-red-700"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
             </section>
           )}
@@ -1192,7 +1677,11 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
 
         <div className="space-y-6 xl:col-span-7">
           {/* Certificate FRONT preview card */}
-          <section className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5">
+          <section
+            className={`flex flex-col justify-between gap-4 rounded-xl border bg-white p-5 transition-colors ${
+              certDirtyFront ? 'border-amber-300' : 'border-slate-200'
+            }`}
+          >
             <div>
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -1201,20 +1690,29 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-500">
                     Pratinjau: {sample.name}
-                    {config.showCertificateNumber
+                    {draftConfig.showCertificateNumber
                       ? ` · No: ${sample.certificateNumber || sample.barcode}`
                       : ''}
                   </p>
                 </div>
-                <span
-                  className={`rounded-md px-2 py-1 text-[11px] font-semibold ${
-                    config.theme === 'custom' && config.customBgDataUrl
-                      ? 'bg-sky-50 text-sky-700'
-                      : 'bg-emerald-50 text-emerald-700'
-                  }`}
-                >
-                  {config.theme === 'custom' && config.customBgDataUrl ? 'Kustom' : 'Bawaan'}
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {certDirtyFront && (
+                    <span className="rounded-md bg-amber-100 px-2 py-1 text-[11px] font-semibold text-amber-900">
+                      {certDirtyFront === 'delete' ? 'Reset belum disimpan' : 'Belum disimpan'}
+                    </span>
+                  )}
+                  <span
+                    className={`rounded-md px-2 py-1 text-[11px] font-semibold ${
+                      draftConfig.theme === 'custom' && draftConfig.customBgDataUrl
+                        ? 'bg-sky-50 text-sky-700'
+                        : 'bg-emerald-50 text-emerald-700'
+                    }`}
+                  >
+                    {draftConfig.theme === 'custom' && draftConfig.customBgDataUrl
+                      ? 'Kustom'
+                      : 'Bawaan'}
+                  </span>
+                </div>
               </div>
 
               <div
@@ -1235,35 +1733,61 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
             <div className="flex flex-wrap items-center gap-2 pt-1">
               {isAdmin && (
                 <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-[#7D0606] px-3.5 text-xs font-semibold text-white hover:bg-[#5C0404] whitespace-nowrap">
-                  {uploadingKey === 'templateBg' ? (
+                  {processingKey === 'templateBg' ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                   ) : (
                     <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
-                  {config.customBgDataUrl ? 'Ganti Tampak Depan' : 'Upload Tampak Depan'}
+                  {draftConfig.customBgDataUrl ? 'Ganti Tampak Depan' : 'Upload Tampak Depan'}
                   <input
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
-                    onChange={(e) => void handleUpload(e, 'templateBg')}
-                    disabled={uploadingKey !== null}
+                    onChange={(e) => void handleStageUpload(e, 'templateBg')}
+                    disabled={isBusy}
                     className="sr-only"
                   />
                 </label>
               )}
+              {isAdmin && certDirtyFront && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveSingleAsset('templateBg')}
+                    disabled={isBusy}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3.5 text-xs font-semibold text-white hover:bg-[#162C49] whitespace-nowrap"
+                  >
+                    {savingTarget === 'templateBg' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    {savingTarget === 'templateBg' ? 'Menyimpan...' : 'Simpan Depan'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRevertAsset('templateBg')}
+                    disabled={isBusy}
+                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Batal
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={handleDownloadCertFront}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 Unduh
               </button>
-              {config.customBgDataUrl && isAdmin && (
+              {draftConfig.customBgDataUrl && isAdmin && (
                 <button
                   type="button"
-                  onClick={() => void handleRemoveAsset('templateBg')}
-                  disabled={uploadingKey !== null}
-                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-red-700 hover:bg-red-50"
+                  onClick={() => handleStageRemoveAsset('templateBg')}
+                  disabled={isBusy}
+                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-red-700 hover:bg-red-50 whitespace-nowrap"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   Pakai Bawaan
@@ -1273,7 +1797,11 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
           </section>
 
           {/* Certificate BACK preview & uploader card (identical workflow to Member Card Back) */}
-          <section className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5">
+          <section
+            className={`flex flex-col justify-between gap-4 rounded-xl border bg-white p-5 transition-colors ${
+              certDirtyBack ? 'border-amber-300' : 'border-slate-200'
+            }`}
+          >
             <div>
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -1285,18 +1813,25 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                     {previewOrientation === 'portrait' ? 'A4 potret' : 'A4 lanskap'}).
                   </p>
                 </div>
-                <span
-                  className={`rounded-md px-2 py-1 text-[11px] font-semibold ${
-                    config.customBgBackDataUrl
-                      ? 'bg-sky-50 text-sky-700'
-                      : 'bg-slate-100 text-slate-600'
-                  }`}
-                >
-                  {config.customBgBackDataUrl ? 'Aktif' : 'Belum diunggah'}
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {certDirtyBack && (
+                    <span className="rounded-md bg-amber-100 px-2 py-1 text-[11px] font-semibold text-amber-900">
+                      {certDirtyBack === 'delete' ? 'Hapus belum disimpan' : 'Belum disimpan'}
+                    </span>
+                  )}
+                  <span
+                    className={`rounded-md px-2 py-1 text-[11px] font-semibold ${
+                      draftConfig.customBgBackDataUrl
+                        ? 'bg-sky-50 text-sky-700'
+                        : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {draftConfig.customBgBackDataUrl ? 'Aktif' : 'Belum diunggah'}
+                  </span>
+                </div>
               </div>
 
-              {config.customBgBackDataUrl ? (
+              {draftConfig.customBgBackDataUrl ? (
                 <div
                   className={`overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shadow-sm ${
                     previewOrientation === 'portrait' ? 'mx-auto max-w-[520px]' : ''
@@ -1331,37 +1866,63 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
             <div className="flex flex-wrap items-center gap-2 pt-1">
               {isAdmin && (
                 <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-[#1E3A5F] px-3.5 text-xs font-semibold text-white hover:bg-[#162C49] whitespace-nowrap">
-                  {uploadingKey === 'templateBgBack' ? (
+                  {processingKey === 'templateBgBack' ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                   ) : (
                     <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
-                  {config.customBgBackDataUrl
+                  {draftConfig.customBgBackDataUrl
                     ? 'Ganti Tampak Belakang'
                     : 'Upload Tampak Belakang'}
                   <input
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
-                    onChange={(e) => void handleUpload(e, 'templateBgBack')}
-                    disabled={uploadingKey !== null}
+                    onChange={(e) => void handleStageUpload(e, 'templateBgBack')}
+                    disabled={isBusy}
                     className="sr-only"
                   />
                 </label>
               )}
+              {isAdmin && certDirtyBack && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveSingleAsset('templateBgBack')}
+                    disabled={isBusy}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#7D0606] px-3.5 text-xs font-semibold text-white hover:bg-[#5C0404] whitespace-nowrap"
+                  >
+                    {savingTarget === 'templateBgBack' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    {savingTarget === 'templateBgBack' ? 'Menyimpan...' : 'Simpan Belakang'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRevertAsset('templateBgBack')}
+                    disabled={isBusy}
+                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Batal
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={handleDownloadCertBack}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 Unduh
               </button>
-              {config.customBgBackDataUrl && isAdmin && (
+              {draftConfig.customBgBackDataUrl && isAdmin && (
                 <button
                   type="button"
-                  onClick={() => void handleRemoveAsset('templateBgBack')}
-                  disabled={uploadingKey !== null}
-                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-red-700 hover:bg-red-50"
+                  onClick={() => handleStageRemoveAsset('templateBgBack')}
+                  disabled={isBusy}
+                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-red-700 hover:bg-red-50 whitespace-nowrap"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   Hapus
