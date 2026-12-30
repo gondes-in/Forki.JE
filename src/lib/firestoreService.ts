@@ -156,6 +156,93 @@ function mapMemberDoc(id: string, data: Record<string, unknown>): MemberDoc {
 }
 
 let supabaseCertMissingTtlDetected = false;
+const LOCAL_CERT_TTL_CACHE_KEY = 'forki_cert_ttl_local_cache_v1';
+
+interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+function getSafeLocalStorage(override?: StorageLike | null): StorageLike | null {
+  if (override !== undefined) return override;
+  try {
+    return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function readLocalCertTtlMap(storage?: StorageLike | null): Record<string, string> {
+  const store = getSafeLocalStorage(storage);
+  if (!store) return {};
+  try {
+    const raw = store.getItem(LOCAL_CERT_TTL_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === 'string' && v.trim()) {
+        out[k] = v.trim().slice(0, 160);
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveLocalCertTtlEntries(
+  entries: Array<{ barcodeKey: string; ttl?: string | null }>,
+  storage?: StorageLike | null
+): void {
+  const store = getSafeLocalStorage(storage);
+  if (!store || entries.length === 0) return;
+  const current = readLocalCertTtlMap(store);
+  let changed = false;
+  for (const item of entries) {
+    const key = String(item.barcodeKey || '').trim();
+    const ttl = String(item.ttl || '').trim().slice(0, 160);
+    if (!key) continue;
+    if (ttl) {
+      if (current[key] !== ttl) {
+        current[key] = ttl;
+        changed = true;
+      }
+    }
+  }
+  if (!changed) return;
+  try {
+    // Keep cache bounded cleanly to prevent exceeding localStorage quota
+    const keys = Object.keys(current);
+    const trimmed =
+      keys.length > 5000
+        ? Object.fromEntries(keys.slice(keys.length - 5000).map((k) => [k, current[k]]))
+        : current;
+    store.setItem(LOCAL_CERT_TTL_CACHE_KEY, JSON.stringify(trimmed));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function removeLocalCertTtlKeys(keys: string[], storage?: StorageLike | null): void {
+  const store = getSafeLocalStorage(storage);
+  if (!store || keys.length === 0) return;
+  const current = readLocalCertTtlMap(store);
+  let changed = false;
+  for (const k of keys) {
+    if (k in current) {
+      delete current[k];
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  try {
+    store.setItem(LOCAL_CERT_TTL_CACHE_KEY, JSON.stringify(current));
+  } catch {
+    // ignore
+  }
+}
 
 function recordSupabaseCertTtlPresence(row: Record<string, unknown> | null | undefined): void {
   if (!row || typeof row !== 'object') return;
@@ -184,13 +271,15 @@ function mapParticipantDoc(id: string, data: Record<string, unknown>): Participa
   const printQueueStatus: PrintQueueStatus =
     rawQueueStatus === 'waiting' || rawQueueStatus === 'printed' ? rawQueueStatus : 'none';
   const rawTtl = data.ttl ?? data.TTL ?? data.tempatTanggalLahir ?? '';
+  const serverTtl = String(rawTtl || '').trim();
+  const effectiveTtl = serverTtl || readLocalCertTtlMap()[id] || '';
   return {
     barcodeKey: id,
     eventId: String(data.eventId || ''),
     barcode: String(data.barcode || id),
     name: String(data.name || 'Tanpa Nama'),
     nameLower: String(data.nameLower || '').toLowerCase(),
-    ttl: String(rawTtl || '').trim(),
+    ttl: effectiveTtl,
     institution: String(data.institution || ''),
     category: String(data.category || ''),
     award: String(data.award || ''),
@@ -1470,6 +1559,11 @@ export async function upsertParticipantDoc(
       p_payload: normalizedPayload,
     });
     if (row) recordSupabaseCertTtlPresence(row);
+    if (normalizedPayload.ttl) {
+      saveLocalCertTtlEntries([{ barcodeKey: effectiveKey, ttl: normalizedPayload.ttl }]);
+    } else {
+      removeLocalCertTtlKeys([effectiveKey]);
+    }
     const mapped = mapParticipantDoc(String(row?.barcodeKey || effectiveKey), row || normalizedPayload);
     return !mapped.ttl && normalizedPayload.ttl ? { ...mapped, ttl: normalizedPayload.ttl } : mapped;
   }
@@ -1720,6 +1814,12 @@ export async function importParticipantsBatch(
         }
         throw err;
       }
+      saveLocalCertTtlEntries(
+        chunk.filter((item) => Boolean(item.ttl)).map((item) => ({
+          barcodeKey: item.barcodeKey,
+          ttl: item.ttl,
+        }))
+      );
       imported += Number(res?.imported || chunk.length);
       skipped += Number(res?.skipped || 0);
       lastTotal = Number(res?.totalParticipants || lastTotal);
@@ -1827,9 +1927,9 @@ export async function fetchAllParticipants(
     });
     all.push(...page.items);
     onProgress?.(all.length);
-    if (!page.hasMore) break;
+    if (!page.hasMore || page.items.length === 0) break;
     if (isSupabaseMode()) {
-      offset += BATCH;
+      offset += page.items.length;
     } else if (page.lastCursor) {
       cursor = page.lastCursor;
     } else {

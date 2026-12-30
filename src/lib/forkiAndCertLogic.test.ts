@@ -25,6 +25,8 @@ import { buildCertificatesXlsxBytes } from './xlsxExporter';
 import { buildForkiRecapSummary } from './forkiReportSummary';
 import { computeQrLogoLayout, generateQrWithLogoDataUrl } from './qrWithLogo';
 import { buildBatchCertificatesPdfFilename } from './certificateRenderer';
+import { matrixToSpreadsheetRows, parseDelimitedText } from './spreadsheetParser';
+import { readLocalCertTtlMap, saveLocalCertTtlEntries } from './firestoreService';
 import type { ForkiMember, Participant } from '../types';
 
 test('parseForkiValidUntilDate parses Indonesian, numeric, and Month-Year formats', () => {
@@ -538,5 +540,103 @@ test('mapCertificateSpreadsheetRow reads multi-line, abbreviated, and split Indo
     buildMemberTtlMap([{ name: 'AIRIN RAMADHANI', ttl: 'PATI, 22 JUNI 2017' }])
   );
   assert.equal(zeroWidthEnriched.ttl, 'PATI, 22 JUNI 2017');
+
+  const tempatLahirSlashTgl = mapCertificateSpreadsheetRow({
+    'Nomor Ijazah': '109/JPR/2026',
+    Nama: 'ATLET SLASH',
+    'Tempat Lahir / Tanggal Lahir': 'KUDUS, 11 APRIL 2012',
+  });
+  assert.equal(tempatLahirSlashTgl?.ttl, 'KUDUS, 11 APRIL 2012');
+
+  const kotaSerialInTanggalLahir = mapCertificateSpreadsheetRow({
+    'Nomor Ijazah': '110/JPR/2026',
+    Nama: 'ATLET KOTA SERIAL',
+    'Tanggal Lahir': 'TEGAL, 41774',
+  });
+  assert.equal(kotaSerialInTanggalLahir?.ttl, 'TEGAL, 15 Mei 2014');
 });
+
+test('matrixToSpreadsheetRows skips multi-cell title banner rows and detects real certificate header row with TTL', () => {
+  const matrix: string[][] = [
+    ['DAFTAR PESERTA UJIAN KENAIKAN TINGKAT SHINDOKA', '', '', '', '8 NOVEMBER 2026'],
+    ['PANITIA PENGKAB FORKI JEPARA', '', 'PERIODE XII'],
+    [
+      'No',
+      'Nomor Ijazah',
+      'Nama',
+      'Tempat Tanggal Lahir',
+      'Alamat',
+      'Pengcab',
+      'Sabuk',
+      'Kyu',
+    ],
+    [
+      '1',
+      '77 /071126-JPR/SHINDOKA-JTG/XII/26',
+      'AIRIN RAMADHANI WIJAYANTO PUTRI',
+      'PATI, 22 JUNI 2017',
+      'DS. GELANG, KEC. KELING, KAB. JEPARA',
+      'SHINDOKA',
+      'HIJAU',
+      '6',
+    ],
+  ];
+
+  const rows = matrixToSpreadsheetRows(matrix);
+  assert.equal(rows.length, 1);
+  const mapped = mapCertificateSpreadsheetRow(rows[0]);
+  assert.ok(mapped);
+  assert.equal(mapped.name, 'AIRIN RAMADHANI WIJAYANTO PUTRI');
+  assert.equal(mapped.ttl, 'PATI, 22 JUNI 2017');
+  assert.equal(mapped.certificateNumber, '77 /071126-JPR/SHINDOKA-JTG/XII/26');
+});
+
+test('saveLocalCertTtlEntries and readLocalCertTtlMap persist temporary TTL entries cleanly', () => {
+  const backing = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => backing.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      backing.set(k, v);
+    },
+  };
+
+  saveLocalCertTtlEntries(
+    [
+      { barcodeKey: '77_JPR', ttl: 'PATI, 22 JUNI 2017' },
+      { barcodeKey: '88_TGL', ttl: '  ' },
+    ],
+    mockStorage
+  );
+
+  const map = readLocalCertTtlMap(mockStorage);
+  assert.equal(map['77_JPR'], 'PATI, 22 JUNI 2017');
+  assert.equal('88_TGL' in map, false);
+});
+
+test('parseDelimitedText skips top title banner rows in CSV and semicolon-delimited files', () => {
+  const csvWithBanner = [
+    'DATA PESERTA UJIAN FORKI 2026,REKAPITULASI',
+    'No,No Ijazah,Nama,Tempat Tanggal Lahir,Sabuk,Kyu,Pengcab',
+    '1,002/FJ/2026,JIHAN ZULFIA,"TEGAL, 15 MEI 2014",HIJAU,5,TEGAL',
+  ].join('\n');
+
+  const csvRows = parseDelimitedText(csvWithBanner);
+  assert.equal(csvRows.length, 1);
+  const mappedCsv = mapCertificateSpreadsheetRow(csvRows[0]);
+  assert.equal(mappedCsv?.name, 'JIHAN ZULFIA');
+  assert.equal(mappedCsv?.ttl, 'TEGAL, 15 MEI 2014');
+
+  const semiWithBanner = [
+    'DAFTAR PESERTA',
+    'No;Nomor Ijazah;Nama;Tempat / Tanggal Lahir;Pengcab',
+    '1;003/FJ/2026;BUDI SANTOSO;JEPARA, 10 MARET 2015;JEPARA',
+  ].join('\n');
+
+  const semiRows = parseDelimitedText(semiWithBanner);
+  assert.equal(semiRows.length, 1);
+  const mappedSemi = mapCertificateSpreadsheetRow(semiRows[0]);
+  assert.equal(mappedSemi?.name, 'BUDI SANTOSO');
+  assert.equal(mappedSemi?.ttl, 'JEPARA, 10 MARET 2015');
+});
+
 

@@ -192,7 +192,7 @@ function formatExcelDateIfSerial(raw: string): string {
  * Normalizes a TTL cell value (e.g. "42908", "Tegal, 41774", "PATI, 2017-06-22", or "2014-05-15")
  * while keeping normal text like "JEPARA, 14 JUNI 2011" untouched.
  */
-function normalizeTtlValue(raw: string): string {
+export function normalizeTtlValue(raw: string): string {
   const cleaned = cleanCell(raw, 160);
   if (!cleaned) return '';
 
@@ -304,8 +304,12 @@ export function mapCertificateSpreadsheetRow(
   const combinedTtl = normalizeTtlValue(
     pickFullFirst([
       'tempattanggallahir',
+      'tempatlahirtanggallahir',
+      'tempatlahirtgllahir',
       'tempatdantanggallahir',
       'tempattgllahir',
+      'tempattglahir',
+      'tempattanggallhr',
       'tempatdantgllahir',
       'tempattgllhr',
       'tmpttanggallahir',
@@ -316,6 +320,8 @@ export function mapCertificateSpreadsheetRow(
       'tpttanggallahir',
       'tpttgllahir',
       'tpttgllhr',
+      'kotatanggallahir',
+      'kotatgllahir',
       'tempattgl',
       'ttgl',
       'ttl',
@@ -324,7 +330,7 @@ export function mapCertificateSpreadsheetRow(
       'dateandplaceofbirth',
     ])
   );
-  const splitBirthDate = formatExcelDateIfSerial(
+  const splitBirthDate = normalizeTtlValue(
     pickFullFirst(
       [
         'tanggallahir',

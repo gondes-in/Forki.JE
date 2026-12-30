@@ -602,7 +602,7 @@ export function buildForkiTemplateXlsx(): Uint8Array {
 export async function fetchAllForkiMembers(maxDocs = 10000): Promise<ForkiMember[]> {
   if (isSupabaseMode()) {
     const token = requireSupabaseAdminToken();
-    const PAGE_CHUNK = 2000;
+    const PAGE_CHUNK = 500;
     const allRows: Array<Record<string, unknown>> = [];
     let offset = 0;
 
@@ -617,8 +617,9 @@ export async function fetchAllForkiMembers(maxDocs = 10000): Promise<ForkiMember
       });
       const batch = rows || [];
       allRows.push(...batch);
-      if (batch.length < limitChunk) break;
-      offset += limitChunk;
+      if (batch.length === 0) break;
+      if (batch.length < limitChunk && batch.length % 100 !== 0) break;
+      offset += batch.length;
     }
 
     return sortByNoUrut(allRows.map((r) => mapForkiMemberDoc(String(r.memberKey || ''), r)));

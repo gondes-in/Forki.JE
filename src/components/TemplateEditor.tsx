@@ -370,13 +370,15 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
     () => ({
       ...baseSample,
       name: previewName.trim() || baseSample.name || PLACEHOLDER_PREVIEW.name,
-      ttl: previewTtl.trim() || baseSample.ttl || PLACEHOLDER_PREVIEW.ttl,
+      ttl:
+        previewTtl.trim() ||
+        (previewParticipant ? baseSample.ttl || '' : PLACEHOLDER_PREVIEW.ttl),
       certificateNumber:
         previewCertNumber.trim() ||
         baseSample.certificateNumber ||
         PLACEHOLDER_PREVIEW.certificateNumber,
     }),
-    [baseSample, previewName, previewCertNumber, previewTtl]
+    [previewParticipant, baseSample, previewName, previewCertNumber, previewTtl]
   );
 
   useEffect(() => {
@@ -1582,7 +1584,11 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   type="text"
                   value={previewTtl}
                   onChange={(e) => setPreviewTtl(e.target.value)}
-                  placeholder={baseSample.ttl || PLACEHOLDER_PREVIEW.ttl}
+                  placeholder={
+                    previewParticipant
+                      ? baseSample.ttl || 'Kosong (isi untuk menguji tampilan TTL)'
+                      : PLACEHOLDER_PREVIEW.ttl
+                  }
                   className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
                 />
               </div>
@@ -1986,6 +1992,11 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                     {draftConfig.showCertificateNumber
                       ? ` · No: ${sample.certificateNumber || sample.barcode}`
                       : ''}
+                    {sample.ttl
+                      ? ` · TTL: ${sample.ttl}`
+                      : previewParticipant
+                        ? ' · TTL belum terisi'
+                        : ''}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">

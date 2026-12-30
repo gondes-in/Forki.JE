@@ -229,11 +229,86 @@ function parseWorksheetXmlToMatrix(xml: string, sharedStrings: string[]): string
   return matrix;
 }
 
+const HEADER_HINT_TOKENS = [
+  'nama',
+  'ijazah',
+  'sertifikat',
+  'piagam',
+  'ttl',
+  'lahir',
+  'tempat',
+  'tanggal',
+  'tgl',
+  'pengcab',
+  'perguruan',
+  'alamat',
+  'sabuk',
+  'kyu',
+  'barcode',
+  'kode',
+  'registrasi',
+  'regestrasi',
+  'member',
+  'instansi',
+  'dikeluarkan',
+  'predikat',
+  'juara',
+  'kategori',
+  'event',
+  'name',
+  'birth',
+];
+
+function scoreHeaderRowCandidate(row: string[]): number {
+  const nonEmpty = row.map((c) => c.trim()).filter(Boolean);
+  if (nonEmpty.length < 2) return -1;
+
+  let keywordHits = 0;
+  let hasIdentityHeader = false;
+  for (const cell of nonEmpty) {
+    if (cell.length > 60) continue;
+    const lower = cell.toLowerCase().replace(/[\r\n]+/g, ' ').trim();
+    if (
+      /^no\.?$/i.test(lower) ||
+      /^nomor\b/i.test(lower) ||
+      HEADER_HINT_TOKENS.some((tok) => lower.includes(tok))
+    ) {
+      keywordHits += 1;
+    }
+    if (
+      lower.includes('nama') ||
+      lower.includes('name') ||
+      lower.includes('ijazah') ||
+      lower.includes('sertifikat') ||
+      lower.includes('registrasi') ||
+      lower.includes('regestrasi')
+    ) {
+      hasIdentityHeader = true;
+    }
+  }
+
+  return (
+    nonEmpty.length * 2 +
+    keywordHits * 5 +
+    (hasIdentityHeader ? 8 : 0) +
+    (nonEmpty.length >= 4 ? 4 : 0)
+  );
+}
+
 export function matrixToSpreadsheetRows(matrix: string[][]): SpreadsheetRow[] {
   if (matrix.length < 2) return [];
-  const headerIdx = matrix.findIndex(
-    (row) => row.filter((cell) => cell.trim() !== '').length >= 2
-  );
+
+  const scanLimit = Math.min(matrix.length - 1, 20);
+  let headerIdx = -1;
+  let bestScore = -1;
+  for (let i = 0; i < scanLimit; i += 1) {
+    const score = scoreHeaderRowCandidate(matrix[i]);
+    if (score > bestScore) {
+      bestScore = score;
+      headerIdx = i;
+    }
+  }
+
   if (headerIdx < 0 || headerIdx + 1 >= matrix.length) return [];
 
   const headers = matrix[headerIdx].map((h, idx) => h.trim() || `COL_${idx + 1}`);
@@ -249,6 +324,16 @@ export function matrixToSpreadsheetRows(matrix: string[][]): SpreadsheetRow[] {
     rows.push(obj);
   }
   return rows;
+}
+
+function findZipEntryIgnoreCase(entries: Map<string, ZipEntry>, targetPath: string): ZipEntry | undefined {
+  const exact = entries.get(targetPath);
+  if (exact) return exact;
+  const lower = targetPath.toLowerCase();
+  for (const [k, v] of entries.entries()) {
+    if (k.toLowerCase() === lower) return v;
+  }
+  return undefined;
 }
 
 /**
@@ -267,14 +352,14 @@ export async function parseXlsxBuffer(buffer: ArrayBuffer | Uint8Array): Promise
   const entries = parseZipCentralDirectory(bytes);
   let sharedStrings: string[] = [];
 
-  const ssEntry = entries.get('xl/sharedStrings.xml');
+  const ssEntry = findZipEntryIgnoreCase(entries, 'xl/sharedStrings.xml');
   if (ssEntry) {
     const ssXml = await readZipEntryText(bytes, ssEntry);
     sharedStrings = parseSharedStringsXml(ssXml);
   }
 
   // Locate first worksheet (prefer sheet1.xml, otherwise first xl/worksheets/sheet*.xml)
-  let sheetEntry = entries.get('xl/worksheets/sheet1.xml');
+  let sheetEntry = findZipEntryIgnoreCase(entries, 'xl/worksheets/sheet1.xml');
   if (!sheetEntry) {
     const sheetNames = [...entries.keys()]
       .filter((n) => /^xl\/worksheets\/[^/]+\.xml$/i.test(n))
@@ -297,26 +382,23 @@ export async function parseXlsxBuffer(buffer: ArrayBuffer | Uint8Array): Promise
  */
 export function parseDelimitedText(rawText: string): SpreadsheetRow[] {
   const cleaned = rawText.replace(/^\ufeff/, '');
-  const firstLine = cleaned.split(/\r?\n/)[0] || '';
-  const delimiter = firstLine.includes('\t')
+  const sampleLines = cleaned.split(/\r?\n/).slice(0, 10).join('\n');
+  const delimiter = sampleLines.includes('\t')
     ? '\t'
-    : firstLine.includes(';') && !firstLine.includes(',')
+    : sampleLines.includes(';') && !sampleLines.includes(',')
       ? ';'
       : '';
 
-  const parsed = Papa.parse<Record<string, unknown>>(cleaned, {
-    header: true,
+  const parsed = Papa.parse<string[]>(cleaned, {
+    header: false,
     skipEmptyLines: 'greedy',
     delimiter,
   });
 
-  return parsed.data.map((row) => {
-    const out: SpreadsheetRow = {};
-    for (const [k, v] of Object.entries(row)) {
-      out[k] = String(v ?? '').trim();
-    }
-    return out;
-  });
+  const matrix = (parsed.data || []).map((row) =>
+    Array.isArray(row) ? row.map((cell) => String(cell ?? '').trim()) : []
+  );
+  return matrixToSpreadsheetRows(matrix);
 }
 
 /**

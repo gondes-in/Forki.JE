@@ -1065,11 +1065,31 @@ function MainApp() {
   );
 
   useEffect(() => {
-    if (!activeEvent?.eventId || activeTab !== 'participants') return;
-    if (isSearchActiveRef.current) return;
-    setCursorStack([null]);
-    void loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize);
-  }, [activeEvent?.eventId, activeTab, tableFilter, tablePageSize, loadPage]);
+    if (!activeEvent?.eventId) return;
+    if (activeTab === 'participants') {
+      if (isSearchActiveRef.current) return;
+      setCursorStack([null]);
+      void loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize);
+    } else if (
+      activeTab === 'template' &&
+      templateSubTab === 'certificate' &&
+      tableItems.length === 0 &&
+      allCertificates.length === 0 &&
+      !isLoadingTable
+    ) {
+      void loadPage(activeEvent.eventId, 'all', null, 1, tablePageSize);
+    }
+  }, [
+    activeEvent?.eventId,
+    activeTab,
+    templateSubTab,
+    tableFilter,
+    tablePageSize,
+    tableItems.length,
+    allCertificates.length,
+    isLoadingTable,
+    loadPage,
+  ]);
 
   const refreshOfficers = useCallback(async () => {
     if (isSupabaseMode() || !activeEvent?.eventId || currentMember?.role !== 'admin') return;
@@ -2246,7 +2266,12 @@ function MainApp() {
                 activeView={templateSubTab}
                 config={certConfig}
                 memberCardTemplates={memberCardTemplates}
-                previewParticipant={enrichedActiveParticipant || enrichedTableItems[0] || null}
+                previewParticipant={
+                  enrichedActiveParticipant ||
+                  enrichedTableItems[0] ||
+                  enrichedAllCertificates[0] ||
+                  null
+                }
                 isAdmin={isAdmin}
                 isLoadingTemplates={isLoadingTemplates}
                 onOpenCardEditor={() => setActiveTab('member-input')}

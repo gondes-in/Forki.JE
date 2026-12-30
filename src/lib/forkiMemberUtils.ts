@@ -578,14 +578,26 @@ export function mapForkiCsvRow(
   ]);
   const photoUrl = normalizeForkiPhotoUrl(rawPhotoUrl);
 
+  const combinedMemberTtl = pick([
+    'tempattanggallahir',
+    'tempatlahirtanggallahir',
+    'tempatlahirtgllahir',
+    'tempatdantanggallahir',
+    'tempattgllahir',
+    'tmpttgllahir',
+    'ttl',
+    'birth',
+  ]);
+  const splitMemberPlace = pick(['tempatlahir', 'kotalahir', 'tempatkelahiran']);
+  const splitMemberDate = pick(['tanggallahir', 'tgllahir', 'tglkelahiran', 'dob']);
+  const rawMemberTtl =
+    combinedMemberTtl || [splitMemberPlace, splitMemberDate].filter(Boolean).join(', ');
+
   return {
     noUrut: normalizeNoUrut(noUrutRaw, rowIndex + 1),
     memberId: normalizeForkiMemberDisplayId(memberId),
     name: cleanTextSpaces(name, FORKI_MAX_NAME_LEN).toUpperCase(),
-    ttl: cleanTextSpaces(
-      pick(['tempattanggallahir', 'ttl', 'tgllahir', 'birth', 'tempatlahir']),
-      FORKI_MAX_TTL_LEN
-    ),
+    ttl: cleanTextSpaces(rawMemberTtl, FORKI_MAX_TTL_LEN),
     address: cleanTextSpaces(pick(['alamat', 'address', 'domisili']), FORKI_MAX_ADDRESS_LEN),
     perguruan: cleanTextSpaces(
       pick(['perguruan', 'dojo', 'aliran', 'klub', 'instansi']),

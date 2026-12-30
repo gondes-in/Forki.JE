@@ -3,8 +3,10 @@ import {
   AlertCircle,
   Award,
   Building2,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Download,
   Eye,
   FileDown,
@@ -42,6 +44,8 @@ import {
   mapCertificateSpreadsheetRow,
   resolveCertificateBarcodeValue,
 } from '../lib/certificateUtils';
+import { isSupabaseMode } from '../lib/firebase';
+import { isSupabaseCertSchemaMissingTtl } from '../lib/firestoreService';
 import { matchesParticipantSearch, paginateArray } from '../lib/listPagination';
 import { parseSpreadsheetFile } from '../lib/spreadsheetParser';
 import { buildCertificatesXlsxBytes, triggerXlsxDownload } from '../lib/xlsxExporter';
@@ -163,6 +167,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [driveOpen, setDriveOpen] = useState(false);
+  const [copiedSchemaSql, setCopiedSchemaSql] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const tableSectionRef = useRef<HTMLDivElement | null>(null);
 
@@ -220,15 +225,24 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
     }
   }, [summary.perguruanDetails, summary.regionDetails, selectedPerguruan, selectedRegion]);
 
+  const resolvedPreviewParticipant = useMemo(() => {
+    if (!previewParticipant) return null;
+    const ctx = summary.contextByKey.get(previewParticipant.barcodeKey);
+    const resolvedTtl = (previewParticipant.ttl || ctx?.ttl || '').trim();
+    return resolvedTtl && resolvedTtl !== previewParticipant.ttl
+      ? { ...previewParticipant, ttl: resolvedTtl }
+      : previewParticipant;
+  }, [previewParticipant, summary.contextByKey]);
+
   useEffect(() => {
-    if (!previewParticipant) {
+    if (!resolvedPreviewParticipant) {
       setPreviewDataUrl(null);
       return;
     }
     let cancelled = false;
     setLoadingPreview(true);
     const canvas = document.createElement('canvas');
-    void renderCertificateToCanvas(canvas, certConfig, previewParticipant)
+    void renderCertificateToCanvas(canvas, certConfig, resolvedPreviewParticipant)
       .then((orientation) => {
         if (cancelled) return;
         setPreviewOrientation(orientation);
@@ -240,7 +254,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [previewParticipant, certConfig]);
+  }, [resolvedPreviewParticipant, certConfig]);
 
   const openCreateModal = () => {
     setEditingParticipant(null);
@@ -305,11 +319,11 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   };
 
   const handlePreviewDownloadPdf = async () => {
-    if (!previewParticipant) return;
+    if (!resolvedPreviewParticipant) return;
     setDownloadingSinglePdf(true);
     try {
-      await downloadCertificatePdf(certConfig, previewParticipant);
-      onStatusMessage?.(`PDF sertifikat "${previewParticipant.name}" berhasil diunduh.`);
+      await downloadCertificatePdf(certConfig, resolvedPreviewParticipant);
+      onStatusMessage?.(`PDF sertifikat "${resolvedPreviewParticipant.name}" berhasil diunduh.`);
     } finally {
       setDownloadingSinglePdf(false);
     }
@@ -632,6 +646,65 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                 Unduh PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt
               </a>
             )}
+          </div>
+        </div>
+      )}
+
+      {isAdmin && isSupabaseMode() && isSupabaseCertSchemaMissingTtl() && (
+        <div
+          role="alert"
+          data-testid="supabase-missing-ttl-alert"
+          className="flex flex-wrap items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3.5 text-xs text-amber-950"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+          <div className="min-w-0 flex-1 space-y-2">
+            <p className="font-semibold">
+              Kolom Tempat / Tanggal Lahir (TTL) belum aktif di database Supabase Anda.
+            </p>
+            <p className="leading-relaxed text-amber-900">
+              Data TTL yang baru diimpor/diedit hanya tersimpan sementara di browser ini dan belum tersimpan di server atau Portal Peserta. Jalankan isi file SQL skema sertifikat di Supabase SQL Editor lalu impor ulang file Excel Anda.
+            </p>
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  void fetch('/schema_certificates.sql')
+                    .then((res) => res.text())
+                    .then((sql) => navigator.clipboard.writeText(sql))
+                    .then(() => {
+                      setCopiedSchemaSql(true);
+                      window.setTimeout(() => setCopiedSchemaSql(false), 3000);
+                    })
+                    .catch(() => {
+                      onStatusMessage?.('Gagal menyalin SQL otomatis. Gunakan tombol Unduh schema_certificates.sql.');
+                    });
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-amber-700 px-3 text-[11px] font-semibold text-white hover:bg-amber-800"
+              >
+                {copiedSchemaSql ? (
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                {copiedSchemaSql ? 'SQL Skema Tersalin!' : 'Salin SQL Skema Sertifikat'}
+              </button>
+              <a
+                href="/schema_certificates.sql"
+                download="schema_certificates.sql"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-amber-400 bg-white px-3 text-[11px] font-semibold text-amber-950 hover:bg-amber-100"
+              >
+                <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
+                Unduh schema_certificates.sql
+              </a>
+              <a
+                href="/PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt"
+                download="PANDUAN_SCHEMA_SERTIFIKAT_SUPABASE.txt"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-amber-300 bg-white px-3 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+              >
+                <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
+                Panduan (.txt)
+              </a>
+            </div>
           </div>
         </div>
       )}
@@ -1488,7 +1561,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
       </div>
 
       {/* Certificate Preview Modal (matching Data Anggota KTA Preview) */}
-      {previewParticipant && (
+      {resolvedPreviewParticipant && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1499,10 +1572,11 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
             <div className="mb-2.5 flex items-center justify-between gap-2 sm:mb-4">
               <div className="min-w-0">
                 <h3 className="truncate text-xs font-bold text-slate-900 sm:text-sm">
-                  Pratinjau Sertifikat — {previewParticipant.name}
+                  Pratinjau Sertifikat — {resolvedPreviewParticipant.name}
                 </h3>
                 <p className="truncate font-mono text-[11px] text-slate-500">
-                  {resolveCertificateBarcodeValue(previewParticipant)}
+                  {resolveCertificateBarcodeValue(resolvedPreviewParticipant)}
+                  {resolvedPreviewParticipant.ttl ? ` · TTL: ${resolvedPreviewParticipant.ttl}` : ' · TTL belum diisi'}
                 </p>
               </div>
               <button
@@ -1524,7 +1598,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
               <div className="flex justify-center rounded-xl border border-slate-200 bg-white p-2 sm:p-3">
                 <img
                   src={previewDataUrl}
-                  alt={`Pratinjau sertifikat ${previewParticipant.name}`}
+                  alt={`Pratinjau sertifikat ${resolvedPreviewParticipant.name}`}
                   className={
                     previewOrientation === 'portrait'
                       ? 'max-h-[72dvh] w-auto max-w-full rounded border border-slate-100 shadow-xs'
@@ -1539,7 +1613,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    const target = previewParticipant;
+                    const target = resolvedPreviewParticipant;
                     setPreviewParticipant(null);
                     openEditModal(target);
                   }}
@@ -1552,7 +1626,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const target = previewParticipant;
+                  const target = resolvedPreviewParticipant;
                   setPreviewParticipant(null);
                   onSelectForPrint(target);
                 }}
