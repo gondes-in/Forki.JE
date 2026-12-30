@@ -15,6 +15,7 @@ import {
   formatIjazahRank,
   getCertificateDimensions,
   getCertificateOrientationFromBg,
+  shouldRenderIjazahLayout,
 } from './certificateLayout';
 
 test('getCertificateOrientationFromBg detects A4 portrait for ijazah and 1131x1600 image', () => {
@@ -85,4 +86,70 @@ test('Ijazah helpers map participant biodata cleanly from Supabase & Excel certi
   assert.equal(fields.examCity, 'JEPARA');
   assert.equal(fields.rank, 'HIJAU Kyu / 6');
   assert.equal(fields.issuedAt, 'JEPARA, 8 Desember 2026');
+});
+
+test('shouldRenderIjazahLayout renders TTL & Ijazah slots for uploaded custom portrait Ijazah backgrounds', () => {
+  // Built-in ijazah theme
+  assert.equal(
+    shouldRenderIjazahLayout(
+      {
+        theme: 'ijazah',
+        showBuiltinTextOnCustom: false,
+        heading: 'IJAZAH SHINDOKA',
+        nameY: 57,
+        institutionY: 64,
+      },
+      'portrait',
+      true
+    ),
+    true
+  );
+
+  // Uploaded clean blank portrait Ijazah saved under theme='custom' (matches live Supabase settings)
+  assert.equal(
+    shouldRenderIjazahLayout(
+      {
+        theme: 'custom',
+        showBuiltinTextOnCustom: false,
+        heading: 'IJAZAH SHINDOKA',
+        nameY: 57,
+        institutionY: 64,
+      },
+      'portrait',
+      true
+    ),
+    true
+  );
+
+  // Landscape custom certificate should NOT force portrait Ijazah layout
+  assert.equal(
+    shouldRenderIjazahLayout(
+      {
+        theme: 'custom',
+        showBuiltinTextOnCustom: false,
+        heading: 'IJAZAH SHINDOKA',
+        nameY: 57,
+        institutionY: 64,
+      },
+      'landscape',
+      true
+    ),
+    false
+  );
+
+  // Built-in vector themes should NOT trigger image-overlay Ijazah layout
+  assert.equal(
+    shouldRenderIjazahLayout(
+      {
+        theme: 'klasik',
+        showBuiltinTextOnCustom: false,
+        heading: 'SERTIFIKAT',
+        nameY: 57,
+        institutionY: 64,
+      },
+      'landscape',
+      false
+    ),
+    false
+  );
 });

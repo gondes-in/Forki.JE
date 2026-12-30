@@ -23,6 +23,18 @@ export function normalizePersonNameKey(name?: string | null): string {
     .toLowerCase();
 }
 
+/**
+ * Punctuation-tolerant canonical name key for cross-matching Data Anggota & Data Sertifikat
+ * even when spreadsheets differ by dots, commas, apostrophes, hyphens, or multiple spaces.
+ */
+export function normalizePersonNameCanonical(name?: string | null): string {
+  return String(name ?? '')
+    .toLowerCase()
+    .replace(/[.,'`’"_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function buildMemberTtlMap(
   members: Array<{ name?: string | null; nameLower?: string | null; ttl?: string | null }>
 ): Map<string, string> {
@@ -30,9 +42,14 @@ export function buildMemberTtlMap(
   for (const m of members) {
     const cleanTtl = cleanCell(m.ttl, 160);
     if (!cleanTtl) continue;
+    const rawName = m.name || m.nameLower || '';
     const key = normalizePersonNameKey(m.nameLower || m.name);
     if (key && !map.has(key)) {
       map.set(key, cleanTtl);
+    }
+    const canonical = normalizePersonNameCanonical(rawName);
+    if (canonical && !map.has(canonical)) {
+      map.set(canonical, cleanTtl);
     }
   }
   return map;
@@ -46,12 +63,17 @@ export function enrichParticipantWithMemberTtl<
 ): T {
   const existingTtl = cleanCell(item.ttl, 160);
   if (existingTtl) return item;
-  const key = normalizePersonNameKey(item.nameLower || item.name);
-  if (!key) return item;
-  const memberTtl =
-    typeof (ttlSource as ReadonlyMap<string, string>).get === 'function'
-      ? (ttlSource as ReadonlyMap<string, string>).get(key)
-      : (ttlSource as Record<string, string>)[key];
+  const rawName = item.nameLower || item.name;
+  const exactKey = normalizePersonNameKey(rawName);
+  const canonicalKey = normalizePersonNameCanonical(item.name || item.nameLower);
+  if (!exactKey && !canonicalKey) return item;
+  const readMap = (k: string): string | undefined => {
+    if (!k) return undefined;
+    return typeof (ttlSource as ReadonlyMap<string, string>).get === 'function'
+      ? (ttlSource as ReadonlyMap<string, string>).get(k)
+      : (ttlSource as Record<string, string>)[k];
+  };
+  const memberTtl = readMap(exactKey) || readMap(canonicalKey);
   if (!memberTtl) return item;
   return {
     ...item,

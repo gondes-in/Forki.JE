@@ -38,6 +38,34 @@ export function getCertificateOrientationFromBg(
   return theme === 'ijazah' ? 'portrait' : 'landscape';
 }
 
+/**
+ * Determines whether the canvas renderer should fill the structured 7-slot SHINDOKA Ijazah biodata
+ * (including Nama, Tempat/Tgl Lahir, Pengcab, Exam Date/City, Rank, Issued Place/Date, Centered Cert No).
+ * Supports both the default Ijazah asset and uploaded clean blank A4 portrait Ijazah templates
+ * saved under `theme: 'custom'` while preserving custom landscape certificate flexibility.
+ */
+export function shouldRenderIjazahLayout(
+  config: Pick<
+    CertificateConfig,
+    'theme' | 'showBuiltinTextOnCustom' | 'heading' | 'nameY' | 'institutionY'
+  >,
+  orientation: CertificateOrientation,
+  isImageBg: boolean
+): boolean {
+  if (!isImageBg) return false;
+  if (config.theme === 'ijazah') return true;
+  if (
+    config.theme === 'custom' &&
+    orientation === 'portrait' &&
+    !config.showBuiltinTextOnCustom &&
+    (/ijazah/i.test(config.heading || '') ||
+      (Number(config.nameY) === 57 && Number(config.institutionY) === 64))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export interface CertificateQrPlacement {
   qSize: number;
   qX: number;

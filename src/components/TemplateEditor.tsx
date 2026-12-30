@@ -110,6 +110,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   const [uploadingKey, setUploadingKey] = useState<TemplateAssetId | null>(null);
   const [previewName, setPreviewName] = useState('');
   const [previewCertNumber, setPreviewCertNumber] = useState('');
+  const [previewTtl, setPreviewTtl] = useState('');
   const [previewOrientation, setPreviewOrientation] = useState<CertificateOrientation>(() =>
     config.theme === 'ijazah' ? 'portrait' : 'landscape'
   );
@@ -229,12 +230,13 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
     () => ({
       ...baseSample,
       name: previewName.trim() || baseSample.name || PLACEHOLDER_PREVIEW.name,
+      ttl: previewTtl.trim() || baseSample.ttl || PLACEHOLDER_PREVIEW.ttl,
       certificateNumber:
         previewCertNumber.trim() ||
         baseSample.certificateNumber ||
         PLACEHOLDER_PREVIEW.certificateNumber,
     }),
-    [baseSample, previewName, previewCertNumber]
+    [baseSample, previewName, previewCertNumber, previewTtl]
   );
 
   useEffect(() => {
@@ -826,12 +828,13 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   Otomatis terisi dari menu <span className="font-semibold text-slate-700">Data Sertifikat</span> saat dicetak/diunduh. Isi di bawah untuk menguji tampilan di pratinjau.
                 </p>
               </div>
-              {(previewName || previewCertNumber) && (
+              {(previewName || previewCertNumber || previewTtl) && (
                 <button
                   type="button"
                   onClick={() => {
                     setPreviewName('');
                     setPreviewCertNumber('');
+                    setPreviewTtl('');
                   }}
                   className="shrink-0 text-[11px] font-semibold text-[#1E3A5F] hover:underline"
                 >
@@ -862,6 +865,18 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   onChange={(e) => setPreviewCertNumber(e.target.value)}
                   placeholder={baseSample.certificateNumber || PLACEHOLDER_PREVIEW.certificateNumber}
                   className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 font-mono text-sm focus:border-[#1E3A5F] focus:outline-none"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-700">
+                  Contoh Tempat / Tanggal Lahir
+                </label>
+                <input
+                  type="text"
+                  value={previewTtl}
+                  onChange={(e) => setPreviewTtl(e.target.value)}
+                  placeholder={baseSample.ttl || PLACEHOLDER_PREVIEW.ttl}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
                 />
               </div>
             </div>

@@ -200,7 +200,8 @@ export function matchesParticipantSearch(
     | 'award'
     | 'eventName'
     | 'organizer'
-  >,
+  > &
+    Partial<Pick<Participant, 'ttl'>>,
   rawQuery: string
 ): boolean {
   const tokens = tokenizeQuery(rawQuery);
@@ -211,6 +212,7 @@ export function matchesParticipantSearch(
     participant.barcodeKey,
     participant.certificateNumber,
     participant.name,
+    participant.ttl || '',
     participant.institution,
     participant.category,
     participant.award,

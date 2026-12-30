@@ -28,6 +28,7 @@ import type {
   CsvOfficerInput,
   CsvParticipantInput,
   EventDoc,
+  ForkiMember,
   MemberCardTemplates,
   MemberDoc,
   OfficerDoc,
@@ -398,7 +399,9 @@ function MainApp() {
   const isSearchActiveRef = useRef(false);
   isSearchActiveRef.current = isSearchActive;
 
-  // Admin member TTL lookup cache so certificates automatically inherit Tempat / Tanggal Lahir from Data Anggota
+  // Admin member TTL & region lookup cache so certificates automatically inherit Tempat / Tanggal Lahir & Kecamatan/Kabupaten from Data Anggota
+  const [adminMembers, setAdminMembers] = useState<ForkiMember[]>([]);
+  const [allCertificates, setAllCertificates] = useState<Participant[]>([]);
   const memberTtlMapRef = useRef<Map<string, string>>(new Map());
   const ttlFetchPromiseRef = useRef<Promise<Map<string, string>> | null>(null);
   const isAdminSessionRef = useRef(false);
@@ -415,6 +418,7 @@ function MainApp() {
     }
     const task = fetchAllForkiMembers(10000)
       .then((members) => {
+        setAdminMembers(members);
         const nextMap = buildMemberTtlMap(members);
         memberTtlMapRef.current = nextMap;
         setTtlMapVersion((v) => v + 1);
@@ -428,10 +432,30 @@ function MainApp() {
     return task;
   }, []);
 
+  const refreshAllCertificatesSummary = useCallback(async (eventId: string) => {
+    try {
+      const all = await fetchAllParticipants(eventId);
+      setAllCertificates(all);
+    } catch {
+      // non-fatal; paginated view still works
+    }
+  }, []);
+
   useEffect(() => {
     if (!activeEvent?.eventId || currentMember?.role !== 'admin') return;
     void ensureMemberTtlMap(false);
   }, [activeEvent?.eventId, currentMember?.role, ensureMemberTtlMap]);
+
+  useEffect(() => {
+    if (!activeEvent?.eventId || activeTab !== 'participants') return;
+    void refreshAllCertificatesSummary(activeEvent.eventId);
+  }, [activeEvent?.eventId, activeTab, refreshAllCertificatesSummary]);
+
+  const enrichedAllCertificates = useMemo(
+    () => enrichParticipantsWithMemberTtl(allCertificates, memberTtlMapRef.current),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allCertificates, ttlMapVersion]
+  );
 
   const enrichedTableItems = useMemo(
     () => enrichParticipantsWithMemberTtl(tableItems, memberTtlMapRef.current),
@@ -1068,6 +1092,8 @@ function MainApp() {
     setCurrentMember(null);
     setPendingMember(null);
     setTableItems([]);
+    setAllCertificates([]);
+    setAdminMembers([]);
     setActiveParticipant(null);
     setRecentHistory([]);
     if (isSupabaseMode()) {
@@ -1163,6 +1189,9 @@ function MainApp() {
     const updated = await markParticipantPrinted(activeEvent.eventId, participant, currentMember);
     setActiveParticipant(updated);
     setTableItems((prev) =>
+      prev.map((item) => (item.barcodeKey === updated.barcodeKey ? updated : item))
+    );
+    setAllCertificates((prev) =>
       prev.map((item) => (item.barcodeKey === updated.barcodeKey ? updated : item))
     );
     setQueueItems((prev) => prev.filter((item) => item.barcodeKey !== updated.barcodeKey));
@@ -1695,13 +1724,16 @@ function MainApp() {
                       ]);
                       setRefreshNonce((n) => n + 1);
                       if (activeTab === 'participants') {
-                        await loadPage(
-                          activeEvent.eventId,
-                          tableFilter,
-                          cursorStack[cursorStack.length - 1] ?? null,
-                          tablePage,
-                          tablePageSize
-                        );
+                        await Promise.all([
+                          loadPage(
+                            activeEvent.eventId,
+                            tableFilter,
+                            cursorStack[cursorStack.length - 1] ?? null,
+                            tablePage,
+                            tablePageSize
+                          ),
+                          refreshAllCertificatesSummary(activeEvent.eventId),
+                        ]);
                       } else if (activeTab === 'officers') {
                         await refreshOfficers();
                       }
@@ -1834,6 +1866,8 @@ function MainApp() {
                 queueCount={queueItems.length}
                 downloadedCount={downloadedCount}
                 items={enrichedTableItems}
+                allCertificates={enrichedAllCertificates}
+                members={adminMembers}
                 filter={tableFilter}
                 pageNumber={tablePage}
                 pageSize={tablePageSize}
@@ -1941,6 +1975,7 @@ function MainApp() {
                       if (isSupabaseMode()) {
                         void refreshDownloadedStats(activeEvent.eventId);
                       }
+                      void refreshAllCertificatesSummary(activeEvent.eventId);
                     },
                   })
                 }
@@ -1954,6 +1989,9 @@ function MainApp() {
                     onConfirm: async () => {
                       await deleteParticipantDoc(activeEvent.eventId, p);
                       setStatusBanner(`Data sertifikat "${p.name}" dihapus.`);
+                      setAllCertificates((prev) =>
+                        prev.filter((item) => item.barcodeKey !== p.barcodeKey)
+                      );
                       if (isSearchActive) {
                         setTableItems((prev) =>
                           prev.filter((item) => item.barcodeKey !== p.barcodeKey)
@@ -1990,14 +2028,21 @@ function MainApp() {
                         item.barcodeKey === existingBarcodeKey ? saved : item
                       )
                     );
+                    setAllCertificates((prev) =>
+                      prev.map((item) =>
+                        item.barcodeKey === existingBarcodeKey ? saved : item
+                      )
+                    );
                   } else if (isSearchActive && activeSearchQuery) {
                     const refreshed = await searchParticipantsSmart(
                       activeEvent.eventId,
                       activeSearchQuery
                     );
                     setTableItems(refreshed);
+                    void refreshAllCertificatesSummary(activeEvent.eventId);
                   } else {
                     void loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize);
+                    void refreshAllCertificatesSummary(activeEvent.eventId);
                   }
                   if (activeParticipant?.barcodeKey === saved.barcodeKey) {
                     setActiveParticipant(saved);
@@ -2015,8 +2060,11 @@ function MainApp() {
                   setCursorStack([null]);
                   setIsSearchActive(false);
                   setActiveSearchQuery('');
-                  await loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize);
-                  await refreshDownloadedStats(activeEvent.eventId);
+                  await Promise.all([
+                    loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize),
+                    refreshDownloadedStats(activeEvent.eventId),
+                    refreshAllCertificatesSummary(activeEvent.eventId),
+                  ]);
                   setStatusBanner(
                     `Impor selesai: ${res.imported.toLocaleString('id-ID')} sertifikat disimpan (${res.skipped} dilewati).`
                   );
@@ -2032,8 +2080,11 @@ function MainApp() {
                   try {
                     await seedDemoParticipants(activeEvent.eventId);
                     setCursorStack([null]);
-                    await loadPage(activeEvent.eventId, tableFilter, null, 1);
-                    await refreshDownloadedStats(activeEvent.eventId);
+                    await Promise.all([
+                      loadPage(activeEvent.eventId, tableFilter, null, 1),
+                      refreshDownloadedStats(activeEvent.eventId),
+                      refreshAllCertificatesSummary(activeEvent.eventId),
+                    ]);
                     setStatusBanner('2 contoh sertifikat berhasil ditambahkan.');
                   } catch (err) {
                     setStatusBanner(

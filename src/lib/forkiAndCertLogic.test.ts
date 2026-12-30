@@ -13,9 +13,14 @@ import {
   enrichParticipantWithMemberTtl,
   enrichParticipantsWithMemberTtl,
   mapCertificateSpreadsheetRow,
+  normalizePersonNameCanonical,
   normalizePersonNameKey,
   resolveCertificateBarcodeValue,
 } from './certificateUtils';
+import {
+  buildCertificateSummary,
+  extractCertificateKabupaten,
+} from './certificateSummary';
 import { buildCertificatesXlsxBytes } from './xlsxExporter';
 import { buildForkiRecapSummary } from './forkiReportSummary';
 import { computeQrLogoLayout, generateQrWithLogoDataUrl } from './qrWithLogo';
@@ -361,4 +366,109 @@ test('buildBatchCertificatesPdfFilename sanitizes event slug and embeds particip
     buildBatchCertificatesPdfFilename('', 0),
     'Semua_Sertifikat_FORKI_JEPARA_0_Peserta_A4.pdf'
   );
+});
+
+test('normalizePersonNameCanonical and enrichParticipantWithMemberTtl handle punctuation mismatches', () => {
+  assert.equal(normalizePersonNameCanonical("M. Rizki Al-Farizi's"), 'm rizki al farizi s');
+  const map = buildMemberTtlMap([
+    { name: 'M. RIZKI AL-FARIZI', ttl: 'JEPARA, 03 MARET 2012' },
+  ]);
+  const enriched = enrichParticipantWithMemberTtl(
+    { name: 'M RIZKI AL FARIZI', ttl: '' },
+    map
+  );
+  assert.equal(enriched.ttl, 'JEPARA, 03 MARET 2012');
+});
+
+test('extractCertificateKabupaten & buildCertificateSummary aggregate Perguruan, Kecamatan/Kabupaten, and cross-matched TTL', () => {
+  assert.equal(
+    extractCertificateKabupaten('DS.GELANG, RT 01 RW 02. KEC.KELING, KAB.JEPARA.JAWA TENGAH'),
+    'KAB. JEPARA'
+  );
+  assert.equal(extractCertificateKabupaten('', 'SHINDOKA KOTA TEGAL'), 'KOTA TEGAL');
+  assert.equal(extractCertificateKabupaten('', 'SHINDOKA SUKOHARJO'), 'KAB. SUKOHARJO');
+
+  const baseMember: Omit<ForkiMember, 'memberId' | 'memberKey' | 'name' | 'nameLower' | 'ttl' | 'address' | 'perguruan'> = {
+    noUrut: 1,
+    validUntil: '31 DESEMBER 2028',
+    status: 'aktif',
+    hasPhoto: false,
+    photoUrl: '',
+    photoDataUrl: null,
+    createdBy: 'admin',
+    createdAt: null,
+    updatedAt: null,
+  };
+
+  const members: ForkiMember[] = [
+    {
+      ...baseMember,
+      memberId: 'A.2026120017',
+      memberKey: 'A_2026120017',
+      name: 'AIRIN RAMADHANI WIJAYANTO PUTRI',
+      nameLower: 'airin ramadhani wijayanto putri',
+      ttl: 'PATI, 22 JUNI 2017',
+      address: 'DS.GELANG, RT 01 RW 02. KEC.KELING, KAB.JEPARA.JAWA TENGAH',
+      perguruan: 'SHINDOKA',
+    },
+  ];
+
+  const baseCert: Omit<Participant, 'barcodeKey' | 'barcode' | 'name' | 'nameLower' | 'ttl' | 'institution' | 'certificateNumber' | 'organizer'> = {
+    eventId: 'acara-utama',
+    category: 'HIJAU',
+    award: 'Kyu 6',
+    eventName: 'UKT 8 November 2026',
+    isPrinted: false,
+    printCount: 0,
+    printedAt: '',
+    printedAtDate: null,
+    printedByUid: '',
+    printedByOfficerId: '',
+    printedByName: '',
+    printedBy: '',
+    isDownloaded: false,
+    downloadCount: 0,
+    downloadedAt: '',
+    downloadedAtDate: null,
+    isInPrintQueue: false,
+    printQueueStatus: 'none',
+    printQueuedAt: '',
+    printQueuedAtDate: null,
+  };
+
+  const certs: Participant[] = [
+    {
+      ...baseCert,
+      barcodeKey: '77_JPR',
+      barcode: '77 /071126-JPR/SHINDOKA-JTG/XII/26',
+      certificateNumber: '77 /071126-JPR/SHINDOKA-JTG/XII/26',
+      name: 'AIRIN RAMADHANI WIJAYANTO PUTRI',
+      nameLower: 'airin ramadhani wijayanto putri',
+      ttl: '', // empty on cert row, should resolve from members!
+      institution: 'SHINDOKA JEPARA',
+      organizer: 'JEPARA, 8 Desember 2026',
+      isPrinted: true,
+    },
+    {
+      ...baseCert,
+      barcodeKey: '292_TGL',
+      barcode: '292/151126-KTGL/SHINDOKA-JT',
+      certificateNumber: '292/151126-KTGL/SHINDOKA-JT',
+      name: 'JIHAN ZULFIA',
+      nameLower: 'jihan zulfia',
+      ttl: 'TEGAL, 15 MEI 2014',
+      institution: 'SHINDOKA KOTA TEGAL',
+      organizer: 'Jepara, 8 Desember 2026',
+    },
+  ];
+
+  const summary = buildCertificateSummary(certs, members);
+  assert.equal(summary.total, 2);
+  assert.equal(summary.printed, 1);
+  assert.equal(summary.pending, 1);
+  assert.equal(summary.withTtl, 2);
+  assert.equal(summary.perguruanDetails.length, 2);
+  assert.equal(summary.contextByKey.get('77_JPR')?.ttl, 'PATI, 22 JUNI 2017');
+  assert.equal(summary.contextByKey.get('77_JPR')?.regionLabel, 'KEC. KELING, KAB. JEPARA');
+  assert.equal(summary.contextByKey.get('292_TGL')?.regionLabel, 'KOTA TEGAL');
 });

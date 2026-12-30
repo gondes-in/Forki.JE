@@ -120,8 +120,9 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
     (item: Participant, overrideMember?: ForkiMember | null): Participant => {
       const ttlMap = new Map(knownMemberTtlRef.current);
       if (overrideMember?.ttl?.trim()) {
-        const key = normalizePersonNameKey(overrideMember.nameLower || overrideMember.name);
-        if (key) ttlMap.set(key, overrideMember.ttl.trim());
+        for (const [k, v] of buildMemberTtlMap([overrideMember]).entries()) {
+          if (!ttlMap.has(k)) ttlMap.set(k, v);
+        }
       }
       return enrichParticipantWithMemberTtl(item, ttlMap);
     },
@@ -205,9 +206,8 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
       return;
     }
     if (foundMember.ttl?.trim()) {
-      const memberNameKey = normalizePersonNameKey(foundMember.nameLower || foundMember.name);
-      if (memberNameKey) {
-        knownMemberTtlRef.current.set(memberNameKey, foundMember.ttl.trim());
+      for (const [k, v] of buildMemberTtlMap([foundMember]).entries()) {
+        knownMemberTtlRef.current.set(k, v);
       }
     }
     const cleanName = foundMember.name.trim().replace(/\s+/g, ' ');

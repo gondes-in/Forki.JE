@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Award,
+  Building2,
   CheckCircle2,
   Clock,
   Download,
@@ -8,6 +10,7 @@ import {
   FileDown,
   FileSpreadsheet,
   Loader2,
+  MapPin,
   Pencil,
   Plus,
   Printer,
@@ -17,7 +20,13 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type { CertificateConfig, CsvParticipantInput, EventDoc, Participant } from '../types';
+import type {
+  CertificateConfig,
+  CsvParticipantInput,
+  EventDoc,
+  ForkiMember,
+  Participant,
+} from '../types';
 import {
   type CertificateOrientation,
   DEFAULT_CERT_CONFIG,
@@ -25,10 +34,14 @@ import {
   renderCertificateToCanvas,
 } from '../lib/certificateRenderer';
 import {
+  buildCertificateSummary,
+  type CertificateMemberContext,
+} from '../lib/certificateSummary';
+import {
   mapCertificateSpreadsheetRow,
   resolveCertificateBarcodeValue,
 } from '../lib/certificateUtils';
-import { paginateArray } from '../lib/listPagination';
+import { matchesParticipantSearch, paginateArray } from '../lib/listPagination';
 import { parseSpreadsheetFile } from '../lib/spreadsheetParser';
 import { buildCertificatesXlsxBytes, triggerXlsxDownload } from '../lib/xlsxExporter';
 import { PaginationBar } from './PaginationBar';
@@ -41,6 +54,8 @@ interface ParticipantTableProps {
   queueCount: number;
   downloadedCount: number;
   items: Participant[];
+  allCertificates?: Participant[];
+  members?: ForkiMember[];
   filter: ParticipantFilter;
   pageNumber: number;
   pageSize: number;
@@ -93,6 +108,8 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   queueCount,
   downloadedCount,
   items,
+  allCertificates = [],
+  members = [],
   filter,
   pageNumber,
   pageSize,
@@ -125,6 +142,10 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
 }) => {
   const [queryText, setQueryText] = useState('');
   const [searchPage, setSearchPage] = useState(1);
+  const [viewMode, setViewMode] = useState<'all' | 'perguruan' | 'region'>('all');
+  const [selectedPerguruan, setSelectedPerguruan] = useState<string>('ALL');
+  const [selectedRegion, setSelectedRegion] = useState<string>('ALL');
+  const [crossPage, setCrossPage] = useState(1);
   const [seedingDemo, setSeedingDemo] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
@@ -142,14 +163,59 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const tableSectionRef = useRef<HTMLDivElement | null>(null);
 
-  const total = Math.max(0, event.totalParticipants);
-  const printed = Math.max(0, event.printedCount);
+  const recapSource = useMemo(
+    () => (allCertificates.length > 0 ? allCertificates : items),
+    [allCertificates, items]
+  );
+
+  const summary = useMemo(
+    () => buildCertificateSummary(recapSource, members),
+    [recapSource, members]
+  );
+
+  const namedRegionDetails = useMemo(
+    () => summary.regionDetails.filter((r) => r.label !== 'BELUM DIISI' && r.label !== 'LAINNYA'),
+    [summary.regionDetails]
+  );
+
+  const displayRegionCount =
+    namedRegionDetails.length > 0 ? namedRegionDetails.length : summary.regionDetails.length;
+  const topRegion = namedRegionDetails[0] || summary.regionDetails[0] || null;
+
+  const total = Math.max(0, event.totalParticipants, summary.total);
+  const printed = Math.max(0, event.printedCount, summary.printed);
   const pending = Math.max(0, total - printed);
-  const downloaded = Math.max(downloadedCount, event.downloadedCount);
+  const downloaded = Math.max(downloadedCount, event.downloadedCount, summary.downloaded);
+  const ttlPct = summary.total > 0 ? Math.round((summary.withTtl / summary.total) * 100) : 0;
+
+  const hasCrossFilter = selectedPerguruan !== 'ALL' || selectedRegion !== 'ALL';
+  const hasAnyActiveFilter =
+    hasCrossFilter || filter !== 'all' || isSearchActive || queryText.trim().length > 0;
+
+  const resolveDisplayParticipant = (p: Participant): {
+    participant: Participant;
+    ctx: CertificateMemberContext | undefined;
+  } => {
+    const ctx = summary.contextByKey.get(p.barcodeKey);
+    const resolvedTtl = (p.ttl || ctx?.ttl || '').trim();
+    const participant =
+      resolvedTtl && resolvedTtl !== p.ttl ? { ...p, ttl: resolvedTtl } : p;
+    return { participant, ctx };
+  };
 
   useEffect(() => {
     setSearchPage(1);
-  }, [activeSearchQuery, filter, pageSize, isSearchActive]);
+    setCrossPage(1);
+  }, [activeSearchQuery, filter, pageSize, isSearchActive, selectedPerguruan, selectedRegion]);
+
+  useEffect(() => {
+    if (selectedPerguruan !== 'ALL' && !summary.perguruanDetails.some((p) => p.label === selectedPerguruan)) {
+      setSelectedPerguruan('ALL');
+    }
+    if (selectedRegion !== 'ALL' && !summary.regionDetails.some((r) => r.label === selectedRegion)) {
+      setSelectedRegion('ALL');
+    }
+  }, [summary.perguruanDetails, summary.regionDetails, selectedPerguruan, selectedRegion]);
 
   useEffect(() => {
     if (!previewParticipant) {
@@ -185,17 +251,18 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   };
 
   const openEditModal = (p: Participant) => {
-    setEditingParticipant(p);
+    const { participant: resolved } = resolveDisplayParticipant(p);
+    setEditingParticipant(resolved);
     setEditForm({
-      barcode: p.barcode || p.certificateNumber || '',
-      certificateNumber: p.certificateNumber || p.barcode || '',
-      name: p.name || '',
-      ttl: p.ttl || '',
-      institution: p.institution || '',
-      category: p.category || '',
-      award: p.award || '',
-      eventName: p.eventName || '',
-      organizer: p.organizer || '',
+      barcode: resolved.barcode || resolved.certificateNumber || '',
+      certificateNumber: resolved.certificateNumber || resolved.barcode || '',
+      name: resolved.name || '',
+      ttl: resolved.ttl || '',
+      institution: resolved.institution || '',
+      category: resolved.category || '',
+      award: resolved.award || '',
+      eventName: resolved.eventName || '',
+      organizer: resolved.organizer || '',
     });
     setEditError(null);
     setEditModalOpen(true);
@@ -245,8 +312,50 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
     }
   };
 
+  const crossFilteredItems = useMemo(() => {
+    if (!hasCrossFilter) return [];
+    const activeQuery = (isSearchActive ? activeSearchQuery : queryText).trim();
+    return recapSource.filter((p) => {
+      if (filter === 'printed' && !p.isPrinted) return false;
+      if (filter === 'pending' && p.isPrinted) return false;
+      if (filter === 'downloaded' && !p.isDownloaded) return false;
+      if (filter === 'queue' && p.printQueueStatus !== 'waiting') return false;
+
+      const ctx = summary.contextByKey.get(p.barcodeKey);
+      if (selectedPerguruan !== 'ALL' && ctx?.perguruan !== selectedPerguruan) return false;
+      if (selectedRegion !== 'ALL' && ctx?.regionLabel !== selectedRegion) return false;
+
+      if (activeQuery) {
+        const candidate = ctx?.ttl && !p.ttl ? { ...p, ttl: ctx.ttl } : p;
+        return matchesParticipantSearch(candidate, activeQuery);
+      }
+      return true;
+    });
+  }, [
+    hasCrossFilter,
+    recapSource,
+    filter,
+    selectedPerguruan,
+    selectedRegion,
+    summary.contextByKey,
+    isSearchActive,
+    activeSearchQuery,
+    queryText,
+  ]);
+
+  const crossPaginated = useMemo(
+    () => paginateArray(crossFilteredItems, crossPage, pageSize),
+    [crossFilteredItems, crossPage, pageSize]
+  );
+
+  useEffect(() => {
+    if (hasCrossFilter && crossPaginated.meta.currentPage !== crossPage) {
+      setCrossPage(crossPaginated.meta.currentPage);
+    }
+  }, [hasCrossFilter, crossPaginated.meta.currentPage, crossPage]);
+
   const filteredSearchItems = useMemo(() => {
-    if (!isSearchActive) return [];
+    if (!isSearchActive || hasCrossFilter) return [];
     if (filter === 'all') return items;
     return items.filter((p) => {
       if (filter === 'printed') return p.isPrinted;
@@ -255,14 +364,35 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
       if (filter === 'queue') return p.printQueueStatus === 'waiting';
       return true;
     });
-  }, [isSearchActive, items, filter]);
+  }, [isSearchActive, hasCrossFilter, items, filter]);
 
   const searchPaginated = useMemo(
     () => paginateArray(filteredSearchItems, searchPage, pageSize),
     [filteredSearchItems, searchPage, pageSize]
   );
 
-  const displayedItems = isSearchActive ? searchPaginated.items : items;
+  const rawDisplayedItems = hasCrossFilter
+    ? crossPaginated.items
+    : isSearchActive
+      ? searchPaginated.items
+      : items;
+
+  const displayedRows = useMemo(
+    () =>
+      rawDisplayedItems.map((p) => {
+        const ctx = summary.contextByKey.get(p.barcodeKey);
+        const resolvedTtl = (p.ttl || ctx?.ttl || '').trim();
+        const participant =
+          resolvedTtl && resolvedTtl !== p.ttl ? { ...p, ttl: resolvedTtl } : p;
+        return { participant, ctx };
+      }),
+    [rawDisplayedItems, summary.contextByKey]
+  );
+
+  const displayedItems = useMemo(
+    () => displayedRows.map((row) => row.participant),
+    [displayedRows]
+  );
 
   const fallbackBrowseTotal = useMemo(() => {
     if (filter === 'printed') return printed;
@@ -285,13 +415,33 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
       return;
     }
     setSearchPage(1);
-    await onSearchServer(cleaned);
+    setCrossPage(1);
+    if (!hasCrossFilter) {
+      await onSearchServer(cleaned);
+    }
   };
 
   const handleClearSearchClick = () => {
     setQueryText('');
     setSearchPage(1);
-    onClearSearch();
+    setCrossPage(1);
+    if (isSearchActive) {
+      onClearSearch();
+    }
+  };
+
+  const handleResetAllFilters = () => {
+    setQueryText('');
+    setSelectedPerguruan('ALL');
+    setSelectedRegion('ALL');
+    setSearchPage(1);
+    setCrossPage(1);
+    if (filter !== 'all') {
+      onChangeFilter('all');
+    }
+    if (isSearchActive) {
+      onClearSearch();
+    }
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -330,12 +480,13 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {/* Header & Action Bar */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Data Sertifikat</h1>
           <p className="mt-1 text-sm text-slate-600">
-            Menampilkan {pageSize} sertifikat per halaman (ekspor &amp; impor berisi daftar lengkap seluruh sertifikat).
+            Menampilkan {pageSize} sertifikat per halaman dengan rincian Perguruan, Kecamatan / Kabupaten, dan kelengkapan biodata.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -399,7 +550,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
               onClick={() => void onDownloadAllPdf()}
               disabled={isDownloadingPdf || isExporting || total === 0}
               className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3.5 text-xs font-semibold text-white hover:bg-[#162C49] active:bg-[#0E1F36] disabled:opacity-55 whitespace-nowrap shrink-0"
-              title="Unduh seluruh sertifikat dalam satu file PDF ukuran A4 landscape"
+              title="Unduh seluruh sertifikat dalam satu file PDF ukuran A4"
             >
               {isDownloadingPdf ? (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -468,40 +619,297 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
         </div>
       )}
 
-      {/* Real-time 4-metric KPI summary strip */}
-      <div className="grid grid-cols-2 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-        <div className="p-4">
-          <p className="text-xs font-medium text-slate-500">Antrian Cetak</p>
-          <p className="mt-1 font-mono text-2xl font-semibold text-[#1E3A5F] tabular-nums">
-            {queueCount.toLocaleString('id-ID')}
+      {/* Member-style 4-card Certificate Recap KPI Row */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+            <Award className="h-3.5 w-3.5 text-[#1E3A5F]" aria-hidden="true" />
+            Total Sertifikat
+          </div>
+          <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+            {total.toLocaleString('id-ID')}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+            {printed.toLocaleString('id-ID')} cetak · {pending.toLocaleString('id-ID')} belum ·{' '}
+            {downloaded.toLocaleString('id-ID')} unduh
           </p>
         </div>
-        <div className="p-4">
-          <p className="text-xs font-medium text-slate-500">Sudah Dicetak</p>
-          <p className="mt-1 font-mono text-2xl font-semibold text-emerald-700 tabular-nums">
-            {printed.toLocaleString('id-ID')}
+
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+            <Building2 className="h-3.5 w-3.5 text-[#7D0606]" aria-hidden="true" />
+            Jumlah Perguruan
+          </div>
+          <p className="mt-1.5 font-mono text-2xl font-bold text-[#7D0606] tabular-nums">
+            {summary.perguruanDetails.length.toLocaleString('id-ID')}
+          </p>
+          <p className="mt-1 truncate text-[11px] text-slate-500">
+            {summary.perguruanDetails.length > 0
+              ? summary.perguruanDetails
+                  .slice(0, 3)
+                  .map((p) => p.label)
+                  .join(', ')
+              : 'Belum ada data'}
           </p>
         </div>
-        <div className="p-4">
-          <p className="text-xs font-medium text-slate-500">Belum Dicetak</p>
-          <p className="mt-1 font-mono text-2xl font-semibold text-amber-700 tabular-nums">
-            {pending.toLocaleString('id-ID')}
+
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+            <MapPin className="h-3.5 w-3.5 text-[#1E3A5F]" aria-hidden="true" />
+            Kecamatan / Kabupaten
+          </div>
+          <p className="mt-1.5 font-mono text-2xl font-bold text-[#1E3A5F] tabular-nums">
+            {displayRegionCount.toLocaleString('id-ID')}
+          </p>
+          <p className="mt-1 truncate text-[11px] text-slate-500">
+            {topRegion
+              ? `Terbanyak: ${topRegion.label} (${topRegion.count.toLocaleString('id-ID')})`
+              : 'Belum ada data'}
           </p>
         </div>
-        <div className="p-4">
-          <p className="text-xs font-medium text-slate-500">Sudah Unduh PDF</p>
-          <p className="mt-1 font-mono text-2xl font-semibold text-[#9A742B] tabular-nums">
-            {downloaded.toLocaleString('id-ID')}
+
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+            <Clock className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+            Kelengkapan TTL &amp; Antrian
+          </div>
+          <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+            {summary.withTtl.toLocaleString('id-ID')}
+            <span className="text-sm font-semibold text-slate-400">
+              /{summary.total.toLocaleString('id-ID')}
+            </span>
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+            {ttlPct}% TTL lengkap · {queueCount.toLocaleString('id-ID')} antrian cetak
           </p>
         </div>
       </div>
 
-      {/* Search & Filter Toolbar */}
+      {/* Detailed Perguruan List & Certificate Counts (click card to filter) */}
+      {summary.perguruanDetails.length > 0 && viewMode === 'all' && (
+        <section className="rounded-xl border border-slate-200 bg-white p-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Rincian Perguruan &amp; Jumlah Sertifikat
+              </h2>
+              <p className="text-xs text-slate-500">
+                Klik perguruan / pengcab untuk memfilter daftar sertifikat di bawah.
+              </p>
+            </div>
+            {selectedPerguruan !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setSelectedPerguruan('ALL')}
+                className="text-xs font-semibold text-[#7D0606] hover:underline"
+              >
+                Tampilkan semua
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {summary.perguruanDetails.map((p) => {
+              const pct = summary.total > 0 ? Math.round((p.count / summary.total) * 100) : 0;
+              const active = selectedPerguruan === p.label;
+              return (
+                <button
+                  key={p.label}
+                  type="button"
+                  onClick={() =>
+                    setSelectedPerguruan((prev) => (prev === p.label ? 'ALL' : p.label))
+                  }
+                  className={`rounded-lg border p-3 text-left transition-colors ${
+                    active
+                      ? 'border-[#7D0606] bg-red-50/70 ring-1 ring-[#7D0606]/25'
+                      : 'border-slate-200 bg-slate-50/50 hover:border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-bold text-slate-900">{p.label}</span>
+                    <span className="shrink-0 font-mono text-xs font-bold text-[#7D0606] tabular-nums">
+                      {p.count.toLocaleString('id-ID')} sertifikat ({pct}%)
+                    </span>
+                  </div>
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className="h-full rounded-full bg-[#7D0606]"
+                      style={{ width: `${Math.max(4, pct)}%` }}
+                    />
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-slate-500 tabular-nums">
+                    {p.printed} cetak · {p.pending} belum · {p.withTtl} TTL
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Breakdown Switcher: Semua Sertifikat / Per Perguruan / Per Kecamatan & Kabupaten */}
+      <div
+        className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1.5"
+        role="tablist"
+        aria-label="Pengelompokan Sertifikat"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={viewMode === 'all'}
+          onClick={() => setViewMode('all')}
+          className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+            viewMode === 'all'
+              ? 'bg-[#14171A] text-white'
+              : 'text-slate-600 hover:bg-slate-200/70 hover:text-[#14171A]'
+          }`}
+        >
+          <Award className="h-3.5 w-3.5" aria-hidden="true" />
+          Semua Sertifikat
+          <span
+            className={`font-mono text-[11px] tabular-nums ${
+              viewMode === 'all' ? 'text-white/80' : 'text-slate-500'
+            }`}
+          >
+            ({summary.total})
+          </span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={viewMode === 'perguruan'}
+          onClick={() => setViewMode('perguruan')}
+          className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+            viewMode === 'perguruan'
+              ? 'bg-[#14171A] text-white'
+              : 'text-slate-600 hover:bg-slate-200/70 hover:text-[#14171A]'
+          }`}
+        >
+          <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
+          Per Perguruan
+          <span
+            className={`font-mono text-[11px] tabular-nums ${
+              viewMode === 'perguruan' ? 'text-white/80' : 'text-slate-500'
+            }`}
+          >
+            ({summary.perguruanDetails.length})
+          </span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={viewMode === 'region'}
+          onClick={() => setViewMode('region')}
+          className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+            viewMode === 'region'
+              ? 'bg-[#14171A] text-white'
+              : 'text-slate-600 hover:bg-slate-200/70 hover:text-[#14171A]'
+          }`}
+        >
+          <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+          Per Kecamatan / Kabupaten
+          <span
+            className={`font-mono text-[11px] tabular-nums ${
+              viewMode === 'region' ? 'text-white/85' : 'text-slate-500'
+            }`}
+          >
+            ({summary.regionDetails.length})
+          </span>
+        </button>
+      </div>
+
+      {/* Interactive Perguruan Breakdown Cards */}
+      {viewMode === 'perguruan' && summary.perguruanDetails.length > 0 && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {summary.perguruanDetails.map((group) => {
+            const active = selectedPerguruan === group.label;
+            const pct = summary.total ? Math.round((group.count / summary.total) * 100) : 0;
+            return (
+              <button
+                key={group.label}
+                type="button"
+                onClick={() =>
+                  setSelectedPerguruan((prev) => (prev === group.label ? 'ALL' : group.label))
+                }
+                className={`rounded-xl border p-4 text-left transition-all ${
+                  active
+                    ? 'border-[#7D0606] bg-red-50/60 ring-1 ring-[#7D0606]/30'
+                    : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                <p className="truncate text-xs font-bold tracking-wide text-slate-900">
+                  {group.label}
+                </p>
+                <p className="mt-1.5 font-mono text-2xl font-bold text-[#7D0606] tabular-nums">
+                  {group.count}
+                </p>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    className="h-full rounded-full bg-[#7D0606]"
+                    style={{ width: `${Math.max(6, pct)}%` }}
+                  />
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                  {pct}% · {group.withTtl} TTL
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Interactive Kecamatan / Kabupaten Breakdown Cards */}
+      {viewMode === 'region' && summary.regionDetails.length > 0 && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          {summary.regionDetails.map((group) => {
+            const active = selectedRegion === group.label;
+            const pct = summary.total ? Math.round((group.count / summary.total) * 100) : 0;
+            const perguruanText = group.perguruanBreakdown
+              .map((p) => `${p.label} (${p.count})`)
+              .join(', ');
+            return (
+              <button
+                key={group.label}
+                type="button"
+                onClick={() =>
+                  setSelectedRegion((prev) => (prev === group.label ? 'ALL' : group.label))
+                }
+                className={`rounded-xl border p-4 text-left transition-all ${
+                  active
+                    ? 'border-[#1E3A5F] bg-slate-100/90 ring-1 ring-[#1E3A5F]/30'
+                    : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <p className="truncate text-xs font-bold tracking-wide text-slate-900">
+                    {group.label}
+                  </p>
+                  <span className="shrink-0 font-mono text-sm font-bold text-[#1E3A5F] tabular-nums">
+                    {group.count}
+                  </span>
+                </div>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    className="h-full rounded-full bg-[#1E3A5F]"
+                    style={{ width: `${Math.max(6, pct)}%` }}
+                  />
+                </div>
+                <p className="mt-1.5 truncate text-[11px] text-slate-500" title={perguruanText}>
+                  {perguruanText || `${pct}% dari total`}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Search & Cross-Filter Toolbar */}
       <div
         ref={tableSectionRef}
         className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"
       >
-        <form onSubmit={(e) => void handleSearchSubmit(e)} className="flex w-full gap-2 lg:max-w-lg">
+        <form onSubmit={(e) => void handleSearchSubmit(e)} className="flex w-full gap-2 lg:max-w-md">
           <div className="relative flex-1">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
@@ -517,7 +925,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                   onClearSearch();
                 }
               }}
-              placeholder="Cari Kode, No. Sertifikat, Nama, Instansi, Kategori, Juara…"
+              placeholder="Cari Nama, No. Sertifikat, TTL, Perguruan, Sabuk…"
               className={`h-10 w-full rounded-lg border border-slate-300 bg-white pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E3A5F] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/15 sm:text-sm ${
                 queryText ? 'pr-9' : 'pr-3'
               }`}
@@ -541,65 +949,86 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
           >
             Cari
           </button>
-          {isSearchActive && (
+        </form>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={selectedPerguruan}
+            onChange={(e) => setSelectedPerguruan(e.target.value)}
+            aria-label="Filter asal perguruan sertifikat"
+            className="h-10 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 focus:border-[#1E3A5F] focus:outline-none"
+          >
+            <option value="ALL">Semua Perguruan</option>
+            {summary.perguruanDetails.map((g) => (
+              <option key={g.label} value={g.label}>
+                {g.label} ({g.count})
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={selectedRegion}
+            onChange={(e) => setSelectedRegion(e.target.value)}
+            aria-label="Filter kecamatan / kabupaten sertifikat"
+            className="h-10 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 focus:border-[#1E3A5F] focus:outline-none"
+          >
+            <option value="ALL">Semua Kecamatan / Kab.</option>
+            {summary.regionDetails.map((g) => (
+              <option key={g.label} value={g.label}>
+                {g.label} ({g.count})
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={filter}
+            onChange={(e) => onChangeFilter(e.target.value as ParticipantFilter)}
+            aria-label="Filter status sertifikat"
+            className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 focus:border-[#1E3A5F] focus:outline-none"
+          >
+            <option value="all">Semua Status</option>
+            <option value="queue">Antrian Cetak</option>
+            <option value="pending">Belum Cetak</option>
+            <option value="printed">Sudah Cetak</option>
+            <option value="downloaded">Unduh PDF</option>
+          </select>
+
+          {hasAnyActiveFilter && (
             <button
               type="button"
-              onClick={handleClearSearchClick}
-              className="inline-flex h-10 items-center justify-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              onClick={handleResetAllFilters}
+              className="inline-flex h-10 items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
               Reset
             </button>
           )}
-        </form>
-
-        <div className="inline-flex flex-wrap items-center gap-1 self-start rounded-lg bg-slate-100 p-1">
-          {(
-            [
-              { id: 'all', label: 'Semua' },
-              { id: 'queue', label: 'Antrian Cetak' },
-              { id: 'pending', label: 'Belum Cetak' },
-              { id: 'printed', label: 'Sudah Cetak' },
-              { id: 'downloaded', label: 'Unduh PDF' },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onChangeFilter(item.id)}
-              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                filter === item.id
-                  ? 'bg-[#1E3A5F] text-white shadow-sm'
-                  : 'text-slate-600 hover:bg-[#1E3A5F]/10 hover:text-[#1E3A5F] active:bg-[#1E3A5F] active:text-white'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
         </div>
       </div>
 
-      {!isLoading && isSearchActive && (
+      {!isLoading && (hasCrossFilter || isSearchActive) && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#1E3A5F]/20 bg-[#1E3A5F]/5 px-3.5 py-2 text-xs text-slate-700">
           <p>
-            Hasil pencarian{' '}
-            {activeSearchQuery ? (
-              <>
-                untuk <strong className="text-[#1E3A5F]">"{activeSearchQuery}"</strong>
-              </>
-            ) : null}
-            :{' '}
+            Menampilkan{' '}
             <strong className="font-mono text-slate-900 tabular-nums">
-              {filteredSearchItems.length.toLocaleString('id-ID')}
+              {(hasCrossFilter ? crossFilteredItems.length : filteredSearchItems.length).toLocaleString(
+                'id-ID'
+              )}
             </strong>{' '}
-            sertifikat ditemukan
-            {filter !== 'all' ? ' (pada filter aktif)' : ''}.
+            dari{' '}
+            <strong className="font-mono text-slate-900 tabular-nums">
+              {total.toLocaleString('id-ID')}
+            </strong>{' '}
+            sertifikat
+            {selectedPerguruan !== 'ALL' ? ` · Perguruan: ${selectedPerguruan}` : ''}
+            {selectedRegion !== 'ALL' ? ` · Daerah: ${selectedRegion}` : ''}
+            {activeSearchQuery ? ` · Kata kunci: "${activeSearchQuery}"` : ''}
           </p>
           <button
             type="button"
-            onClick={handleClearSearchClick}
+            onClick={handleResetAllFilters}
             className="font-semibold text-[#1E3A5F] hover:underline"
           >
-            Tampilkan semua halaman
+            Tampilkan semua
           </button>
         </div>
       )}
@@ -612,13 +1041,22 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
               <div key={i} className="h-10 animate-pulse rounded-md bg-slate-100" />
             ))}
           </div>
-        ) : displayedItems.length === 0 ? (
+        ) : displayedRows.length === 0 ? (
           <div className="px-6 py-12 text-center">
             <p className="text-sm font-medium text-slate-700">
               {total === 0
                 ? 'Belum ada data sertifikat di acara ini.'
                 : 'Tidak ada data sertifikat yang cocok dengan pencarian atau filter.'}
             </p>
+            {hasAnyActiveFilter && total > 0 && (
+              <button
+                type="button"
+                onClick={handleResetAllFilters}
+                className="mt-4 inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Reset Semua Filter
+              </button>
+            )}
             {total === 0 && isAdmin && (
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
                 {onImportParticipants && (
@@ -657,7 +1095,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
           <>
             {/* Mobile & Tablet (< lg): distinct bordered card per participant, zero horizontal scroll */}
             <div className="space-y-3 bg-slate-100/90 p-2.5 sm:p-3.5 lg:hidden">
-              {displayedItems.map((p) => (
+              {displayedRows.map(({ participant: p, ctx }) => (
                 <article
                   key={p.barcodeKey}
                   className="space-y-3 rounded-xl border border-slate-300 bg-white p-3.5 shadow-xs transition-shadow hover:border-slate-400 hover:shadow-sm sm:p-4"
@@ -709,10 +1147,20 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                     </div>
                     <div className="min-w-0">
                       <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                        Pengcab / Instansi
+                        Pengcab / Perguruan
                       </dt>
                       <dd className="mt-0.5 text-slate-700 break-words">
-                        {p.institution || '—'}
+                        {p.institution || ctx?.perguruan || '—'}
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Kecamatan / Kabupaten
+                      </dt>
+                      <dd className="mt-0.5 font-medium text-[#1E3A5F] break-words">
+                        {ctx?.regionLabel && ctx.regionLabel !== 'BELUM DIISI'
+                          ? ctx.regionLabel
+                          : '—'}
                       </dd>
                     </div>
                     <div className="min-w-0">
@@ -731,14 +1179,6 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                         {p.award || '—'}
                       </dd>
                     </div>
-                    <div className="min-w-0">
-                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                        Unduh PDF
-                      </dt>
-                      <dd className={`mt-0.5 ${p.isDownloaded ? 'font-semibold text-[#9A742B]' : 'text-slate-500'}`}>
-                        {p.isDownloaded ? `Sudah (${p.downloadCount}x)` : 'Belum'}
-                      </dd>
-                    </div>
                     <div className="min-w-0 border-t border-slate-200/70 pt-2">
                       <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
                         Tanggal Ujian / Event
@@ -749,10 +1189,13 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                     </div>
                     <div className="min-w-0 border-t border-slate-200/70 pt-2">
                       <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                        Dikeluarkan / Penyelenggara
+                        Dikeluarkan · PDF
                       </dt>
                       <dd className="mt-0.5 text-slate-700 break-words">
-                        {p.organizer || '—'}
+                        {p.organizer || '—'} ·{' '}
+                        <span className={p.isDownloaded ? 'font-semibold text-[#9A742B]' : 'text-slate-500'}>
+                          {p.isDownloaded ? `Unduh ${p.downloadCount}x` : 'Belum unduh'}
+                        </span>
                       </dd>
                     </div>
                   </dl>
@@ -826,14 +1269,14 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                 <tr>
                   <th className="w-[18%] px-3 py-3">No. Sertifikat / Kode</th>
                   <th className="w-[21%] px-3 py-3">Nama &amp; Tgl Lahir</th>
-                  <th className="w-[17%] px-3 py-3">Pengcab &amp; Sabuk / Kyu</th>
-                  <th className="w-[17%] px-3 py-3">Ujian &amp; Dikeluarkan</th>
+                  <th className="w-[19%] px-3 py-3">Perguruan &amp; Daerah</th>
+                  <th className="w-[15%] px-3 py-3">Ujian &amp; Dikeluarkan</th>
                   <th className="w-[12%] px-3 py-3">Status</th>
                   <th className="w-[15%] px-3 py-3 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {displayedItems.map((p) => (
+                {displayedRows.map(({ participant: p, ctx }) => (
                   <tr key={p.barcodeKey} className="align-top odd:bg-white even:bg-slate-50/60 transition-colors hover:bg-slate-100/80">
                     <td className="px-3 py-3 break-words">
                       <p className="font-mono text-[11px] font-semibold text-[#1E3A5F] tabular-nums break-all">
@@ -855,11 +1298,16 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                     </td>
                     <td className="px-3 py-3 break-words">
                       <p className="text-xs font-medium text-slate-800 leading-snug">
-                        {p.institution || '—'}
+                        {p.institution || ctx?.perguruan || '—'}
                       </p>
                       {(p.category || p.award) && (
                         <p className="mt-0.5 text-[11px] text-slate-600 leading-snug">
                           {[p.category, p.award].filter(Boolean).join(' · ')}
+                        </p>
+                      )}
+                      {ctx?.regionLabel && ctx.regionLabel !== 'BELUM DIISI' && (
+                        <p className="mt-0.5 text-[11px] font-medium text-[#1E3A5F] leading-snug">
+                          {ctx.regionLabel}
                         </p>
                       )}
                     </td>
@@ -967,7 +1415,25 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
         )}
 
         {/* Pagination footer */}
-        {isSearchActive ? (
+        {hasCrossFilter ? (
+          <PaginationBar
+            currentPage={crossPaginated.meta.currentPage}
+            pageSize={pageSize}
+            totalItems={crossFilteredItems.length}
+            itemLabel="sertifikat terfilter"
+            accent="navy"
+            isLoading={isLoading}
+            supportsDirectPageJump={true}
+            onPageChange={(next) => {
+              setCrossPage(next);
+              tableSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }}
+            onPageSizeChange={(nextSize) => {
+              setCrossPage(1);
+              onChangePageSize(nextSize);
+            }}
+          />
+        ) : isSearchActive ? (
           <PaginationBar
             currentPage={searchPaginated.meta.currentPage}
             pageSize={pageSize}
@@ -1044,63 +1510,12 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                   alt={`Pratinjau sertifikat ${previewParticipant.name}`}
                   className={
                     previewOrientation === 'portrait'
-                      ? 'max-h-[52dvh] w-auto max-w-full rounded border border-slate-100 shadow-xs'
-                      : 'w-full max-h-[52dvh] object-contain rounded border border-slate-100 shadow-xs'
+                      ? 'max-h-[72dvh] w-auto max-w-full rounded border border-slate-100 shadow-xs'
+                      : 'w-full max-h-[72dvh] object-contain rounded border border-slate-100 shadow-xs'
                   }
                 />
               </div>
             ) : null}
-
-            <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-2 rounded-xl border border-slate-200 bg-white p-3 text-xs sm:grid-cols-2">
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Nomor Sertifikat / Ijazah
-                </dt>
-                <dd className="mt-0.5 font-mono font-medium text-slate-800 break-all">
-                  {previewParticipant.certificateNumber || resolveCertificateBarcodeValue(previewParticipant)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Tempat / Tanggal Lahir
-                </dt>
-                <dd className={`mt-0.5 break-words ${previewParticipant.ttl ? 'font-medium text-slate-800' : 'italic text-slate-400'}`}>
-                  {previewParticipant.ttl || 'Belum diisi'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Pengcab / Instansi
-                </dt>
-                <dd className="mt-0.5 text-slate-700 break-words">
-                  {previewParticipant.institution || '—'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Sabuk / Kategori &amp; Kyu / Predikat
-                </dt>
-                <dd className="mt-0.5 text-slate-700 break-words">
-                  {[previewParticipant.category, previewParticipant.award].filter(Boolean).join(' · ') || '—'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Tanggal Ujian / Event
-                </dt>
-                <dd className="mt-0.5 text-slate-700 break-words">
-                  {previewParticipant.eventName || '—'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Dikeluarkan / Penyelenggara
-                </dt>
-                <dd className="mt-0.5 text-slate-700 break-words">
-                  {previewParticipant.organizer || '—'}
-                </dd>
-              </div>
-            </dl>
 
             <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-3">
               {isAdmin && onSaveParticipant && (

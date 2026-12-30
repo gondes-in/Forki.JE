@@ -16,6 +16,7 @@ import {
   DEFAULT_IJAZAH_QR_Y,
   getCertificateDimensions,
   getCertificateOrientationFromBg,
+  shouldRenderIjazahLayout,
 } from './certificateLayout';
 
 export {
@@ -415,15 +416,15 @@ export async function renderCertificateToCanvas(
     );
   }
 
-  // When using the built-in SHINDOKA Ijazah template (without a custom replacement background),
-  // clear the sample placeholder values and fill the active participant's own biodata accurately
-  // into each slot on the Ijazah layout.
-  const isDefaultIjazahSheet = isBuiltinIjazah && !config.customBgDataUrl && isImageBg;
+  // When using the SHINDOKA Ijazah portrait sheet (either built-in default or uploaded clean blank portrait template),
+  // fill the active participant's own biodata accurately into each slot including Tempat / Tgl Lahir.
+  const isIjazahSheet = shouldRenderIjazahLayout(config, orientation, isImageBg);
+  const maskSamplePlaceholders = !config.customBgDataUrl;
   const drawDynamicParticipantText =
-    (!isBuiltinIjazah || config.showBuiltinTextOnCustom) && !isDefaultIjazahSheet;
-  const drawFullText = (!isImageBg || config.showBuiltinTextOnCustom) && !isDefaultIjazahSheet;
+    !isIjazahSheet && (!isBuiltinIjazah || config.showBuiltinTextOnCustom);
+  const drawFullText = (!isImageBg || config.showBuiltinTextOnCustom) && !isIjazahSheet;
 
-  if (isDefaultIjazahSheet) {
+  if (isIjazahSheet) {
     const fields = buildIjazahFieldData(participant, config);
     const drawFittedLeftText = (
       text: string,
@@ -492,8 +493,10 @@ export async function renderCertificateToCanvas(
       ctx.stroke();
     };
 
-    // 1. Top Certificate Number — mask original left-aligned sample ("68 /071126-JPR/...") and draw centered below emblem
-    maskRect(14.5, 14.7, 38.5, 2.0);
+    // 1. Top Certificate Number — mask sample number only on built-in sample asset, draw centered below emblem
+    if (maskSamplePlaceholders) {
+      maskRect(14.5, 14.7, 38.5, 2.0);
+    }
     if (config.showCertificateNumber && fields.certificateNumber) {
       drawFittedCenterText(
         fields.certificateNumber,
@@ -509,12 +512,14 @@ export async function renderCertificateToCanvas(
     }
 
     // 2. Biodata Row 1: Nama (colon at 37.06..37.46, value/line at y=56.65..58.63, x=39.05..86.26)
-    maskRect(38.4, 56.3, 48.8, 2.7);
-    drawLine(38.8, 86.3, 58.5);
+    if (maskSamplePlaceholders) {
+      maskRect(38.4, 56.3, 48.8, 2.7);
+      drawLine(38.8, 86.3, 58.5);
+    }
     drawFittedLeftText(
       fields.name || 'NAMA PESERTA',
       canvasWidth * 0.393,
-      canvasHeight * 0.575,
+      canvasHeight * 0.574,
       canvasWidth * 0.465,
       34,
       22,
@@ -524,13 +529,15 @@ export async function renderCertificateToCanvas(
     );
 
     // 3. Biodata Row 2: Tempat / tgl lahir (colon at 37.06..37.51, value/line at y=60.08..62.10, x=38.83..85.69)
-    maskRect(38.4, 59.8, 48.8, 2.7);
-    drawLine(38.8, 86.3, 62.0);
+    if (maskSamplePlaceholders) {
+      maskRect(38.4, 59.8, 48.8, 2.7);
+      drawLine(38.8, 86.3, 62.0);
+    }
     if (fields.ttl) {
       drawFittedLeftText(
         fields.ttl,
         canvasWidth * 0.393,
-        canvasHeight * 0.610,
+        canvasHeight * 0.609,
         canvasWidth * 0.465,
         32,
         22,
@@ -541,13 +548,15 @@ export async function renderCertificateToCanvas(
     }
 
     // 4. Biodata Row 3: Pengcab (colon at ~37.0..37.5, value/line at y=63.31..65.24, x=38.8..85.18)
-    maskRect(38.4, 63.0, 48.8, 2.7);
-    drawLine(38.8, 86.3, 65.1);
+    if (maskSamplePlaceholders) {
+      maskRect(38.4, 63.0, 48.8, 2.7);
+      drawLine(38.8, 86.3, 65.1);
+    }
     if (config.showInstitution && fields.pengcab) {
       drawFittedLeftText(
         fields.pengcab,
         canvasWidth * 0.393,
-        canvasHeight * 0.641,
+        canvasHeight * 0.64,
         canvasWidth * 0.465,
         32,
         22,
@@ -590,13 +599,15 @@ export async function renderCertificateToCanvas(
     );
 
     // 6. Belt & Kyu Rank ("dan berhak menyandang <rank>" — label ends at 47.61, value at 48.92.., y=70.97..72.46)
-    maskRect(48.3, 70.7, 37.5, 2.2);
-    drawLine(48.6, 82.8, 72.3);
+    if (maskSamplePlaceholders) {
+      maskRect(48.3, 70.7, 37.5, 2.2);
+      drawLine(48.6, 82.8, 72.3);
+    }
     if ((config.showAward || fields.rank) && fields.rank) {
       drawFittedLeftText(
         fields.rank,
         canvasWidth * 0.491,
-        canvasHeight * 0.715,
+        canvasHeight * 0.714,
         canvasWidth * 0.332,
         27,
         19,
@@ -732,9 +743,20 @@ export async function renderCertificateToCanvas(
       ctx.stroke();
     }
 
+    // Tempat / Tanggal Lahir (dynamic themes & landscape custom templates)
+    const ttlText = (participant.ttl || '').trim();
+    const baseInstYPos = (canvasHeight * config.institutionY) / 100;
+    const ttlYPos =
+      nameYPos + Math.max(effectiveFontSize * 0.92, Math.min(82, (baseInstYPos - nameYPos) * 0.46));
+    if (ttlText) {
+      ctx.fillStyle = isImageBg ? config.nameColor : palette.muted;
+      ctx.font = '500 28px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(`Tempat / Tgl Lahir: ${ttlText}`, cx, ttlYPos);
+    }
+
     // Institution
     if (config.showInstitution && participant.institution) {
-      const instYPos = (canvasHeight * config.institutionY) / 100;
+      const instYPos = ttlText ? Math.max(baseInstYPos, ttlYPos + 52) : baseInstYPos;
       ctx.fillStyle = isImageBg ? config.nameColor : palette.muted;
       ctx.font = '600 36px "Plus Jakarta Sans", sans-serif';
       ctx.fillText(participant.institution, cx, instYPos);
