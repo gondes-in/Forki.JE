@@ -184,3 +184,18 @@ test('revertSingleAssetDraft on memberCardBack keeps unsaved memberCardFront int
   assert.equal(reverted.memberCardTemplates.frontDataUrl, 'data:image/jpeg;base64,FRONT_DRAFT');
   assert.equal(reverted.memberCardTemplates.backDataUrl, 'data:image/jpeg;base64,BACK_SAVED');
 });
+
+test('fieldPositions changes trigger dirty state and clear when resetting to default template', () => {
+  assert.equal(
+    areCertSettingsEqual(BASE_CERT, { ...BASE_CERT, fieldPositions: {} }),
+    true
+  );
+  const moved: CertificateConfig = {
+    ...BASE_CERT,
+    fieldPositions: { ttl: { x: 25, y: 62.5 } },
+  };
+  assert.equal(areCertSettingsEqual(BASE_CERT, moved), false);
+
+  const removed = applyAssetValueToDraft('templateBg', null, moved, BASE_MEMBER, 'ijazah');
+  assert.deepEqual(removed.certConfig.fieldPositions, {});
+});

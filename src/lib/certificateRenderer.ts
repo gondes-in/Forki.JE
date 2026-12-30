@@ -16,8 +16,10 @@ import {
   DEFAULT_IJAZAH_QR_Y,
   getCertificateDimensions,
   getCertificateOrientationFromBg,
+  resolveIjazahFieldPos,
   shouldRenderIjazahLayout,
 } from './certificateLayout';
+import { resolveDynamicFieldPositions } from './certificateDrag';
 
 export {
   CERT_HEIGHT,
@@ -62,6 +64,7 @@ export const DEFAULT_CERT_CONFIG: CertificateConfig = {
   qrSize: DEFAULT_IJAZAH_QR_SIZE,
   qrX: DEFAULT_IJAZAH_QR_X,
   qrY: DEFAULT_IJAZAH_QR_Y,
+  fieldPositions: {},
 };
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -493,6 +496,18 @@ export async function renderCertificateToCanvas(
       ctx.stroke();
     };
 
+    const certNoPos = resolveIjazahFieldPos('certificateNumber', config.fieldPositions);
+    const namePos = resolveIjazahFieldPos('name', config.fieldPositions);
+    const ttlPos = resolveIjazahFieldPos('ttl', config.fieldPositions);
+    const instPos = resolveIjazahFieldPos('institution', config.fieldPositions);
+    const examDatePos = resolveIjazahFieldPos('examDate', config.fieldPositions);
+    const examCityPos = resolveIjazahFieldPos('examCity', config.fieldPositions);
+    const awardPos = resolveIjazahFieldPos('award', config.fieldPositions);
+    const issuedAtPos = resolveIjazahFieldPos('issuedAt', config.fieldPositions);
+    const examLineCustomized = Boolean(
+      config.fieldPositions?.examDate || config.fieldPositions?.examCity
+    );
+
     // 1. Top Certificate Number — mask sample number only on built-in sample asset, draw centered below emblem
     if (maskSamplePlaceholders) {
       maskRect(14.5, 14.7, 38.5, 2.0);
@@ -500,8 +515,8 @@ export async function renderCertificateToCanvas(
     if (config.showCertificateNumber && fields.certificateNumber) {
       drawFittedCenterText(
         fields.certificateNumber,
-        canvasWidth * 0.5,
-        canvasHeight * 0.168,
+        (canvasWidth * certNoPos.x) / 100,
+        (canvasHeight * certNoPos.y) / 100,
         canvasWidth * 0.7,
         28,
         20,
@@ -518,8 +533,8 @@ export async function renderCertificateToCanvas(
     }
     drawFittedLeftText(
       fields.name || 'NAMA PESERTA',
-      canvasWidth * 0.393,
-      canvasHeight * 0.574,
+      (canvasWidth * namePos.x) / 100,
+      (canvasHeight * namePos.y) / 100,
       canvasWidth * 0.465,
       34,
       22,
@@ -536,8 +551,8 @@ export async function renderCertificateToCanvas(
     if (fields.ttl) {
       drawFittedLeftText(
         fields.ttl,
-        canvasWidth * 0.393,
-        canvasHeight * 0.609,
+        (canvasWidth * ttlPos.x) / 100,
+        (canvasHeight * ttlPos.y) / 100,
         canvasWidth * 0.465,
         32,
         22,
@@ -555,8 +570,8 @@ export async function renderCertificateToCanvas(
     if (config.showInstitution && fields.pengcab) {
       drawFittedLeftText(
         fields.pengcab,
-        canvasWidth * 0.393,
-        canvasHeight * 0.64,
+        (canvasWidth * instPos.x) / 100,
+        (canvasHeight * instPos.y) / 100,
         canvasWidth * 0.465,
         32,
         22,
@@ -573,8 +588,8 @@ export async function renderCertificateToCanvas(
     }
     drawFittedCenterText(
       fields.examDate,
-      canvasWidth * 0.549,
-      canvasHeight * 0.691,
+      (canvasWidth * examDatePos.x) / 100,
+      (canvasHeight * examDatePos.y) / 100,
       canvasWidth * 0.168,
       25,
       18,
@@ -582,18 +597,20 @@ export async function renderCertificateToCanvas(
       '"Noto Serif", Georgia, serif',
       '#111827'
     );
-    ctx.fillStyle = '#1F2937';
-    ctx.font = '500 27px "Noto Serif", Georgia, serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('di', canvasWidth * 0.649, canvasHeight * 0.691);
+    if (!examLineCustomized) {
+      ctx.fillStyle = '#1F2937';
+      ctx.font = '500 27px "Noto Serif", Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('di', canvasWidth * 0.649, canvasHeight * 0.691);
+    }
     if (maskSamplePlaceholders) {
       drawLine(66.3, 85.4, 69.9);
     }
     drawFittedCenterText(
       fields.examCity,
-      canvasWidth * 0.758,
-      canvasHeight * 0.691,
+      (canvasWidth * examCityPos.x) / 100,
+      (canvasHeight * examCityPos.y) / 100,
       canvasWidth * 0.186,
       25,
       18,
@@ -610,8 +627,8 @@ export async function renderCertificateToCanvas(
     if ((config.showAward || fields.rank) && fields.rank) {
       drawFittedLeftText(
         fields.rank,
-        canvasWidth * 0.491,
-        canvasHeight * 0.714,
+        (canvasWidth * awardPos.x) / 100,
+        (canvasHeight * awardPos.y) / 100,
         canvasWidth * 0.332,
         27,
         19,
@@ -628,8 +645,8 @@ export async function renderCertificateToCanvas(
     if (fields.issuedAt) {
       drawFittedLeftText(
         fields.issuedAt,
-        canvasWidth * 0.598,
-        canvasHeight * 0.749,
+        (canvasWidth * issuedAtPos.x) / 100,
+        (canvasHeight * issuedAtPos.y) / 100,
         canvasWidth * 0.258,
         26,
         19,
@@ -660,6 +677,18 @@ export async function renderCertificateToCanvas(
   ctx.textBaseline = 'middle';
 
   if (drawDynamicParticipantText) {
+    const dynPos = resolveDynamicFieldPositions(config, canvasHeight, drawFullText);
+    const certNumXPos = (canvasWidth * dynPos.certificateNumber.x) / 100;
+    const certNumYPos = (canvasHeight * dynPos.certificateNumber.y) / 100;
+    const nameXPos = (canvasWidth * dynPos.name.x) / 100;
+    const nameYPos = (canvasHeight * dynPos.name.y) / 100;
+    const ttlXPos = (canvasWidth * dynPos.ttl.x) / 100;
+    const ttlYPos = (canvasHeight * dynPos.ttl.y) / 100;
+    const instXPos = (canvasWidth * dynPos.institution.x) / 100;
+    const instYPos = (canvasHeight * dynPos.institution.y) / 100;
+    const detailXPos = (canvasWidth * dynPos.award.x) / 100;
+    const detailYPos = (canvasHeight * dynPos.award.y) / 100;
+
     if (drawFullText) {
       const headerTop = config.logoDataUrl ? 344 : 262;
       const effectiveOrganizer = participant.organizer?.trim() || config.organizer.trim();
@@ -674,10 +703,6 @@ export async function renderCertificateToCanvas(
       ctx.fillText(config.heading.trim() || 'SERTIFIKAT PENGHARGAAN', cx, headerTop + 98);
 
       const certNumFontSize = config.certificateNumberFontSize ?? 28;
-      const certNumYPos =
-        config.certificateNumberY != null
-          ? (canvasHeight * config.certificateNumberY) / 100
-          : headerTop + 174;
       if (config.showCertificateNumber && (participant.certificateNumber || participant.barcode)) {
         ctx.fillStyle = palette.muted;
         ctx.font = `500 ${certNumFontSize}px "JetBrains Mono", monospace`;
@@ -685,7 +710,7 @@ export async function renderCertificateToCanvas(
           participant.certificateNumber
             ? `Nomor: ${participant.certificateNumber}`
             : `Kode Peserta: ${participant.barcode}`,
-          cx,
+          certNumXPos,
           certNumYPos
         );
       }
@@ -709,20 +734,18 @@ export async function renderCertificateToCanvas(
       (participant.certificateNumber || participant.barcode)
     ) {
       const certNumFontSize = config.certificateNumberFontSize ?? 32;
-      const certNumYPercent = config.certificateNumberY ?? Math.max(8, config.nameY - 12);
       ctx.fillStyle = config.nameColor || '#0F172A';
       ctx.font = `600 ${certNumFontSize}px "JetBrains Mono", monospace`;
       ctx.fillText(
         participant.certificateNumber
           ? `Nomor: ${participant.certificateNumber}`
           : `Kode Peserta: ${participant.barcode}`,
-        cx,
-        (canvasHeight * certNumYPercent) / 100
+        certNumXPos,
+        certNumYPos
       );
     }
 
     // Participant Name
-    const nameYPos = (canvasHeight * config.nameY) / 100;
     let effectiveFontSize = config.nameFontSize;
     const maxNameWidth = canvasWidth - 360;
     ctx.font = `700 ${effectiveFontSize}px "Playfair Display", Georgia, serif`;
@@ -734,7 +757,7 @@ export async function renderCertificateToCanvas(
       ctx.font = `700 ${effectiveFontSize}px "Playfair Display", Georgia, serif`;
     }
     ctx.fillStyle = isImageBg ? config.nameColor : palette.nameDefault;
-    ctx.fillText(participant.name || 'Nama Peserta', cx, nameYPos);
+    ctx.fillText(participant.name || 'Nama Peserta', nameXPos, nameYPos);
 
     if (!isImageBg) {
       const measuredName = Math.min(
@@ -744,36 +767,31 @@ export async function renderCertificateToCanvas(
       ctx.strokeStyle = palette.rule;
       ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.moveTo(cx - Math.max(360, measuredName / 2), nameYPos + effectiveFontSize * 0.62);
-      ctx.lineTo(cx + Math.max(360, measuredName / 2), nameYPos + effectiveFontSize * 0.62);
+      ctx.moveTo(nameXPos - Math.max(360, measuredName / 2), nameYPos + effectiveFontSize * 0.62);
+      ctx.lineTo(nameXPos + Math.max(360, measuredName / 2), nameYPos + effectiveFontSize * 0.62);
       ctx.stroke();
     }
 
     // Tempat / Tanggal Lahir (dynamic themes & landscape custom templates)
     const ttlText = (participant.ttl || '').trim();
-    const baseInstYPos = (canvasHeight * config.institutionY) / 100;
-    const ttlYPos =
-      nameYPos + Math.max(effectiveFontSize * 0.92, Math.min(82, (baseInstYPos - nameYPos) * 0.46));
     if (ttlText) {
       ctx.fillStyle = isImageBg ? config.nameColor : palette.muted;
       ctx.font = '500 28px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(`Tempat / Tgl Lahir: ${ttlText}`, cx, ttlYPos);
+      ctx.fillText(`Tempat / Tgl Lahir: ${ttlText}`, ttlXPos, ttlYPos);
     }
 
     // Institution
     if (config.showInstitution && participant.institution) {
-      const instYPos = ttlText ? Math.max(baseInstYPos, ttlYPos + 52) : baseInstYPos;
       ctx.fillStyle = isImageBg ? config.nameColor : palette.muted;
       ctx.font = '600 36px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(participant.institution, cx, instYPos);
+      ctx.fillText(participant.institution, instXPos, instYPos);
     }
 
     // Award & Category
-    const detailYPos = (canvasHeight * config.detailY) / 100;
     if (config.showAward && participant.award) {
       ctx.fillStyle = isImageBg ? config.nameColor : palette.primary;
       ctx.font = '700 44px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(participant.award, cx, detailYPos);
+      ctx.fillText(participant.award, detailXPos, detailYPos);
     }
 
     if (drawFullText) {
@@ -783,12 +801,12 @@ export async function renderCertificateToCanvas(
       const fullBody = `${config.bodyPrefix.trim()} ${effectiveEventName}${categoryText}`.trim();
       ctx.fillStyle = palette.muted;
       ctx.font = '400 32px "Plus Jakarta Sans", sans-serif';
-      drawWrappedText(ctx, fullBody, cx, descStart, Math.min(1720, canvasWidth - 320), 48);
+      drawWrappedText(ctx, fullBody, detailXPos, descStart, Math.min(1720, canvasWidth - 320), 48);
     } else if (participant.category) {
       const catY = config.showAward && participant.award ? detailYPos + 54 : detailYPos;
       ctx.fillStyle = config.nameColor || palette.muted;
       ctx.font = '500 32px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(participant.category, cx, catY);
+      ctx.fillText(participant.category, detailXPos, catY);
     }
 
     // Signatories

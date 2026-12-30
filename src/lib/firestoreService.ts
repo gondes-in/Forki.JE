@@ -45,6 +45,7 @@ import type {
   PrintQueueStatus,
   TemplateAssetId,
 } from '../types';
+import { sanitizeFieldPositions } from './certificateLayout';
 import { DEFAULT_CERT_CONFIG } from './certificateRenderer';
 import { buildCertificatesCsvText } from './certificateUtils';
 import { matchesParticipantSearch } from './listPagination';
@@ -248,6 +249,7 @@ function settingsPayloadFromConfig(config: CertificateConfig) {
     qrSize: Math.max(60, Math.min(400, Number(config.qrSize) || 180)),
     qrX: Math.max(0, Math.min(100, Number.isFinite(Number(config.qrX)) ? Number(config.qrX) : 50)),
     qrY: Math.max(0, Math.min(100, Number.isFinite(Number(config.qrY)) ? Number(config.qrY) : 84.5)),
+    fieldPositions: sanitizeFieldPositions(config.fieldPositions),
     hasCustomBg: Boolean(config.hasCustomBg || config.customBgDataUrl),
     updatedAt: serverTimestamp(),
   };
@@ -1859,6 +1861,7 @@ export async function loadCertificateSettings(
         qrSize: Number(data.qrSize ?? DEFAULT_CERT_CONFIG.qrSize),
         qrX: Number(data.qrX ?? DEFAULT_CERT_CONFIG.qrX),
         qrY: Number(data.qrY ?? DEFAULT_CERT_CONFIG.qrY),
+        fieldPositions: sanitizeFieldPositions(data.fieldPositions),
         hasCustomBg: Boolean(data.hasCustomBg),
       };
     } catch {
@@ -1902,6 +1905,7 @@ export async function loadCertificateSettings(
       qrSize: Number(data.qrSize ?? DEFAULT_CERT_CONFIG.qrSize),
       qrX: Number(data.qrX ?? DEFAULT_CERT_CONFIG.qrX),
       qrY: Number(data.qrY ?? DEFAULT_CERT_CONFIG.qrY),
+      fieldPositions: sanitizeFieldPositions(data.fieldPositions),
       hasCustomBg: Boolean(data.hasCustomBg),
     };
   } catch (error) {

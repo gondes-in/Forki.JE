@@ -1,5 +1,6 @@
 import type {
   CertificateConfig,
+  CertificateFieldPositions,
   CertificateThemeId,
   MemberCardTemplates,
   TemplateAssetId,
@@ -8,6 +9,8 @@ import {
   DEFAULT_IJAZAH_QR_SIZE,
   DEFAULT_IJAZAH_QR_X,
   DEFAULT_IJAZAH_QR_Y,
+  areFieldPositionsEqual,
+  sanitizeFieldPositions,
 } from './certificateLayout';
 
 export const MEMBER_CARD_ASSET_IDS: readonly TemplateAssetId[] = [
@@ -63,6 +66,7 @@ export interface PersistedCertSettingsSnapshot {
   qrSize: number;
   qrX: number;
   qrY: number;
+  fieldPositions: CertificateFieldPositions;
   hasCustomBg: boolean;
 }
 
@@ -119,6 +123,7 @@ export function extractCertSettingsSnapshot(
     qrSize: Math.max(60, Math.min(400, toFiniteNumber(config.qrSize, 180))),
     qrX: Math.max(0, Math.min(100, toFiniteNumber(config.qrX, 50))),
     qrY: Math.max(0, Math.min(100, toFiniteNumber(config.qrY, 84.5))),
+    fieldPositions: sanitizeFieldPositions(config.fieldPositions),
     hasCustomBg: Boolean(config.hasCustomBg || config.customBgDataUrl),
   };
 }
@@ -129,8 +134,10 @@ export function areCertSettingsEqual(
 ): boolean {
   const snapA = extractCertSettingsSnapshot(a);
   const snapB = extractCertSettingsSnapshot(b);
-  return (Object.keys(snapA) as Array<keyof PersistedCertSettingsSnapshot>).every(
-    (key) => snapA[key] === snapB[key]
+  return (Object.keys(snapA) as Array<keyof PersistedCertSettingsSnapshot>).every((key) =>
+    key === 'fieldPositions'
+      ? areFieldPositionsEqual(snapA.fieldPositions, snapB.fieldPositions)
+      : snapA[key] === snapB[key]
   );
 }
 
@@ -257,6 +264,7 @@ export function applyAssetValueToDraft(
           qrX: DEFAULT_IJAZAH_QR_X,
           qrY: DEFAULT_IJAZAH_QR_Y,
           qrSize: DEFAULT_IJAZAH_QR_SIZE,
+          fieldPositions: {},
         },
         memberCardTemplates: draftMember,
       };
@@ -375,6 +383,7 @@ export function buildConfigForTemplateBgSave(
     qrX: DEFAULT_IJAZAH_QR_X,
     qrY: DEFAULT_IJAZAH_QR_Y,
     qrSize: DEFAULT_IJAZAH_QR_SIZE,
+    fieldPositions: {},
   };
 }
 

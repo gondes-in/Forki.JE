@@ -114,6 +114,23 @@ export interface PrintQueueItem {
 
 export type CertificateThemeId = 'ijazah' | 'klasik' | 'modern' | 'akademik' | 'custom';
 
+export type CertificateFieldKey =
+  | 'certificateNumber'
+  | 'name'
+  | 'ttl'
+  | 'institution'
+  | 'examDate'
+  | 'examCity'
+  | 'award'
+  | 'issuedAt';
+
+export interface CertificateFieldPos {
+  x: number;
+  y: number;
+}
+
+export type CertificateFieldPositions = Partial<Record<CertificateFieldKey, CertificateFieldPos>>;
+
 export interface CertificateConfig {
   theme: CertificateThemeId;
   eventName: string;
@@ -147,6 +164,7 @@ export interface CertificateConfig {
   qrSize: number;
   qrX: number;
   qrY: number;
+  fieldPositions?: CertificateFieldPositions;
 }
 
 export type TemplateAssetId =

@@ -43,8 +43,10 @@ import {
   DRAGGABLE_ELEMENT_LABELS,
   type DraggableCertElement,
   applyDragPosition,
+  applySliderYToField,
   detectDraggableElement,
   extractFirstFileFromDrop,
+  getDraggableFieldBoxes,
 } from '../lib/certificateDrag';
 import { DEFAULT_FORKI_VALID_UNTIL } from '../lib/forkiMemberUtils';
 import { compressImageToDataUrl } from '../lib/imageCompress';
@@ -160,7 +162,9 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   const dragDepthRef = useRef<Partial<Record<TemplateAssetId, number>>>({});
   const [activeDragElement, setActiveDragElement] = useState<DraggableCertElement | null>(null);
   const [hoveredDragElement, setHoveredDragElement] = useState<DraggableCertElement | null>(null);
+  const [isCanvasHovered, setIsCanvasHovered] = useState(false);
   const activeDragPointerIdRef = useRef<number | null>(null);
+  const dragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
 
   const [previewName, setPreviewName] = useState('');
   const [previewCertNumber, setPreviewCertNumber] = useState('');
@@ -523,10 +527,25 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
     },
   });
 
+  const isImageBgForPreview = draftConfig.theme === 'ijazah' || Boolean(draftConfig.customBgDataUrl);
   const isCurrentIjazahSheet = shouldRenderIjazahLayout(
     draftConfig,
     previewOrientation,
-    draftConfig.theme === 'ijazah' || Boolean(draftConfig.customBgDataUrl)
+    isImageBgForPreview
+  );
+  const isDrawFullText =
+    (!isImageBgForPreview || draftConfig.showBuiltinTextOnCustom) && !isCurrentIjazahSheet;
+
+  const draggableBoxes = useMemo(
+    () =>
+      getDraggableFieldBoxes(
+        draftConfig,
+        previewDims.width,
+        previewDims.height,
+        isCurrentIjazahSheet,
+        isDrawFullText
+      ),
+    [draftConfig, previewDims.width, previewDims.height, isCurrentIjazahSheet, isDrawFullText]
   );
 
   const getCanvasPointerPct = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -545,16 +564,25 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
       draftConfig,
       previewDims.width,
       previewDims.height,
-      isCurrentIjazahSheet
+      isCurrentIjazahSheet,
+      isDrawFullText
     );
     if (!hit) return;
     e.preventDefault();
+    const box = draggableBoxes.find((b) => b.id === hit);
+    dragOffsetRef.current = box
+      ? { dx: xPct - box.anchorX, dy: yPct - box.anchorY }
+      : { dx: 0, dy: 0 };
     activeDragPointerIdRef.current = e.pointerId;
     setActiveDragElement(hit);
     setHoveredDragElement(hit);
     e.currentTarget.setPointerCapture(e.pointerId);
-    const patch = applyDragPosition(hit, xPct, yPct);
-    setDraftConfig((prev) => ({ ...prev, ...patch }));
+    const targetX = xPct - dragOffsetRef.current.dx;
+    const targetY = yPct - dragOffsetRef.current.dy;
+    setDraftConfig((prev) => ({
+      ...prev,
+      ...applyDragPosition(hit, targetX, targetY, prev),
+    }));
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -562,8 +590,12 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
     const { xPct, yPct } = getCanvasPointerPct(e);
     if (activeDragElement && activeDragPointerIdRef.current === e.pointerId) {
       e.preventDefault();
-      const patch = applyDragPosition(activeDragElement, xPct, yPct);
-      setDraftConfig((prev) => ({ ...prev, ...patch }));
+      const targetX = xPct - dragOffsetRef.current.dx;
+      const targetY = yPct - dragOffsetRef.current.dy;
+      setDraftConfig((prev) => ({
+        ...prev,
+        ...applyDragPosition(activeDragElement, targetX, targetY, prev),
+      }));
       return;
     }
     const hit = detectDraggableElement(
@@ -572,7 +604,8 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
       draftConfig,
       previewDims.width,
       previewDims.height,
-      isCurrentIjazahSheet
+      isCurrentIjazahSheet,
+      isDrawFullText
     );
     setHoveredDragElement(hit);
   };
@@ -585,6 +618,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
         // ignore
       }
       activeDragPointerIdRef.current = null;
+      dragOffsetRef.current = { dx: 0, dy: 0 };
       setActiveDragElement(null);
     }
   };
@@ -1540,7 +1574,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   onChange={(e) =>
                     setDraftConfig((prev) => ({
                       ...prev,
-                      certificateNumberY: Number(e.target.value),
+                      ...applySliderYToField(prev, 'certificateNumber', Number(e.target.value)),
                     }))
                   }
                   className="mt-1 w-full accent-[#1E3A5F]"
@@ -1585,7 +1619,10 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   max={80}
                   value={draftConfig.nameY}
                   onChange={(e) =>
-                    setDraftConfig((prev) => ({ ...prev, nameY: Number(e.target.value) }))
+                    setDraftConfig((prev) => ({
+                      ...prev,
+                      ...applySliderYToField(prev, 'name', Number(e.target.value)),
+                    }))
                   }
                   className="mt-1 w-full accent-[#1E3A5F]"
                 />
@@ -1617,7 +1654,10 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   max={88}
                   value={draftConfig.institutionY}
                   onChange={(e) =>
-                    setDraftConfig((prev) => ({ ...prev, institutionY: Number(e.target.value) }))
+                    setDraftConfig((prev) => ({
+                      ...prev,
+                      ...applySliderYToField(prev, 'institution', Number(e.target.value)),
+                    }))
                   }
                   className="mt-1 w-full accent-[#1E3A5F]"
                 />
@@ -1633,7 +1673,10 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   max={92}
                   value={draftConfig.detailY}
                   onChange={(e) =>
-                    setDraftConfig((prev) => ({ ...prev, detailY: Number(e.target.value) }))
+                    setDraftConfig((prev) => ({
+                      ...prev,
+                      ...applySliderYToField(prev, 'award', Number(e.target.value)),
+                    }))
                   }
                   className="mt-1 w-full accent-[#1E3A5F]"
                 />
@@ -1938,18 +1981,47 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                 } ${previewOrientation === 'portrait' ? 'mx-auto max-w-[520px]' : ''}`}
               >
                 {renderDragDropOverlay('templateBg')}
+                {isAdmin && (isCanvasHovered || activeDragElement) && (
+                  <div className="pointer-events-none absolute inset-0 z-[5]">
+                    {draggableBoxes.map((box) => {
+                      const isActive = activeDragElement === box.id;
+                      const isHovered = !activeDragElement && hoveredDragElement === box.id;
+                      return (
+                        <div
+                          key={box.id}
+                          style={{
+                            left: `${box.left}%`,
+                            top: `${box.top}%`,
+                            width: `${box.width}%`,
+                            height: `${box.height}%`,
+                          }}
+                          className={`absolute rounded-sm transition-colors ${
+                            isActive
+                              ? 'border-2 border-[#1E3A5F] bg-[#1E3A5F]/15 shadow-sm'
+                              : isHovered
+                                ? 'border-2 border-dashed border-[#1E3A5F] bg-[#1E3A5F]/10'
+                                : 'border border-dashed border-[#1E3A5F]/35 bg-white/5'
+                          }`}
+                        >
+                          {(isHovered || isActive) && (
+                            <span className="absolute -top-5 left-0 whitespace-nowrap rounded bg-[#1E3A5F] px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-sm">
+                              {box.label}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
                 {activeDragElement && (
-                  <div className="pointer-events-none absolute top-2 left-1/2 z-10 -translate-x-1/2 rounded-md bg-slate-900/85 px-2.5 py-1 font-mono text-[11px] font-semibold text-white shadow">
-                    {DRAGGABLE_ELEMENT_LABELS[activeDragElement]}
-                    {activeDragElement === 'qr'
-                      ? ` · X ${draftConfig.qrX}% · Y ${draftConfig.qrY}%`
-                      : activeDragElement === 'certificateNumber'
-                        ? ` · Y ${draftConfig.certificateNumberY ?? 16}%`
-                        : activeDragElement === 'name'
-                          ? ` · Y ${draftConfig.nameY}%`
-                          : activeDragElement === 'institution'
-                            ? ` · Y ${draftConfig.institutionY}%`
-                            : ` · Y ${draftConfig.detailY}%`}
+                  <div className="pointer-events-none absolute top-2 left-1/2 z-10 -translate-x-1/2 rounded-md bg-slate-900/90 px-2.5 py-1 font-mono text-[11px] font-semibold text-white shadow">
+                    {(() => {
+                      const activeBox = draggableBoxes.find((b) => b.id === activeDragElement);
+                      if (activeDragElement === 'qr') {
+                        return `${DRAGGABLE_ELEMENT_LABELS.qr} · X ${draftConfig.qrX}% · Y ${draftConfig.qrY}%`;
+                      }
+                      return `${DRAGGABLE_ELEMENT_LABELS[activeDragElement]} · X ${activeBox?.anchorX ?? 50}% · Y ${activeBox?.anchorY ?? 50}%`;
+                    })()}
                   </div>
                 )}
                 <canvas
@@ -1960,7 +2032,11 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   onPointerMove={handleCanvasPointerMove}
                   onPointerUp={handleCanvasPointerUp}
                   onPointerCancel={handleCanvasPointerUp}
+                  onPointerEnter={() => {
+                    if (isAdmin) setIsCanvasHovered(true);
+                  }}
                   onPointerLeave={() => {
+                    setIsCanvasHovered(false);
                     if (!activeDragElement) setHoveredDragElement(null);
                   }}
                   className={`block h-auto w-full select-none ${
@@ -1979,11 +2055,10 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                     previewOrientation === 'portrait' ? 'text-center' : ''
                   }`}
                 >
-                  Seret &amp; lepas file gambar ke area pratinjau untuk mengganti template, atau seret{' '}
-                  {isCurrentIjazahSheet
-                    ? 'QR Code langsung di gambar'
-                    : 'QR Code, Nomor, Nama, Instansi, atau Predikat langsung di gambar'}{' '}
-                  untuk mengatur posisi.
+                  Arahkan kursor lalu seret langsung <strong>semua isian data sertifikat</strong>{' '}
+                  (Nomor, Nama, TTL, Pengcab/Instansi, Tanggal/Kota Ujian, Sabuk/Predikat,
+                  Dikeluarkan di) maupun <strong>QR Code</strong> ke posisi mana saja. Seret &amp;
+                  lepas file gambar ke area pratinjau untuk mengganti template.
                 </p>
               )}
             </div>

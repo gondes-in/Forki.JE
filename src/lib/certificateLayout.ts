@@ -1,4 +1,11 @@
-import type { CertificateConfig, CertificateThemeId, Participant } from '../types';
+import type {
+  CertificateConfig,
+  CertificateFieldKey,
+  CertificateFieldPos,
+  CertificateFieldPositions,
+  CertificateThemeId,
+  Participant,
+} from '../types';
 
 export type CertificateOrientation = 'portrait' | 'landscape';
 
@@ -217,4 +224,85 @@ export function buildIjazahFieldData(
     rank,
     issuedAt,
   };
+}
+
+export const CERTIFICATE_FIELD_KEYS: readonly CertificateFieldKey[] = [
+  'certificateNumber',
+  'name',
+  'ttl',
+  'institution',
+  'examDate',
+  'examCity',
+  'award',
+  'issuedAt',
+];
+
+export interface IjazahFieldAnchor extends CertificateFieldPos {
+  align: 'left' | 'center';
+  boxWidthPct: number;
+  boxHeightPct: number;
+}
+
+export const DEFAULT_IJAZAH_FIELD_ANCHORS: Record<CertificateFieldKey, IjazahFieldAnchor> = {
+  certificateNumber: { x: 50, y: 16.8, align: 'center', boxWidthPct: 48, boxHeightPct: 3.2 },
+  name: { x: 39.3, y: 57.4, align: 'left', boxWidthPct: 46.5, boxHeightPct: 3.2 },
+  ttl: { x: 39.3, y: 60.9, align: 'left', boxWidthPct: 46.5, boxHeightPct: 3.2 },
+  institution: { x: 39.3, y: 64.0, align: 'left', boxWidthPct: 46.5, boxHeightPct: 3.2 },
+  examDate: { x: 54.9, y: 69.1, align: 'center', boxWidthPct: 17.5, boxHeightPct: 2.8 },
+  examCity: { x: 75.8, y: 69.1, align: 'center', boxWidthPct: 19.0, boxHeightPct: 2.8 },
+  award: { x: 49.1, y: 71.4, align: 'left', boxWidthPct: 33.5, boxHeightPct: 2.8 },
+  issuedAt: { x: 59.8, y: 74.9, align: 'left', boxWidthPct: 26.5, boxHeightPct: 2.8 },
+};
+
+function roundCoord(value: number): number {
+  return Math.round(value * 2) / 2;
+}
+
+export function sanitizeFieldPositions(raw: unknown): CertificateFieldPositions {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const record = raw as Record<string, unknown>;
+  const result: CertificateFieldPositions = {};
+  for (const key of CERTIFICATE_FIELD_KEYS) {
+    const entry = record[key];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const x = Number((entry as Record<string, unknown>).x);
+    const y = Number((entry as Record<string, unknown>).y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    result[key] = {
+      x: roundCoord(Math.max(2, Math.min(98, x))),
+      y: roundCoord(Math.max(3, Math.min(97, y))),
+    };
+  }
+  return result;
+}
+
+export function areFieldPositionsEqual(
+  a?: CertificateFieldPositions | null,
+  b?: CertificateFieldPositions | null
+): boolean {
+  const normA = sanitizeFieldPositions(a);
+  const normB = sanitizeFieldPositions(b);
+  for (const key of CERTIFICATE_FIELD_KEYS) {
+    const pa = normA[key];
+    const pb = normB[key];
+    if (!pa && !pb) continue;
+    if (!pa || !pb) return false;
+    if (pa.x !== pb.x || pa.y !== pb.y) return false;
+  }
+  return true;
+}
+
+export function resolveIjazahFieldPos(
+  key: CertificateFieldKey,
+  fieldPositions?: CertificateFieldPositions | null
+): CertificateFieldPos {
+  const custom = fieldPositions?.[key];
+  if (custom && Number.isFinite(Number(custom.x)) && Number.isFinite(Number(custom.y))) {
+    return {
+      x: Math.max(2, Math.min(98, Number(custom.x))),
+      y: Math.max(3, Math.min(97, Number(custom.y))),
+    };
+  }
+  const def = DEFAULT_IJAZAH_FIELD_ANCHORS[key];
+  return { x: def.x, y: def.y };
 }
