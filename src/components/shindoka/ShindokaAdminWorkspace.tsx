@@ -1012,21 +1012,51 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
 
               {schemaStatus && schemaStatus.configured && !schemaStatus.ready && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
-                  <span>
-                    Tabel database Supabase belum dibuat. Jalankan file{' '}
-                    <strong className="font-semibold">SKRIP_DATABASE_SUPABASE_SHINDOKA.txt</strong>{' '}
-                    di Supabase SQL Editor, setelah itu login otomatis aktif dengan{' '}
-                    <code className="font-mono font-semibold">admin</code> /{' '}
-                    <code className="font-mono font-semibold">admin123</code>.
-                  </span>
+                  {schemaStatus.settingsReady && schemaStatus.ijazahPermissionDenied ? (
+                    <span className="min-w-0 flex-1">
+                      Tabel database sudah dibuat, tetapi izin baca tabel{' '}
+                      <code className="font-mono font-semibold">public.ijazah</code> belum aktif.
+                      Jalankan 1 baris ini di Supabase SQL Editor:{' '}
+                      <code className="mt-1 block break-all rounded bg-amber-100/90 px-2 py-1 font-mono text-[11px] font-semibold text-amber-950">
+                        GRANT SELECT ON public.ijazah TO anon, authenticated; GRANT INSERT, UPDATE, DELETE ON public.ijazah TO authenticated;
+                      </code>
+                    </span>
+                  ) : (
+                    <span>
+                      Tabel database Supabase belum dibuat. Jalankan file{' '}
+                      <strong className="font-semibold">SKRIP_DATABASE_SUPABASE_SHINDOKA.txt</strong>{' '}
+                      di Supabase SQL Editor, setelah itu login otomatis aktif dengan{' '}
+                      <code className="font-mono font-semibold">admin</code> /{' '}
+                      <code className="font-mono font-semibold">admin123</code>.
+                    </span>
+                  )}
                   <div className="flex flex-wrap items-center gap-2">
-                    <a
-                      href="/SKRIP_DATABASE_SUPABASE_SHINDOKA.txt"
-                      download="SKRIP_DATABASE_SUPABASE_SHINDOKA.txt"
-                      className="inline-flex h-8 items-center rounded-md border border-amber-400 bg-white px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap"
-                    >
-                      Unduh SQL (.TXT)
-                    </a>
+                    {schemaStatus.settingsReady && schemaStatus.ijazahPermissionDenied ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard
+                            .writeText(
+                              'GRANT SELECT ON public.ijazah TO anon, authenticated;\nGRANT INSERT, UPDATE, DELETE ON public.ijazah TO authenticated;'
+                            )
+                            .then(() =>
+                              setStatusBanner('Perintah SQL izin tabel berhasil disalin.')
+                            )
+                            .catch(() => undefined);
+                        }}
+                        className="inline-flex h-8 items-center rounded-md border border-amber-400 bg-white px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap"
+                      >
+                        Salin SQL Izin
+                      </button>
+                    ) : (
+                      <a
+                        href="/SKRIP_DATABASE_SUPABASE_SHINDOKA.txt"
+                        download="SKRIP_DATABASE_SUPABASE_SHINDOKA.txt"
+                        className="inline-flex h-8 items-center rounded-md border border-amber-400 bg-white px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap"
+                      >
+                        Unduh SQL (.TXT)
+                      </a>
+                    )}
                     <button
                       type="button"
                       onClick={() => void loadWorkspaceData()}

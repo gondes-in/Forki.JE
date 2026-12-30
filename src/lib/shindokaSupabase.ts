@@ -141,6 +141,7 @@ setExternalAuthTokenProvider(getSupabaseAccessToken);
 export interface SupabaseSchemaStatus {
   configured: boolean;
   ijazahReady: boolean;
+  ijazahPermissionDenied: boolean;
   settingsReady: boolean;
   ready: boolean;
 }
@@ -148,7 +149,13 @@ export interface SupabaseSchemaStatus {
 export async function checkSupabaseDatabaseReady(): Promise<SupabaseSchemaStatus> {
   const cfg = await resolveSupabaseEnvConfig();
   if (!cfg) {
-    return { configured: false, ijazahReady: false, settingsReady: false, ready: false };
+    return {
+      configured: false,
+      ijazahReady: false,
+      ijazahPermissionDenied: false,
+      settingsReady: false,
+      ready: false,
+    };
   }
   const baseHeaders: Record<string, string> = {
     apikey: cfg.anonKey,
@@ -171,10 +178,14 @@ export async function checkSupabaseDatabaseReady(): Promise<SupabaseSchemaStatus
   ]);
 
   const ijazahReady = Boolean(ijazahRes && ijazahRes.ok);
+  const ijazahPermissionDenied = Boolean(
+    ijazahRes && (ijazahRes.status === 401 || ijazahRes.status === 403)
+  );
   const settingsReady = Boolean(settingsRes && settingsRes.ok);
   return {
     configured: true,
     ijazahReady,
+    ijazahPermissionDenied,
     settingsReady,
     ready: ijazahReady && settingsReady,
   };
