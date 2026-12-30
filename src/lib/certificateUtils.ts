@@ -18,6 +18,7 @@ export const CERTIFICATE_EXPORT_HEADERS = [
 
 export function normalizePersonNameKey(name?: string | null): string {
   return String(name ?? '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase();
@@ -25,10 +26,11 @@ export function normalizePersonNameKey(name?: string | null): string {
 
 /**
  * Punctuation-tolerant canonical name key for cross-matching Data Anggota & Data Sertifikat
- * even when spreadsheets differ by dots, commas, apostrophes, hyphens, or multiple spaces.
+ * even when spreadsheets differ by dots, commas, apostrophes, hyphens, zero-width chars, or multiple spaces.
  */
 export function normalizePersonNameCanonical(name?: string | null): string {
   return String(name ?? '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
     .toLowerCase()
     .replace(/[.,'`’"_-]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -98,9 +100,23 @@ export function enrichParticipantsWithMemberTtl<
 function normalizeCertHeaderKey(key: string): string {
   const firstLine = key.split(/[\r\n]+/)[0] || key;
   return firstLine
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
     .replace(/\(.*?\)/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
+}
+
+/**
+ * Collapses multi-line Excel headers (e.g. "Tempat /\nTanggal Lahir") into one key
+ * while dropping example/instruction suffixes starting with "Contoh:" / "Misal:".
+ */
+function normalizeCertHeaderFullKey(key: string): string {
+  const collapsed = key
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\b(?:contoh|example|misal|format)\s*[:=-].*$/i, '')
+    .replace(/\(.*?\)/g, '');
+  return collapsed.toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
 function cleanCell(raw: unknown, maxLen = 240): string {
@@ -142,14 +158,29 @@ const INDONESIAN_MONTHS = [
 ] as const;
 
 /**
- * Converts Excel date serial numbers (e.g., 46364) only when found in explicit date columns.
- * Leaves normal text dates ("8 Desember 2026") untouched.
+ * Converts Excel date serial numbers (e.g., 46364) or ISO dates (YYYY-MM-DD)
+ * when found in explicit date columns. Leaves normal text dates ("8 Desember 2026") untouched.
  */
 function formatExcelDateIfSerial(raw: string): string {
   const trimmed = raw.trim();
-  if (!/^\d{5}(?:\.\d+)?$/.test(trimmed)) return trimmed;
+  if (!trimmed) return '';
+
+  // ISO date: 2014-05-15 or 2014-05-15T00:00:00
+  const isoMatch = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:$|[\sT])/);
+  if (isoMatch) {
+    const year = Number(isoMatch[1]);
+    const month = Number(isoMatch[2]) - 1;
+    const day = Number(isoMatch[3]);
+    if (year >= 1900 && year <= 2150 && month >= 0 && month <= 11 && day >= 1 && day <= 31) {
+      return `${day} ${INDONESIAN_MONTHS[month]} ${year}`;
+    }
+  }
+
+  if (!/^\d{1,5}(?:\.\d+)?$/.test(trimmed)) return trimmed;
   const serial = Number(trimmed);
-  if (!Number.isFinite(serial) || serial < 20000 || serial > 80000) return trimmed;
+  if (!Number.isFinite(serial) || serial < 1 || serial > 80000) return trimmed;
+  // Require at least 4 digits so accidental small numbers aren't turned into 1900s dates
+  if (serial < 1000) return trimmed;
   // Excel epoch (1899-12-30 UTC handles the 1900 leap-year bug)
   const utcMs = Math.round((serial - 25569) * 86400 * 1000);
   const d = new Date(utcMs);
@@ -158,34 +189,89 @@ function formatExcelDateIfSerial(raw: string): string {
 }
 
 /**
+ * Normalizes a TTL cell value (e.g. "42908", "Tegal, 41774", "PATI, 2017-06-22", or "2014-05-15")
+ * while keeping normal text like "JEPARA, 14 JUNI 2011" untouched.
+ */
+function normalizeTtlValue(raw: string): string {
+  const cleaned = cleanCell(raw, 160);
+  if (!cleaned) return '';
+
+  // Pure Excel serial (5 digits) or pure ISO date
+  if (/^\d{5}(?:\.\d+)?$/.test(cleaned) || /^\d{4}-\d{1,2}-\d{1,2}(?:$|[\sT])/.test(cleaned)) {
+    return formatExcelDateIfSerial(cleaned);
+  }
+
+  // "Kota, 41774" (strictly 5-digit serial after comma/separator so 4-digit years stay untouched)
+  const trailingSerial = cleaned.match(/^(.+?)[,;/-]\s*(\d{5}(?:\.\d+)?)$/);
+  if (trailingSerial) {
+    const place = trailingSerial[1].trim();
+    const num = Number(trailingSerial[2]);
+    if (Number.isFinite(num) && num >= 20000 && num <= 80000) {
+      return `${place}, ${formatExcelDateIfSerial(trailingSerial[2])}`;
+    }
+  }
+
+  // "Kota, 2014-05-15"
+  const trailingIso = cleaned.match(/^(.+?)[,;]\s*(\d{4}-\d{1,2}-\d{1,2})(?:$|[\sT].*)$/);
+  if (trailingIso) {
+    const place = trailingIso[1].trim();
+    const formattedDate = formatExcelDateIfSerial(trailingIso[2]);
+    if (formattedDate !== trailingIso[2]) {
+      return `${place}, ${formattedDate}`;
+    }
+  }
+
+  return cleaned;
+}
+
+/**
  * Flexible mapper for CSV/Excel certificate import rows.
  * Supports:
  * 1) Standard 9-column certificate/competition headers (Indonesian & English)
  * 2) UKT / Ijazah karate exam headers (No, Nomor Ijazah, Nama, Tempat Tanggal Lahir,
  *    Alamat, Tanggal Ujian, Pengcab, Sabuk, Kyu, Dikeluarkan, Pada Tanggal)
+ * 3) Multi-line Excel headers (e.g. "Tempat /\nTanggal Lahir") and common abbreviations
  */
 export function mapCertificateSpreadsheetRow(
   rawRow: Record<string, unknown>
 ): CsvParticipantInput | null {
   const normalized: Record<string, string> = {};
+  const normalizedFull: Record<string, string> = {};
   for (const [k, v] of Object.entries(rawRow)) {
+    const val = cleanCell(v, 240);
+    const fullKey = normalizeCertHeaderFullKey(k);
+    if (fullKey && !(fullKey in normalizedFull)) {
+      normalizedFull[fullKey] = val;
+    }
     const cleanKey = normalizeCertHeaderKey(k);
     if (cleanKey && !(cleanKey in normalized)) {
-      normalized[cleanKey] = cleanCell(v, 240);
+      normalized[cleanKey] = val;
     }
   }
 
-  const pick = (keys: string[], allowPrefix = true): string => {
+  const pickFrom = (
+    dict: Record<string, string>,
+    keys: string[],
+    allowPrefix: boolean
+  ): string => {
     for (const k of keys) {
-      if (normalized[k]) return normalized[k];
+      if (dict[k]) return dict[k];
     }
     if (!allowPrefix) return '';
-    for (const [nk, val] of Object.entries(normalized)) {
+    for (const [nk, val] of Object.entries(dict)) {
       if (val && keys.some((prefix) => nk.startsWith(prefix))) {
         return val;
       }
     }
     return '';
+  };
+
+  const pick = (keys: string[], allowPrefix = true): string => {
+    return pickFrom(normalized, keys, allowPrefix) || pickFrom(normalizedFull, keys, allowPrefix);
+  };
+
+  const pickFullFirst = (keys: string[], allowPrefix = true): string => {
+    return pickFrom(normalizedFull, keys, allowPrefix) || pickFrom(normalized, keys, allowPrefix);
   };
 
   const name = pick(['namapeserta', 'namalengkap', 'nama', 'name', 'fullname', 'participant']);
@@ -215,17 +301,70 @@ export function mapCertificateSpreadsheetRow(
   const barcode = rawBarcode || certificateNumber;
   if (!name || !barcode) return null;
 
-  const combinedTtl = pick([
-    'tempattanggallahir',
-    'tempattgllahir',
-    'ttl',
-    'birthdate',
-  ]);
-  const splitBirthPlace = pick(['tempatlahir', 'birthplace'], false);
-  const splitBirthDate = formatExcelDateIfSerial(
-    pick(['tanggallahir', 'tgllahir'], false)
+  const combinedTtl = normalizeTtlValue(
+    pickFullFirst([
+      'tempattanggallahir',
+      'tempatdantanggallahir',
+      'tempattgllahir',
+      'tempatdantgllahir',
+      'tempattgllhr',
+      'tmpttanggallahir',
+      'tmpttgllahir',
+      'tmpttgllhr',
+      'tmptanggallahir',
+      'tmptgllahir',
+      'tpttanggallahir',
+      'tpttgllahir',
+      'tpttgllhr',
+      'tempattgl',
+      'ttgl',
+      'ttl',
+      'placeanddateofbirth',
+      'placedateofbirth',
+      'dateandplaceofbirth',
+    ])
   );
-  const ttl = combinedTtl || [splitBirthPlace, splitBirthDate].filter(Boolean).join(', ');
+  const splitBirthDate = formatExcelDateIfSerial(
+    pickFullFirst(
+      [
+        'tanggallahir',
+        'tgllahir',
+        'tanggallhr',
+        'tgllhr',
+        'tanggalkelahiran',
+        'tglkelahiran',
+        'birthdate',
+        'dateofbirth',
+        'dob',
+        'tgllahiratlet',
+        'tgllahirpeserta',
+      ],
+      false
+    )
+  );
+  const splitBirthPlace = pickFullFirst(
+    [
+      'tempatlahir',
+      'tempatlhr',
+      'tmptlahir',
+      'tmplahir',
+      'tptlahir',
+      'kotalahir',
+      'tempatkelahiran',
+      'kabupatenlahir',
+      'birthplace',
+      'placeofbirth',
+      ...(splitBirthDate ? ['tempat'] : []),
+    ],
+    false
+  );
+  const fallbackBirthCol = normalizeTtlValue(
+    pickFullFirst(['lahir', 'kelahiran'], false)
+  );
+  const ttl =
+    combinedTtl ||
+    [splitBirthPlace, splitBirthDate].filter(Boolean).join(', ') ||
+    fallbackBirthCol;
 
   const rawPengcab = pick(['pengcab', 'pengda', 'pengprov', 'cabang'], false);
   const [pengcabPrefix, pengcabSuffix] = rawPengcab.includes('|')

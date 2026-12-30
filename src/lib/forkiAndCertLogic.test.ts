@@ -472,3 +472,71 @@ test('extractCertificateKabupaten & buildCertificateSummary aggregate Perguruan,
   assert.equal(summary.contextByKey.get('77_JPR')?.regionLabel, 'KEC. KELING, KAB. JEPARA');
   assert.equal(summary.contextByKey.get('292_TGL')?.regionLabel, 'KOTA TEGAL');
 });
+
+test('mapCertificateSpreadsheetRow reads multi-line, abbreviated, and split Indonesian/English TTL headers', () => {
+  const multiline = mapCertificateSpreadsheetRow({
+    'Nomor Ijazah': '101/JPR/2026',
+    Nama: 'ATLET MULTILINE',
+    'Tempat /\nTanggal Lahir': 'JEPARA, 14 JUNI 2011',
+  });
+  assert.equal(multiline?.ttl, 'JEPARA, 14 JUNI 2011');
+
+  const multilineExample = mapCertificateSpreadsheetRow({
+    'Nomor Ijazah': '102/JPR/2026',
+    Nama: 'ATLET CONTOH',
+    'Tempat, Tgl.\nLahir\nContoh: Jepara, 1 Mei 2010': 'KUDUS, 20 MEI 2012',
+  });
+  assert.equal(multilineExample?.ttl, 'KUDUS, 20 MEI 2012');
+
+  const combinedAbbrev = mapCertificateSpreadsheetRow({
+    'Nomor Ijazah': '103/JPR/2026',
+    Nama: 'ATLET SINGKAT',
+    'TMPT / TGL LAHIR': 'TEGAL, 41774', // 2014-05-15
+  });
+  assert.equal(combinedAbbrev?.ttl, 'TEGAL, 15 Mei 2014');
+
+  const tempatDanTgl = mapCertificateSpreadsheetRow({
+    'Nomor Ijazah': '104/JPR/2026',
+    Nama: 'ATLET DAN',
+    'TEMPAT DAN TANGGAL LAHIR': 'PATI, 2017-06-22',
+  });
+  assert.equal(tempatDanTgl?.ttl, 'PATI, 22 Juni 2017');
+
+  const splitAbbrev = mapCertificateSpreadsheetRow({
+    'Nomor Ijazah': '105/JPR/2026',
+    Nama: 'ATLET PISAH',
+    'Kota Lahir': 'SEMARANG',
+    'Tgl. Lhr': '2015-08-17',
+  });
+  assert.equal(splitAbbrev?.ttl, 'SEMARANG, 17 Agustus 2015');
+
+  const splitGenericTempat = mapCertificateSpreadsheetRow({
+    'Nomor Ijazah': '106/JPR/2026',
+    Nama: 'ATLET TEMPAT',
+    Tempat: 'DEMAK',
+    DOB: '42908', // 2017-06-22
+  });
+  assert.equal(splitGenericTempat?.ttl, 'DEMAK, 22 Juni 2017');
+
+  const splitPlaceDate = mapCertificateSpreadsheetRow({
+    'Nomor Ijazah': '107/JPR/2026',
+    Nama: 'ATLET ENG',
+    'Place of Birth': 'JEPARA',
+    'Date of Birth': '10 Januari 2013',
+  });
+  assert.equal(splitPlaceDate?.ttl, 'JEPARA, 10 Januari 2013');
+
+  const keepNormalYear = mapCertificateSpreadsheetRow({
+    'Nomor Ijazah': '108/JPR/2026',
+    Nama: 'ATLET TAHUN',
+    'T.T.L.': 'JEPARA, 2014',
+  });
+  assert.equal(keepNormalYear?.ttl, 'JEPARA, 2014');
+
+  const zeroWidthEnriched = enrichParticipantWithMemberTtl(
+    { name: 'AIRIN\u200B  RAMADHANI', ttl: '' },
+    buildMemberTtlMap([{ name: 'AIRIN RAMADHANI', ttl: 'PATI, 22 JUNI 2017' }])
+  );
+  assert.equal(zeroWidthEnriched.ttl, 'PATI, 22 JUNI 2017');
+});
+

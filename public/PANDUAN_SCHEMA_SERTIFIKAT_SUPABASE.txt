@@ -111,13 +111,32 @@ DROP POLICY IF EXISTS deny_direct_forki_cert_assets ON public.forki_certificate_
 CREATE POLICY deny_direct_forki_cert_assets
   ON public.forki_certificate_assets FOR ALL USING (FALSE) WITH CHECK (FALSE);
 
+-- Helper normalisasi nama (tahan spasi ganda, titik, koma, tanda hubung, & apostrof)
+CREATE OR REPLACE FUNCTION public._forki_normalize_person_name(p_name TEXT)
+RETURNS TEXT
+LANGUAGE sql
+IMMUTABLE
+AS $$
+  SELECT trim(
+    regexp_replace(
+      regexp_replace(lower(coalesce(p_name, '')), '[.,''`"_-]+', ' ', 'g'),
+      '\s+',
+      ' ',
+      'g'
+    )
+  );
+$$;
+
 -- Lengkapi otomatis kolom Tempat / Tanggal Lahir sertifikat yang masih kosong dari database anggota
 UPDATE public.forki_certificates c
 SET ttl = m.ttl,
     updated_at = NOW()
 FROM public.forki_members m
 WHERE coalesce(trim(c.ttl), '') = ''
-  AND c.name_lower = m.name_lower
+  AND (
+    c.name_lower = m.name_lower
+    OR public._forki_normalize_person_name(c.name) = public._forki_normalize_person_name(m.name)
+  )
   AND coalesce(trim(m.ttl), '') <> '';
 
 -- -----------------------------------------------------------------------------
@@ -141,6 +160,14 @@ AS $$
         SELECT m.ttl
         FROM public.forki_members m
         WHERE m.name_lower = c.name_lower
+          AND trim(coalesce(m.ttl, '')) <> ''
+        ORDER BY m.no_urut ASC
+        LIMIT 1
+      ),
+      (
+        SELECT m.ttl
+        FROM public.forki_members m
+        WHERE public._forki_normalize_person_name(m.name) = public._forki_normalize_person_name(c.name)
           AND trim(coalesce(m.ttl, '')) <> ''
         ORDER BY m.no_urut ASC
         LIMIT 1
@@ -596,9 +623,12 @@ BEGIN
     SELECT coalesce(m.ttl, '')
     INTO v_ttl
     FROM public.forki_members m
-    WHERE m.name_lower = lower(v_name)
+    WHERE (
+      m.name_lower = lower(v_name)
+      OR public._forki_normalize_person_name(m.name) = public._forki_normalize_person_name(v_name)
+    )
       AND trim(coalesce(m.ttl, '')) <> ''
-    ORDER BY m.no_urut ASC
+    ORDER BY CASE WHEN m.name_lower = lower(v_name) THEN 0 ELSE 1 END, m.no_urut ASC
     LIMIT 1;
     v_ttl := coalesce(v_ttl, '');
   END IF;
@@ -692,9 +722,12 @@ BEGIN
       SELECT coalesce(m.ttl, '')
       INTO v_ttl
       FROM public.forki_members m
-      WHERE m.name_lower = lower(left(v_name, 160))
+      WHERE (
+        m.name_lower = lower(left(v_name, 160))
+        OR public._forki_normalize_person_name(m.name) = public._forki_normalize_person_name(left(v_name, 160))
+      )
         AND trim(coalesce(m.ttl, '')) <> ''
-      ORDER BY m.no_urut ASC
+      ORDER BY CASE WHEN m.name_lower = lower(left(v_name, 160)) THEN 0 ELSE 1 END, m.no_urut ASC
       LIMIT 1;
       v_ttl := coalesce(v_ttl, '');
     END IF;

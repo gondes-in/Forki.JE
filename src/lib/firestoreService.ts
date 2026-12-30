@@ -155,6 +155,25 @@ function mapMemberDoc(id: string, data: Record<string, unknown>): MemberDoc {
   };
 }
 
+let supabaseCertMissingTtlDetected = false;
+
+function recordSupabaseCertTtlPresence(row: Record<string, unknown> | null | undefined): void {
+  if (!row || typeof row !== 'object') return;
+  if (
+    Object.prototype.hasOwnProperty.call(row, 'ttl') ||
+    Object.prototype.hasOwnProperty.call(row, 'TTL') ||
+    Object.prototype.hasOwnProperty.call(row, 'tempatTanggalLahir')
+  ) {
+    supabaseCertMissingTtlDetected = false;
+  } else {
+    supabaseCertMissingTtlDetected = true;
+  }
+}
+
+export function isSupabaseCertSchemaMissingTtl(): boolean {
+  return supabaseCertMissingTtlDetected;
+}
+
 function mapParticipantDoc(id: string, data: Record<string, unknown>): Participant {
   const printedAtDate = toDate(data.printedAt);
   const downloadedAtDate = toDate(data.downloadedAt);
@@ -164,13 +183,14 @@ function mapParticipantDoc(id: string, data: Record<string, unknown>): Participa
   const rawQueueStatus = String(data.printQueueStatus || 'none');
   const printQueueStatus: PrintQueueStatus =
     rawQueueStatus === 'waiting' || rawQueueStatus === 'printed' ? rawQueueStatus : 'none';
+  const rawTtl = data.ttl ?? data.TTL ?? data.tempatTanggalLahir ?? '';
   return {
     barcodeKey: id,
     eventId: String(data.eventId || ''),
     barcode: String(data.barcode || id),
     name: String(data.name || 'Tanpa Nama'),
     nameLower: String(data.nameLower || '').toLowerCase(),
-    ttl: String(data.ttl || ''),
+    ttl: String(rawTtl || '').trim(),
     institution: String(data.institution || ''),
     category: String(data.category || ''),
     award: String(data.award || ''),
@@ -779,6 +799,7 @@ export async function lookupParticipantByBarcode(
       { p_code: cleaned }
     );
     if (!row) return null;
+    recordSupabaseCertTtlPresence(row);
     return mapParticipantDoc(String(row.barcodeKey || key), row);
   }
 
@@ -823,6 +844,7 @@ export async function lookupCertificatesByName(
         p_institution: normalizedInst,
       }
     );
+    if (rows && rows.length > 0) recordSupabaseCertTtlPresence(rows[0]);
     return (rows || []).map((r) => mapParticipantDoc(String(r.barcodeKey || ''), r));
   }
 
@@ -871,6 +893,7 @@ export async function searchParticipantsByName(
       'forki_certificates_search',
       { p_token: token, p_search: lower, p_limit: maxResults }
     );
+    if (rows && rows.length > 0) recordSupabaseCertTtlPresence(rows[0]);
     return (rows || []).map((r) => mapParticipantDoc(String(r.barcodeKey || ''), r));
   }
   const path = `events/${eventId}/participants`;
@@ -920,6 +943,9 @@ export async function fetchParticipantsPage(
       p_offset: options.offset ?? 0,
     });
     const items = (res?.items || []).map((r) => mapParticipantDoc(String(r.barcodeKey || ''), r));
+    if (res?.items && res.items.length > 0) {
+      recordSupabaseCertTtlPresence(res.items[0]);
+    }
     return {
       items,
       lastCursor: null,
@@ -1443,7 +1469,9 @@ export async function upsertParticipantDoc(
       p_token: token,
       p_payload: normalizedPayload,
     });
-    return mapParticipantDoc(String(row?.barcodeKey || effectiveKey), row || normalizedPayload);
+    if (row) recordSupabaseCertTtlPresence(row);
+    const mapped = mapParticipantDoc(String(row?.barcodeKey || effectiveKey), row || normalizedPayload);
+    return !mapped.ttl && normalizedPayload.ttl ? { ...mapped, ttl: normalizedPayload.ttl } : mapped;
   }
 
   const ref = doc(db, 'events', eventId, 'participants', effectiveKey);

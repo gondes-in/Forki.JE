@@ -62,6 +62,7 @@ import {
   importOfficersBatch,
   importParticipantsBatch,
   isBootstrappedAdminEmail,
+  isSupabaseCertSchemaMissingTtl,
   listOfficers,
   listOwnedEvents,
   loadCertificateSettings,
@@ -449,8 +450,17 @@ function MainApp() {
 
   useEffect(() => {
     if (!activeEvent?.eventId || currentMember?.role !== 'admin') return;
-    void ensureMemberTtlMap(false);
-  }, [activeEvent?.eventId, currentMember?.role, ensureMemberTtlMap]);
+    if (
+      activeTab === 'participants' ||
+      activeTab === 'scan' ||
+      activeTab === 'template' ||
+      activeTab === 'queue'
+    ) {
+      void ensureMemberTtlMap(true);
+    } else {
+      void ensureMemberTtlMap(false);
+    }
+  }, [activeEvent?.eventId, currentMember?.role, activeTab, ensureMemberTtlMap]);
 
   useEffect(() => {
     if (!activeEvent?.eventId || activeTab !== 'participants') return;
@@ -2133,7 +2143,7 @@ function MainApp() {
                 onSaveParticipant={async (input, existingBarcodeKey) => {
                   const ttlMap = await ensureMemberTtlMap();
                   const enrichedInput = enrichParticipantWithMemberTtl(input, ttlMap);
-                  const saved = enrichParticipantWithMemberTtl(
+                  const rawSaved = enrichParticipantWithMemberTtl(
                     await upsertParticipantDoc(
                       activeEvent.eventId,
                       enrichedInput,
@@ -2141,6 +2151,10 @@ function MainApp() {
                     ),
                     ttlMap
                   );
+                  const saved =
+                    !rawSaved.ttl && enrichedInput.ttl
+                      ? { ...rawSaved, ttl: enrichedInput.ttl }
+                      : rawSaved;
                   if (existingBarcodeKey) {
                     setTableItems((prev) =>
                       prev.map((item) =>
@@ -2169,12 +2183,19 @@ function MainApp() {
                   if (isSupabaseMode()) {
                     void refreshDownloadedStats(activeEvent.eventId);
                   }
-                  setStatusBanner(`Data sertifikat "${saved.name}" berhasil disimpan.`);
+                  if (isSupabaseMode() && isSupabaseCertSchemaMissingTtl() && enrichedInput.ttl) {
+                    setStatusBanner(
+                      `Data sertifikat "${saved.name}" tersimpan, tetapi kolom TTL belum aktif di database Supabase Anda. Jalankan ulang file schema_certificates.sql di Supabase SQL Editor agar TTL tersimpan permanen dan tampil di portal peserta.`
+                    );
+                  } else {
+                    setStatusBanner(`Data sertifikat "${saved.name}" berhasil disimpan.`);
+                  }
                   return saved;
                 }}
                 onImportParticipants={async (rows: CsvParticipantInput[], onProgress) => {
                   const ttlMap = await ensureMemberTtlMap();
                   const enrichedRows = enrichParticipantsWithMemberTtl(rows, ttlMap);
+                  const ttlCount = enrichedRows.filter((r) => Boolean(r.ttl?.trim())).length;
                   const res = await importParticipantsBatch(activeEvent.eventId, enrichedRows, onProgress);
                   setCursorStack([null]);
                   setIsSearchActive(false);
@@ -2184,9 +2205,15 @@ function MainApp() {
                     refreshDownloadedStats(activeEvent.eventId),
                     refreshAllCertificatesSummary(activeEvent.eventId),
                   ]);
-                  setStatusBanner(
-                    `Impor selesai: ${res.imported.toLocaleString('id-ID')} sertifikat disimpan (${res.skipped} dilewati).`
-                  );
+                  if (isSupabaseMode() && isSupabaseCertSchemaMissingTtl() && ttlCount > 0) {
+                    setStatusBanner(
+                      `Impor selesai: ${res.imported.toLocaleString('id-ID')} sertifikat (${ttlCount.toLocaleString('id-ID')} baris memiliki TTL), namun kolom TTL belum aktif di database Supabase. Jalankan ulang schema_certificates.sql di Supabase SQL Editor agar TTL terbaca permanen.`
+                    );
+                  } else {
+                    setStatusBanner(
+                      `Impor selesai: ${res.imported.toLocaleString('id-ID')} sertifikat disimpan (${res.skipped} dilewati, ${ttlCount.toLocaleString('id-ID')} dengan TTL).`
+                    );
+                  }
                 }}
                 onExportCsv={handleExportCsv}
                 onExportXlsx={handleExportCertificatesXlsx}
