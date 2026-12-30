@@ -34,6 +34,24 @@ export interface CertFontOption {
 
 export const CERT_FONT_OPTIONS: CertFontOption[] = [
   {
+    id: 'rockwell-extrabold',
+    label: 'Rockwell Extra Bold (Utama)',
+    family: '"Rockwell Extra Bold", "Alfa Slab One", "ChunkFive", Rockwell, Georgia, serif',
+    category: 'Serif Tebal',
+  },
+  {
+    id: 'alfa-slab-one',
+    label: 'Alfa Slab One (Alternative)',
+    family: '"Alfa Slab One", "Rockwell Extra Bold", serif',
+    category: 'Serif Tebal',
+  },
+  {
+    id: 'chunkfive',
+    label: 'ChunkFive (Alternative)',
+    family: '"ChunkFive", "Rockwell Extra Bold", serif',
+    category: 'Serif Tebal',
+  },
+  {
     id: 'roboto-slab',
     label: 'Roboto Slab (Ijazah Resmi)',
     family: '"Roboto Slab", "Noto Serif", Georgia, serif',
@@ -52,21 +70,21 @@ export const CERT_FONT_OPTIONS: CertFontOption[] = [
     category: 'Serif Elegan',
   },
   {
-    id: 'cormorant',
-    label: 'Cormorant Garamond (Sertifikat)',
-    family: '"Cormorant Garamond", Georgia, serif',
-    category: 'Serif Elegan',
+    id: 'calibri-bold',
+    label: 'Calibri Bold (Tanggal Ujian/Terbit)',
+    family: '"Calibri", "Arial", sans-serif',
+    category: 'Sans Tebal',
+  },
+  {
+    id: 'arial',
+    label: 'Arial / Helvetica (Sabuk/Kyu)',
+    family: 'Arial, Helvetica, sans-serif',
+    category: 'Sans Standar',
   },
   {
     id: 'jakarta-sans',
     label: 'Plus Jakarta Sans (Modern)',
     family: '"Plus Jakarta Sans", "IBM Plex Sans", sans-serif',
-    category: 'Sans Modern',
-  },
-  {
-    id: 'montserrat',
-    label: 'Montserrat (Tegas & Bersih)',
-    family: '"Montserrat", "Plus Jakarta Sans", sans-serif',
     category: 'Sans Modern',
   },
   {
@@ -80,18 +98,6 @@ export const CERT_FONT_OPTIONS: CertFontOption[] = [
     label: 'JetBrains Mono (Nomor / Kode)',
     family: '"JetBrains Mono", "IBM Plex Mono", monospace',
     category: 'Monospace',
-  },
-  {
-    id: 'times-new-roman',
-    label: 'Times New Roman (Standar)',
-    family: '"Times New Roman", Times, serif',
-    category: 'Serif Standar',
-  },
-  {
-    id: 'arial',
-    label: 'Arial / Helvetica (Standar)',
-    family: 'Arial, Helvetica, sans-serif',
-    category: 'Sans Standar',
   },
 ];
 
