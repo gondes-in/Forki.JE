@@ -1044,63 +1044,12 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                   alt={`Pratinjau sertifikat ${previewParticipant.name}`}
                   className={
                     previewOrientation === 'portrait'
-                      ? 'max-h-[52dvh] w-auto max-w-full rounded border border-slate-100 shadow-xs'
-                      : 'w-full max-h-[52dvh] object-contain rounded border border-slate-100 shadow-xs'
+                      ? 'max-h-[72dvh] w-auto max-w-full rounded border border-slate-100 shadow-xs'
+                      : 'w-full max-h-[72dvh] object-contain rounded border border-slate-100 shadow-xs'
                   }
                 />
               </div>
             ) : null}
-
-            <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-2 rounded-xl border border-slate-200 bg-white p-3 text-xs sm:grid-cols-2">
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Nomor Sertifikat / Ijazah
-                </dt>
-                <dd className="mt-0.5 font-mono font-medium text-slate-800 break-all">
-                  {previewParticipant.certificateNumber || resolveCertificateBarcodeValue(previewParticipant)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Tempat / Tanggal Lahir
-                </dt>
-                <dd className={`mt-0.5 break-words ${previewParticipant.ttl ? 'font-medium text-slate-800' : 'italic text-slate-400'}`}>
-                  {previewParticipant.ttl || 'Belum diisi'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Pengcab / Instansi
-                </dt>
-                <dd className="mt-0.5 text-slate-700 break-words">
-                  {previewParticipant.institution || '—'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Sabuk / Kategori &amp; Kyu / Predikat
-                </dt>
-                <dd className="mt-0.5 text-slate-700 break-words">
-                  {[previewParticipant.category, previewParticipant.award].filter(Boolean).join(' · ') || '—'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Tanggal Ujian / Event
-                </dt>
-                <dd className="mt-0.5 text-slate-700 break-words">
-                  {previewParticipant.eventName || '—'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Dikeluarkan / Penyelenggara
-                </dt>
-                <dd className="mt-0.5 text-slate-700 break-words">
-                  {previewParticipant.organizer || '—'}
-                </dd>
-              </div>
-            </dl>
 
             <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-3">
               {isAdmin && onSaveParticipant && (
