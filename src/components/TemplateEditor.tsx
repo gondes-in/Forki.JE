@@ -111,7 +111,7 @@ const PLACEHOLDER_PREVIEW: Pick<
   category: 'COKLAT',
   award: 'Kyu 2',
   certificateNumber: '001/SERT/2026',
-  eventName: 'UKT 8 Desember 2026',
+  eventName: '8 Desember 2026',
   organizer: 'Jepara, 8 Desember 2026',
 };
 
@@ -204,6 +204,8 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   const [previewTtl, setPreviewTtl] = useState('');
   const [previewPengcab, setPreviewPengcab] = useState('');
   const [previewRank, setPreviewRank] = useState('');
+  const [previewTanggalUjian, setPreviewTanggalUjian] = useState('');
+  const [previewDikeluarkan, setPreviewDikeluarkan] = useState('');
   const [previewOrientation, setPreviewOrientation] = useState<CertificateOrientation>(() =>
     config.theme === 'ijazah' ? 'portrait' : 'landscape'
   );
@@ -575,12 +577,17 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
       ttl: previewTtl.trim() || baseSample.ttl || PLACEHOLDER_PREVIEW.ttl,
       institution: previewPengcab.trim() || baseSample.institution || PLACEHOLDER_PREVIEW.institution,
       award: previewRank.trim() || baseSample.award || PLACEHOLDER_PREVIEW.award,
+      tingkatSabuk: previewRank.trim() || (baseSample as any).tingkatSabuk || baseSample.award || PLACEHOLDER_PREVIEW.award,
       certificateNumber:
         previewCertNumber.trim() ||
         baseSample.certificateNumber ||
         PLACEHOLDER_PREVIEW.certificateNumber,
+      eventName: previewTanggalUjian.trim() || baseSample.eventName || (baseSample as any).tanggalUjian || PLACEHOLDER_PREVIEW.eventName,
+      tanggalUjian: previewTanggalUjian.trim() || (baseSample as any).tanggalUjian || baseSample.eventName || PLACEHOLDER_PREVIEW.eventName,
+      organizer: previewDikeluarkan.trim() || baseSample.organizer || (baseSample as any).dikeluarkan || PLACEHOLDER_PREVIEW.organizer,
+      dikeluarkan: previewDikeluarkan.trim() || (baseSample as any).dikeluarkan || baseSample.organizer || PLACEHOLDER_PREVIEW.organizer,
     }),
-    [baseSample, previewName, previewCertNumber, previewTtl, previewPengcab, previewRank]
+    [baseSample, previewName, previewCertNumber, previewTtl, previewPengcab, previewRank, previewTanggalUjian, previewDikeluarkan]
   );
 
   useEffect(() => {
@@ -1716,7 +1723,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   Otomatis terisi dari menu <span className="font-semibold text-slate-700">Data Sertifikat</span> saat dicetak/diunduh. Isi di bawah untuk menguji tampilan di pratinjau.
                 </p>
               </div>
-              {(previewName || previewCertNumber || previewTtl || previewPengcab || previewRank) && (
+              {(previewName || previewCertNumber || previewTtl || previewPengcab || previewRank || previewTanggalUjian || previewDikeluarkan) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1725,6 +1732,8 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                     setPreviewTtl('');
                     setPreviewPengcab('');
                     setPreviewRank('');
+                    setPreviewTanggalUjian('');
+                    setPreviewDikeluarkan('');
                   }}
                   className="shrink-0 text-[11px] font-semibold text-[#1E3A5F] hover:underline"
                 >
@@ -1781,15 +1790,39 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
                 />
               </div>
-              <div className="sm:col-span-2">
+              <div>
                 <label className="block text-xs font-medium text-slate-700">
-                  Sabuk &amp; Kyu / Predikat
+                  Berhak Menyangang (Sabuk &amp; Kyu)
                 </label>
                 <input
                   type="text"
                   value={previewRank}
                   onChange={(e) => setPreviewRank(e.target.value)}
                   placeholder={baseSample.award || PLACEHOLDER_PREVIEW.award}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Tanggal Ujian / Event
+                </label>
+                <input
+                  type="text"
+                  value={previewTanggalUjian}
+                  onChange={(e) => setPreviewTanggalUjian(e.target.value)}
+                  placeholder={baseSample.eventName || (baseSample as any).tanggalUjian || PLACEHOLDER_PREVIEW.eventName}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-700">
+                  Dikeluarkan di (Kota &amp; Tanggal Terbit)
+                </label>
+                <input
+                  type="text"
+                  value={previewDikeluarkan}
+                  onChange={(e) => setPreviewDikeluarkan(e.target.value)}
+                  placeholder={baseSample.organizer || (baseSample as any).dikeluarkan || PLACEHOLDER_PREVIEW.organizer}
                   className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
                 />
               </div>
