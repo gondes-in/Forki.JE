@@ -30,6 +30,8 @@ interface PublicPortalLandingProps {
   supabaseConfigured: boolean;
   isAdminLoggedIn: boolean;
   adminLabel?: string | null;
+  sessionNotice?: string | null;
+  onDismissSessionNotice?: () => void;
   onOpenVerifyByNo: (rawNo: string) => void;
   onEnterAdminDashboard: () => void;
 }
@@ -60,6 +62,8 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
   supabaseConfigured,
   isAdminLoggedIn,
   adminLabel,
+  sessionNotice,
+  onDismissSessionNotice,
   onOpenVerifyByNo,
   onEnterAdminDashboard,
 }) => {
@@ -275,10 +279,16 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
   const handleAdminLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
+    onDismissSessionNotice?.();
     setLoginBusy(true);
     try {
       await signInUnifiedAdmin(email, password);
       setPassword('');
+      try {
+        window.localStorage.removeItem('shindoka_admin_active_tab_v1');
+      } catch {
+        // ignore storage errors
+      }
       onEnterAdminDashboard();
     } catch (err) {
       setLoginError(err instanceof Error ? err.message : 'Username/Email atau password Admin salah.');
@@ -417,6 +427,25 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
                 </div>
               ) : (
                 <form onSubmit={(e) => void handleAdminLoginSubmit(e)} className="mt-7 space-y-4">
+                  {sessionNotice && (
+                    <div
+                      role="status"
+                      className="flex items-start justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-950"
+                    >
+                      <span>{sessionNotice}</span>
+                      {onDismissSessionNotice && (
+                        <button
+                          type="button"
+                          onClick={onDismissSessionNotice}
+                          aria-label="Tutup pemberitahuan"
+                          className="shrink-0 font-bold opacity-70 hover:opacity-100"
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                  )}
+
                   {!supabaseConfigured && (
                     <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs leading-relaxed text-amber-950">
                       Koneksi database belum dikonfigurasi.

@@ -37,14 +37,21 @@ import {
 import {
   subscribeSupabaseAdmin,
   supabaseAdminLogout,
+  verifySupabaseAdminSession,
   type SupabaseAdminSessionUser,
 } from './lib/supabaseClient';
 import { signOutTempAdmin } from './lib/shindokaTempAuth';
 import { formatTingkatSabuk, normalizeQrKey } from './lib/shindokaNormalizer';
 import { PublicPortalLanding } from './components/shindoka/PublicPortalLanding';
 import { PublicVerificationView } from './components/shindoka/PublicVerificationView';
-import { ShindokaAdminWorkspace } from './components/shindoka/ShindokaAdminWorkspace';
+import {
+  ShindokaAdminWorkspace,
+  clearSavedAdminTab,
+} from './components/shindoka/ShindokaAdminWorkspace';
 import { SupabaseAdminModal } from './components/shindoka/SupabaseAdminModal';
+
+const ADMIN_IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 menit tanpa aktivitas
+const RPC_SESSION_VERIFY_INTERVAL_MS = 5 * 60 * 1000; // verifikasi sesi RPC tiap 5 menit
 
 const SAMPLE_PREVIEW_PARTICIPANT: ShindokaParticipant = {
   id: 'sample_shindoka_1',
@@ -77,7 +84,7 @@ function readQueryNoParam(): string | null {
 export function App() {
   const [queryNo, setQueryNo] = useState<string | null>(() => readQueryNoParam());
   const [surfaceMode, setSurfaceMode] = useState<'umum' | 'admin'>('umum');
-  const [landingInitialView, setLandingInitialView] = useState<'umum' | 'portal'>('umum');
+  const [landingInitialView, setLandingInitialView] = useState<'umum' | 'portal' | 'admin_login'>('umum');
 
   const [participants, setParticipants] = useState<ShindokaParticipant[]>([]);
   const [eventFolders, setEventFolders] = useState<string[]>(() => loadEventFolders());
@@ -88,9 +95,11 @@ export function App() {
   const [verifyBaseUrl, setVerifyBaseUrl] = useState<string>(() => loadVerifyBaseUrl());
 
   const [supabaseConfigured, setSupabaseConfigured] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
   const [adminUser, setAdminUser] = useState<User | null>(null);
   const [rpcAdmin, setRpcAdmin] = useState<SupabaseAdminSessionUser | null>(null);
   const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [syncingSupabase, setSyncingSupabase] = useState(false);
   const [cloudLayoutNotice, setCloudLayoutNotice] = useState<{
     type: 'idle' | 'saving' | 'saved' | 'local' | 'error';
@@ -104,6 +113,8 @@ export function App() {
   const layoutDirtyRef = useRef(false);
   const templateDirtyRef = useRef(false);
   const hasAutoLoadedIjazahRef = useRef(false);
+  const hadStudioAccessRef = useRef(false);
+  const manualLogoutRef = useRef(false);
 
   useEffect(() => {
     const onPopState = () => setQueryNo(readQueryNoParam());
@@ -148,16 +159,25 @@ export function App() {
     });
     void subscribeSupabaseAuth((user) => {
       setAdminUser(user);
+      setAuthReady(true);
       if (user) {
+        manualLogoutRef.current = false;
+        setSessionNotice(null);
         setSurfaceMode('admin');
       }
-    }).then((fn) => {
-      unsubSupabase = fn;
-    });
+    })
+      .then((fn) => {
+        unsubSupabase = fn;
+      })
+      .catch(() => {
+        setAuthReady(true);
+      });
 
     const unsubRpc = subscribeSupabaseAdmin((admin) => {
       setRpcAdmin(admin);
       if (admin) {
+        manualLogoutRef.current = false;
+        setSessionNotice(null);
         setSurfaceMode('admin');
       }
     });
@@ -171,6 +191,24 @@ export function App() {
   const hasStudioAccess = Boolean(adminUser || rpcAdmin);
   const activeAdminLabel =
     rpcAdmin?.displayName || rpcAdmin?.email || adminUser?.email || null;
+
+  useEffect(() => {
+    if (hasStudioAccess) {
+      hadStudioAccessRef.current = true;
+      return;
+    }
+    setSurfaceMode('umum');
+    setAdminModalOpen(false);
+    if (hadStudioAccessRef.current) {
+      hadStudioAccessRef.current = false;
+      clearSavedAdminTab();
+      if (!manualLogoutRef.current) {
+        setSessionNotice('Sesi admin Anda telah berakhir. Silakan login kembali.');
+        setLandingInitialView('admin_login');
+      }
+      manualLogoutRef.current = false;
+    }
+  }, [hasStudioAccess]);
 
   useEffect(() => {
     if (!hasStudioAccess) {
@@ -729,12 +767,77 @@ export function App() {
     setQueryNo(null);
   };
 
-  const handleFullAdminLogout = () => {
-    signOutTempAdmin();
-    void Promise.allSettled([supabaseAdminLogout(), signOutSupabaseAdmin()]).finally(() => {
+  const handleFullAdminLogout = useCallback(
+    (reasonNotice?: string, targetView: 'umum' | 'admin_login' = 'umum') => {
+      manualLogoutRef.current = true;
+      clearSavedAdminTab();
+      signOutTempAdmin();
+      setSessionNotice(reasonNotice ?? null);
+      setLandingInitialView(targetView);
+      setAdminModalOpen(false);
       setSurfaceMode('umum');
-    });
-  };
+      void Promise.allSettled([supabaseAdminLogout(), signOutSupabaseAdmin()]);
+    },
+    []
+  );
+
+  // Auto-logout saat tidak ada aktivitas selama 30 menit agar dashboard tidak dibiarkan terbuka.
+  useEffect(() => {
+    if (!hasStudioAccess) return;
+    let timerId: number | null = null;
+
+    const scheduleLogout = () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
+      timerId = window.setTimeout(() => {
+        handleFullAdminLogout(
+          'Sesi admin ditutup otomatis karena tidak ada aktivitas selama 30 menit. Silakan masuk kembali.',
+          'admin_login'
+        );
+      }, ADMIN_IDLE_TIMEOUT_MS);
+    };
+
+    const activityEvents: Array<keyof WindowEventMap> = [
+      'pointerdown',
+      'keydown',
+      'touchstart',
+      'scroll',
+    ];
+    const onActivity = () => scheduleLogout();
+
+    scheduleLogout();
+    for (const evt of activityEvents) {
+      window.addEventListener(evt, onActivity, { passive: true });
+    }
+    return () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
+      for (const evt of activityEvents) {
+        window.removeEventListener(evt, onActivity);
+      }
+    };
+  }, [hasStudioAccess, handleFullAdminLogout]);
+
+  // Verifikasi ulang token sesi RPC ke server Supabase secara berkala & saat tab kembali aktif.
+  useEffect(() => {
+    if (!rpcAdmin) return;
+    const runCheck = () => {
+      void verifySupabaseAdminSession();
+    };
+    const intervalId = window.setInterval(runCheck, RPC_SESSION_VERIFY_INTERVAL_MS);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        runCheck();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [rpcAdmin]);
 
   // Mode 1A: Verifikasi Publik Langsung (?no=KODE)
   if (queryNo) {
@@ -743,25 +846,35 @@ export function App() {
         rawQueryNo={queryNo}
         onBackToGenerator={() => closeVerifyRoute('umum')}
         onRetrySearch={
-          hasStudioAccess && surfaceMode === 'admin'
+          authReady && hasStudioAccess && surfaceMode === 'admin'
             ? () => closeVerifyRoute('umum')
             : () => closeVerifyRoute('portal')
         }
-        backLabel={hasStudioAccess && surfaceMode === 'admin' ? 'Dashboard Admin' : 'Laman Umum'}
+        backLabel={
+          authReady && hasStudioAccess && surfaceMode === 'admin'
+            ? 'Dashboard Admin'
+            : 'Laman Umum'
+        }
       />
     );
   }
 
-  // Mode 1B: Laman Umum SHINDOKA (default untuk pengunjung umum sebelum Login Admin)
-  if (!hasStudioAccess || surfaceMode === 'umum') {
+  // Mode 1B: Laman Umum SHINDOKA (default untuk pengunjung umum sebelum Login Admin terverifikasi)
+  if (!authReady || !hasStudioAccess || surfaceMode === 'umum') {
     return (
       <PublicPortalLanding
         initialView={landingInitialView}
         supabaseConfigured={supabaseConfigured}
-        isAdminLoggedIn={hasStudioAccess}
+        isAdminLoggedIn={authReady && hasStudioAccess}
         adminLabel={activeAdminLabel}
+        sessionNotice={sessionNotice}
+        onDismissSessionNotice={() => setSessionNotice(null)}
         onOpenVerifyByNo={openVerifyRoute}
-        onEnterAdminDashboard={() => setSurfaceMode('admin')}
+        onEnterAdminDashboard={() => {
+          if (hasStudioAccess) {
+            setSurfaceMode('admin');
+          }
+        }}
       />
     );
   }
@@ -794,7 +907,7 @@ export function App() {
         tempAdmin={null}
         onOpenSupabaseLoginModal={() => setAdminModalOpen(true)}
         onOpenVerifyRoute={openVerifyRoute}
-        onLogout={handleFullAdminLogout}
+        onLogout={() => handleFullAdminLogout()}
         ijazahParticipants={participants}
         ijazahEventFolders={eventFolders}
         activeIjazahEventFolder={activeEventFolder}

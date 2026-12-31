@@ -53,64 +53,22 @@ export function buildSupabaseRpcHeaders(apiKey: string): Record<string, string> 
   return headers;
 }
 
-const SESSION_STORAGE_KEY = 'forki_supabase_admin_session_v1';
+const LEGACY_SESSION_STORAGE_KEY = 'forki_supabase_admin_session_v1';
 
-interface PersistedSupabaseSession {
-  url: string;
-  token: string;
-  admin: SupabaseAdminSessionUser;
-}
-
-function readPersistedSession(expectedUrl: string): PersistedSupabaseSession | null {
+function clearLegacyPersistedSession(): void {
   try {
-    if (typeof window === 'undefined' || !window.sessionStorage) return null;
-    const raw = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<PersistedSupabaseSession>;
-    if (
-      parsed &&
-      parsed.url === expectedUrl &&
-      typeof parsed.token === 'string' &&
-      parsed.token.length >= 16 &&
-      parsed.admin &&
-      typeof parsed.admin.uid === 'string' &&
-      typeof parsed.admin.email === 'string'
-    ) {
-      return {
-        url: parsed.url,
-        token: parsed.token,
-        admin: parsed.admin,
-      };
-    }
-    return null;
+    if (typeof window === 'undefined') return;
+    window.sessionStorage?.removeItem(LEGACY_SESSION_STORAGE_KEY);
+    window.localStorage?.removeItem(LEGACY_SESSION_STORAGE_KEY);
   } catch {
-    return null;
-  }
-}
-
-function writePersistedSession(url: string, token: string, admin: SupabaseAdminSessionUser): void {
-  try {
-    if (typeof window === 'undefined' || !window.sessionStorage) return;
-    const payload: PersistedSupabaseSession = { url, token, admin };
-    window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
-  } catch {
-    // ignore storage quota/restriction errors
-  }
-}
-
-function clearPersistedSession(): void {
-  try {
-    if (typeof window === 'undefined' || !window.sessionStorage) return;
-    window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
-  } catch {
-    // ignore
+    // ignore storage restriction errors
   }
 }
 
 function clearLocalSession(): void {
   sessionToken = null;
   currentAdmin = null;
-  clearPersistedSession();
+  clearLegacyPersistedSession();
   notifyListeners();
 }
 
@@ -120,22 +78,34 @@ export function configureSupabaseClient(config: RuntimeSupabaseConfig): void {
     supabaseUrl: baseUrl,
     supabaseAnonKey: config.supabaseAnonKey.trim().replace(/^['"]+|['"]+$/g, '').trim(),
   };
+  // Always remove any legacy persisted RPC token from browser storage.
+  clearLegacyPersistedSession();
+}
 
-  // Restore active tab session so refreshing the page does not kick Admin back to login
-  const restored = readPersistedSession(baseUrl);
-  if (restored) {
-    sessionToken = restored.token;
-    currentAdmin = restored.admin;
-    notifyListeners();
-    // Validate token in the background against Supabase and clear if expired/revoked
-    void callSupabaseRpc<number>('forki_members_count', { p_token: restored.token }).catch((err) => {
-      const msg = err instanceof Error ? err.message.toLowerCase() : '';
-      if (msg.includes('sesi admin') || msg.includes('tidak valid') || msg.includes('berakhir')) {
-        if (sessionToken === restored.token) {
-          clearLocalSession();
-        }
+export async function verifySupabaseAdminSession(): Promise<boolean> {
+  const token = sessionToken;
+  if (!token || !activeConfig) return false;
+  try {
+    await callSupabaseRpc<number>('forki_members_count', { p_token: token });
+    return sessionToken === token;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : '';
+    if (
+      msg.includes('sesi admin') ||
+      msg.includes('tidak valid') ||
+      msg.includes('berakhir') ||
+      msg.includes('kadaluarsa') ||
+      msg.includes('expired') ||
+      msg.includes('unauthorized') ||
+      msg.includes('silakan masuk sebagai admin')
+    ) {
+      if (sessionToken === token) {
+        clearLocalSession();
       }
-    });
+      return false;
+    }
+    // Keep session on transient network errors so offline hiccups do not falsely log out.
+    return sessionToken === token;
   }
 }
 
@@ -210,8 +180,17 @@ export async function callSupabaseRpc<T>(
       // ignore parse failure
     }
     const lower = message.toLowerCase();
-    if (code === '28000' || lower.includes('sesi admin tidak valid')) {
-      clearLocalSession();
+    const isSessionExpired =
+      code === '28000' ||
+      lower.includes('sesi admin tidak valid') ||
+      lower.includes('sesi admin berakhir') ||
+      lower.includes('sesi tidak valid') ||
+      lower.includes('sesi telah berakhir');
+    if (isSessionExpired) {
+      const requestToken = typeof params.p_token === 'string' ? params.p_token : null;
+      if (!requestToken || requestToken === sessionToken) {
+        clearLocalSession();
+      }
     }
     if (
       code === 'PGRST125' ||
@@ -252,14 +231,22 @@ export async function supabaseAdminLogin(
     p_password: password,
   });
 
-  if (!result?.token || !result?.admin) {
+  if (
+    !result ||
+    typeof result.token !== 'string' ||
+    result.token.length < 16 ||
+    !result.admin ||
+    typeof result.admin.uid !== 'string' ||
+    typeof result.admin.email !== 'string'
+  ) {
     throw new Error('Respons login Supabase tidak valid.');
+  }
+  if (result.admin.active === false) {
+    throw new Error('Akun Admin ini sedang dinonaktifkan.');
   }
   sessionToken = result.token;
   currentAdmin = result.admin;
-  if (activeConfig) {
-    writePersistedSession(activeConfig.supabaseUrl, result.token, result.admin);
-  }
+  clearLegacyPersistedSession();
   notifyListeners();
   return result.admin;
 }

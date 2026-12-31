@@ -170,6 +170,45 @@ interface ShindokaAdminWorkspaceProps {
 }
 
 const DEFAULT_EVENT_SLUG = 'acara-utama';
+export const ADMIN_ACTIVE_TAB_STORAGE_KEY = 'shindoka_admin_active_tab_v1';
+const DEFAULT_ADMIN_TAB: ShindokaUnifiedTab = 'participants';
+const VALID_ADMIN_TABS = new Set<ShindokaUnifiedTab>([
+  'ijazah-data',
+  'ijazah-editor',
+  'ijazah-drive',
+  'members',
+  'member-input',
+  'template-member',
+  'queue',
+  'scan',
+  'participants',
+  'template',
+  'officers',
+  'settings',
+  'admin-accounts',
+]);
+
+export function clearSavedAdminTab(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(ADMIN_ACTIVE_TAB_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function readSavedAdminTab(): ShindokaUnifiedTab {
+  if (typeof window === 'undefined') return DEFAULT_ADMIN_TAB;
+  try {
+    const saved = window.localStorage.getItem(ADMIN_ACTIVE_TAB_STORAGE_KEY);
+    if (saved && VALID_ADMIN_TABS.has(saved as ShindokaUnifiedTab)) {
+      return saved as ShindokaUnifiedTab;
+    }
+  } catch {
+    // ignore storage read errors
+  }
+  return DEFAULT_ADMIN_TAB;
+}
 
 export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
   supabaseUser,
@@ -208,7 +247,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
   verifyBaseUrl,
   onChangeVerifyBaseUrl,
 }) => {
-  const [activeTab, setActiveTab] = useState<ShindokaUnifiedTab>('ijazah-data');
+  const [activeTab, setActiveTab] = useState<ShindokaUnifiedTab>(() => readSavedAdminTab());
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1280
   );
@@ -710,6 +749,11 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
 
   const handleSelectMenu = (tab: ShindokaUnifiedTab) => {
     setActiveTab(tab);
+    try {
+      window.localStorage.setItem(ADMIN_ACTIVE_TAB_STORAGE_KEY, tab);
+    } catch {
+      // ignore storage write errors
+    }
     if (!effectivePinned) {
       setSidebarOpen(false);
     }

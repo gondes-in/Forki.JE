@@ -71,6 +71,11 @@ export const SupabaseAdminModal: React.FC<SupabaseAdminModalProps> = ({
     setLoading(true);
     setError(null);
     try {
+      try {
+        window.localStorage.removeItem('shindoka_admin_active_tab_v1');
+      } catch {
+        // ignore storage errors
+      }
       await Promise.allSettled([supabaseAdminLogout(), signOutSupabaseAdmin()]);
       onClose();
     } catch (err) {
@@ -164,10 +169,10 @@ export const SupabaseAdminModal: React.FC<SupabaseAdminModalProps> = ({
           ) : (
             <form onSubmit={handleLogin} className="space-y-4">
               <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs leading-relaxed text-slate-700">
-                <p className="font-semibold text-slate-900">Cara pakai otomatis ala FORKI:</p>
+                <p className="font-semibold text-slate-900">Petunjuk Autentikasi:</p>
                 <ol className="mt-1.5 list-decimal space-y-1 pl-4">
-                  <li>Salin <strong>SQL Lengkap</strong> di bawah, tempel di Supabase → <strong>SQL Editor</strong> → klik <strong>RUN</strong>.</li>
-                  <li>Login langsung memakai <code className="font-mono font-semibold text-slate-900">admin</code> / <code className="font-mono font-semibold text-slate-900">admin123</code> (atau email Admin yang dibuat di Supabase Authentication).</li>
+                  <li>Pastikan skrip <strong>SQL Lengkap</strong> sudah dijalankan di Supabase → <strong>SQL Editor</strong>.</li>
+                  <li>Masuk menggunakan username/email dan password Admin resmi yang sudah terdaftar (segera ganti password bawaan setelah instalasi awal).</li>
                 </ol>
               </div>
 
