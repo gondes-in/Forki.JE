@@ -284,6 +284,64 @@ export function parseForkiValidUntilDate(raw: unknown): Date | null {
   return null;
 }
 
+const INDONESIAN_MONTH_NAMES_UPPER = [
+  'JANUARI',
+  'FEBRUARI',
+  'MARET',
+  'APRIL',
+  'MEI',
+  'JUNI',
+  'JULI',
+  'AGUSTUS',
+  'SEPTEMBER',
+  'OKTOBER',
+  'NOVEMBER',
+  'DESEMBER',
+] as const;
+
+/**
+ * Convert an HTML date input string ("YYYY-MM-DD") to official Indonesian uppercase format
+ * (e.g. "2028-12-30" -> "30 DESEMBER 2028").
+ */
+export function formatForkiValidUntilFromIso(isoDate: string): string {
+  const match = String(isoDate || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return '';
+  const year = Number(match[1]);
+  const monthIdx = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const validated = makeSafeEndOfDay(year, monthIdx, day);
+  if (!validated) return '';
+  const monthName = INDONESIAN_MONTH_NAMES_UPPER[monthIdx];
+  return `${day} ${monthName} ${year}`;
+}
+
+/**
+ * Convert any supported MASA BERLAKU text into "YYYY-MM-DD" for `<input type="date" />`.
+ */
+export function toIsoDateFromForkiValidUntil(raw: unknown): string {
+  const parsed = parseForkiValidUntilDate(raw);
+  if (!parsed) return '';
+  const yyyy = String(parsed.getFullYear()).padStart(4, '0');
+  const mm = String(parsed.getMonth() + 1).padStart(2, '0');
+  const dd = String(parsed.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+/**
+ * Add `years` to an ISO date ("YYYY-MM-DD"), clamping Feb 29 cleanly to Feb 28 on non-leap years.
+ */
+export function addYearsToIsoDate(isoDate: string, years: number): string {
+  const baseMatch = String(isoDate || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const now = new Date();
+  const baseYear = baseMatch ? Number(baseMatch[1]) : now.getFullYear();
+  const baseMonthIdx = baseMatch ? Number(baseMatch[2]) - 1 : now.getMonth();
+  const baseDay = baseMatch ? Number(baseMatch[3]) : now.getDate();
+  const targetYear = Math.min(2200, Math.max(1900, baseYear + Math.trunc(years)));
+  const maxDay = new Date(targetYear, baseMonthIdx + 1, 0).getDate();
+  const clampedDay = Math.min(baseDay, maxDay);
+  return `${String(targetYear).padStart(4, '0')}-${String(baseMonthIdx + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+}
+
 /**
  * Returns true strictly after the validUntil calendar day has passed relative to referenceDate.
  */

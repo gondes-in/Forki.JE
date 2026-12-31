@@ -36,10 +36,12 @@ import {
   FORKI_MAX_PHOTO_URL_LEN,
   FORKI_MAX_TTL_LEN,
   FORKI_MAX_VALID_UNTIL_LEN,
+  formatForkiValidUntilFromIso,
   getForkiStatusInfo,
   mapForkiCsvRow,
   normalizeForkiMemberKey,
   normalizeForkiPhotoUrl,
+  toIsoDateFromForkiValidUntil,
 } from '../lib/forkiMemberUtils';
 import { loadOrientedPhotoDataUrl } from '../lib/imageCompress';
 import { parseSpreadsheetFile } from '../lib/spreadsheetParser';
@@ -728,24 +730,39 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
                 />
               </div>
 
-              <div>
+              <div className="sm:col-span-2">
                 <label
-                  htmlFor="card-draft-valid"
+                  htmlFor="card-draft-valid-date"
                   className="block text-xs font-semibold text-slate-700"
                 >
-                  MASA BERLAKU
+                  MASA BERLAKU (Tanggal / Bulan / Tahun)
                 </label>
-                <input
-                  id="card-draft-valid"
-                  type="text"
-                  maxLength={FORKI_MAX_VALID_UNTIL_LEN}
-                  value={draft.validUntil}
-                  onChange={(e) =>
-                    setDraft((prev) => ({ ...prev, validUntil: e.target.value.toUpperCase() }))
-                  }
-                  placeholder={DEFAULT_FORKI_VALID_UNTIL}
-                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs uppercase text-slate-900 focus:border-[#7D0606] focus:outline-none focus:ring-2 focus:ring-[#7D0606]/15"
-                />
+                <div className="mt-1 flex flex-wrap gap-2">
+                  <input
+                    id="card-draft-valid-date"
+                    type="date"
+                    value={toIsoDateFromForkiValidUntil(draft.validUntil)}
+                    onChange={(e) => {
+                      const formatted = formatForkiValidUntilFromIso(e.target.value);
+                      if (formatted) {
+                        setDraft((prev) => ({ ...prev, validUntil: formatted }));
+                      }
+                    }}
+                    className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-[#7D0606] focus:outline-none focus:ring-2 focus:ring-[#7D0606]/15"
+                  />
+                  <input
+                    id="card-draft-valid"
+                    type="text"
+                    maxLength={FORKI_MAX_VALID_UNTIL_LEN}
+                    value={draft.validUntil}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, validUntil: e.target.value.toUpperCase() }))
+                    }
+                    placeholder={DEFAULT_FORKI_VALID_UNTIL}
+                    aria-label="Teks masa berlaku KTA"
+                    className="h-10 min-w-[140px] flex-1 rounded-lg border border-slate-300 bg-white px-3 text-xs uppercase text-slate-900 focus:border-[#7D0606] focus:outline-none focus:ring-2 focus:ring-[#7D0606]/15"
+                  />
+                </div>
               </div>
             </div>
 

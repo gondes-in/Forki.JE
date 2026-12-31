@@ -427,6 +427,190 @@ export async function deleteForkiMembersBatch(
   return { deleted, failed };
 }
 
+export async function renameForkiPerguruanBatch(
+  members: ForkiMember[],
+  newPerguruanName: string,
+  onProgress?: (done: number, total: number) => void
+): Promise<{ updated: number; failed: number }> {
+  const cleanPerguruan = newPerguruanName.trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 120);
+  if (!cleanPerguruan) {
+    throw new Error('Nama perguruan baru wajib diisi.');
+  }
+  const uniqueMap = new Map<string, ForkiMember>();
+  for (const m of members) {
+    const key = normalizeForkiMemberKey(m.memberKey || m.memberId);
+    if (key && !uniqueMap.has(key)) uniqueMap.set(key, { ...m, memberKey: key });
+  }
+  const targets = [...uniqueMap.values()];
+  if (targets.length === 0) return { updated: 0, failed: 0 };
+
+  let updated = 0;
+  let failed = 0;
+  let processed = 0;
+
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const concurrency = 8;
+    for (let i = 0; i < targets.length; i += concurrency) {
+      const slice = targets.slice(i, i + concurrency);
+      const results = await Promise.allSettled(
+        slice.map((m) =>
+          callSupabaseRpc('forki_members_upsert', {
+            p_token: token,
+            p_payload: {
+              noUrut: m.noUrut || 0,
+              memberKey: m.memberKey,
+              memberId: m.memberId,
+              name: m.name,
+              ttl: m.ttl || '',
+              address: m.address || '',
+              perguruan: cleanPerguruan,
+              validUntil: m.validUntil || DEFAULT_FORKI_VALID_UNTIL,
+              status: m.status || 'aktif',
+              photoUrl: m.photoUrl || '',
+              photoDataUrl: null,
+              removePhoto: false,
+            },
+          })
+        )
+      );
+      for (const r of results) {
+        if (r.status === 'fulfilled') updated += 1;
+        else failed += 1;
+        processed += 1;
+      }
+      onProgress?.(processed, targets.length);
+    }
+    return { updated, failed };
+  }
+
+  const chunkSize = 350;
+  for (let i = 0; i < targets.length; i += chunkSize) {
+    const slice = targets.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    for (const m of slice) {
+      batch.update(doc(db, FORKI_MEMBERS_COLLECTION, m.memberKey), {
+        perguruan: cleanPerguruan,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    try {
+      await batch.commit();
+      updated += slice.length;
+    } catch {
+      for (const m of slice) {
+        try {
+          await updateDoc(doc(db, FORKI_MEMBERS_COLLECTION, m.memberKey), {
+            perguruan: cleanPerguruan,
+            updatedAt: serverTimestamp(),
+          });
+          updated += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+    }
+    processed += slice.length;
+    onProgress?.(Math.min(processed, targets.length), targets.length);
+  }
+
+  return { updated, failed };
+}
+
+export async function extendForkiMembersValidityBatch(
+  members: ForkiMember[],
+  newValidUntil: string,
+  options?: { reactivateStatus?: boolean },
+  onProgress?: (done: number, total: number) => void
+): Promise<{ updated: number; failed: number }> {
+  const cleanValidUntil = newValidUntil.trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 80);
+  if (!cleanValidUntil) {
+    throw new Error('Tanggal masa berlaku baru wajib diisi.');
+  }
+  const reactivate = options?.reactivateStatus !== false;
+  const uniqueMap = new Map<string, ForkiMember>();
+  for (const m of members) {
+    const key = normalizeForkiMemberKey(m.memberKey || m.memberId);
+    if (key && !uniqueMap.has(key)) uniqueMap.set(key, { ...m, memberKey: key });
+  }
+  const targets = [...uniqueMap.values()];
+  if (targets.length === 0) return { updated: 0, failed: 0 };
+
+  let updated = 0;
+  let failed = 0;
+  let processed = 0;
+
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const concurrency = 8;
+    for (let i = 0; i < targets.length; i += concurrency) {
+      const slice = targets.slice(i, i + concurrency);
+      const results = await Promise.allSettled(
+        slice.map((m) =>
+          callSupabaseRpc('forki_members_upsert', {
+            p_token: token,
+            p_payload: {
+              noUrut: m.noUrut || 0,
+              memberKey: m.memberKey,
+              memberId: m.memberId,
+              name: m.name,
+              ttl: m.ttl || '',
+              address: m.address || '',
+              perguruan: m.perguruan || '',
+              validUntil: cleanValidUntil,
+              status: reactivate ? 'aktif' : m.status || 'aktif',
+              photoUrl: m.photoUrl || '',
+              photoDataUrl: null,
+              removePhoto: false,
+            },
+          })
+        )
+      );
+      for (const r of results) {
+        if (r.status === 'fulfilled') updated += 1;
+        else failed += 1;
+        processed += 1;
+      }
+      onProgress?.(processed, targets.length);
+    }
+    return { updated, failed };
+  }
+
+  const chunkSize = 350;
+  for (let i = 0; i < targets.length; i += chunkSize) {
+    const slice = targets.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    for (const m of slice) {
+      batch.update(doc(db, FORKI_MEMBERS_COLLECTION, m.memberKey), {
+        validUntil: cleanValidUntil,
+        ...(reactivate ? { status: 'aktif' } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    try {
+      await batch.commit();
+      updated += slice.length;
+    } catch {
+      for (const m of slice) {
+        try {
+          await updateDoc(doc(db, FORKI_MEMBERS_COLLECTION, m.memberKey), {
+            validUntil: cleanValidUntil,
+            ...(reactivate ? { status: 'aktif' } : {}),
+            updatedAt: serverTimestamp(),
+          });
+          updated += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+    }
+    processed += slice.length;
+    onProgress?.(Math.min(processed, targets.length), targets.length);
+  }
+
+  return { updated, failed };
+}
+
 export async function importForkiMembersBatch(
   rows: CsvForkiMemberInput[],
   onProgress?: (done: number, total: number) => void

@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   Building2,
+  Calendar,
+  CalendarPlus,
+  Check,
   Download,
   Eye,
   FileSpreadsheet,
@@ -26,14 +29,18 @@ import {
   deleteForkiMembersBatch,
   exportForkiMembersCsv,
   exportForkiMembersXlsx,
+  extendForkiMembersValidityBatch,
   fetchAllForkiMembers,
   fetchForkiMembersCount,
+  importForkiMembersBatch,
   loadForkiMemberPhoto,
   lookupForkiMemberById,
+  renameForkiPerguruanBatch,
   renumberForkiMembersSequential,
   upsertForkiMember,
 } from '../lib/forkiMemberService';
 import {
+  addYearsToIsoDate,
   DEFAULT_FORKI_VALID_UNTIL,
   extractKecamatan,
   FORKI_MAX_ADDRESS_LEN,
@@ -44,12 +51,15 @@ import {
   FORKI_MAX_PHOTO_URL_LEN,
   FORKI_MAX_TTL_LEN,
   FORKI_MAX_VALID_UNTIL_LEN,
+  formatForkiValidUntilFromIso,
   getEffectiveForkiStatus,
   getForkiStatusInfo,
   groupItemsByLabel,
   isLikelyTenMultipliedSequence,
+  mapForkiCsvRow,
   memberHasAnyPhoto,
   normalizeForkiPhotoUrl,
+  toIsoDateFromForkiValidUntil,
 } from '../lib/forkiMemberUtils';
 import { loadOrientedPhotoDataUrl } from '../lib/imageCompress';
 import { matchesForkiMemberSearch, paginateArray } from '../lib/listPagination';
@@ -60,6 +70,7 @@ import {
   toggleAllVisibleKeys,
   toggleKeySelection,
 } from '../lib/selectionUtils';
+import { parseSpreadsheetFile } from '../lib/spreadsheetParser';
 import { useVirtualList } from '../lib/useVirtualList';
 import { triggerXlsxDownload } from '../lib/xlsxExporter';
 import {
@@ -87,7 +98,7 @@ interface ForkiMembersPanelProps {
   }) => void;
   onOpenInputCard?: () => void;
   onAuditEvent?: (evt: {
-    action: 'member_create' | 'member_update' | 'member_delete';
+    action: 'member_create' | 'member_update' | 'member_delete' | 'member_import';
     targetLabel: string;
     targetId: string;
     summary: string;
@@ -148,13 +159,34 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
   // Recap print / PDF modal
   const [recapOpen, setRecapOpen] = useState(false);
 
-  // Export / renumber / bulk-delete states
+  // Export / renumber / bulk-delete / perguruan-import / extend states
   const [exporting, setExporting] = useState(false);
   const [renumbering, setRenumbering] = useState(false);
   const [deletingBatch, setDeletingBatch] = useState(false);
   const [deleteProgress, setDeleteProgress] = useState<{ done: number; total: number } | null>(null);
   const [selectedMemberKeys, setSelectedMemberKeys] = useState<Set<string>>(() => new Set());
+  const [importingPerguruan, setImportingPerguruan] = useState(false);
+  const [renamePerguruanTarget, setRenamePerguruanTarget] = useState<{
+    label: string;
+    count: number;
+  } | null>(null);
+  const [renamePerguruanInput, setRenamePerguruanInput] = useState('');
+  const [renamePerguruanError, setRenamePerguruanError] = useState<string | null>(null);
+  const [renamingPerguruan, setRenamingPerguruan] = useState(false);
+  const [extendTarget, setExtendTarget] = useState<{
+    label: string;
+    members: ForkiMember[];
+  } | null>(null);
+  const [extendIsoDate, setExtendIsoDate] = useState<string>(
+    () => toIsoDateFromForkiValidUntil(DEFAULT_FORKI_VALID_UNTIL) || '2028-12-30'
+  );
+  const [extendReactivate, setExtendReactivate] = useState(true);
+  const [extendError, setExtendError] = useState<string | null>(null);
+  const [extending, setExtending] = useState(false);
+  const [extendProgress, setExtendProgress] = useState<{ done: number; total: number } | null>(null);
   const selectAllHeaderRef = useRef<HTMLInputElement | null>(null);
+  const perguruanImportInputRef = useRef<HTMLInputElement | null>(null);
+  const targetImportPerguruanRef = useRef<string | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const listSectionRef = useRef<HTMLDivElement | null>(null);
 
@@ -560,6 +592,159 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     });
   };
 
+  const getMembersInPerguruan = (label: string): ForkiMember[] =>
+    allMembers.filter((m) => ((m.perguruan || 'BELUM DIISI').trim().toUpperCase() || 'BELUM DIISI') === label);
+
+  const triggerPerguruanImport = (label: string) => {
+    targetImportPerguruanRef.current = label && label !== 'BELUM DIISI' ? label : null;
+    perguruanImportInputRef.current?.click();
+  };
+
+  const handlePerguruanImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    const targetLabel = targetImportPerguruanRef.current;
+    targetImportPerguruanRef.current = null;
+    if (!file) return;
+    setImportingPerguruan(true);
+    setErrorMsg(null);
+    try {
+      const rawRows = await parseSpreadsheetFile(file);
+      const mapped = rawRows
+        .map((r, idx) => mapForkiCsvRow(r, idx))
+        .filter((x): x is NonNullable<typeof x> => Boolean(x));
+      if (!mapped.length) {
+        throw new Error(
+          'Tidak ada baris anggota valid. Pastikan header memuat: No. Urut, NAMA ATLET, TEMPAT, TANGGAL LAHIR, ALAMAT, PERGURUAN, No. Registrasi.'
+        );
+      }
+      const prepared = targetLabel
+        ? mapped.map((row) => ({ ...row, perguruan: targetLabel }))
+        : mapped;
+      const res = await importForkiMembersBatch(prepared);
+      const msg = targetLabel
+        ? `Impor perguruan ${targetLabel}: ${res.imported.toLocaleString('id-ID')} anggota disimpan (${res.skipped} dilewati).`
+        : `Impor anggota selesai: ${res.imported.toLocaleString('id-ID')} disimpan (${res.skipped} dilewati).`;
+      onAuditEvent?.({
+        action: 'member_import',
+        targetLabel: targetLabel || 'Impor Massal Anggota',
+        targetId: `${res.imported}_anggota`,
+        summary: msg,
+      });
+      onStatusMessage(msg);
+      if (targetLabel) {
+        setSelectedPerguruan(targetLabel);
+        setCurrentPage(1);
+      }
+      await reloadMembers();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengimpor file anggota perguruan.');
+    } finally {
+      setImportingPerguruan(false);
+    }
+  };
+
+  const openRenamePerguruanModal = (label: string, count: number) => {
+    setRenamePerguruanTarget({ label, count });
+    setRenamePerguruanInput(label === 'BELUM DIISI' ? '' : label);
+    setRenamePerguruanError(null);
+  };
+
+  const handleRenamePerguruanSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renamePerguruanTarget) return;
+    const cleanNew = renamePerguruanInput.trim().replace(/\s+/g, ' ').toUpperCase();
+    if (!cleanNew) {
+      setRenamePerguruanError('Nama perguruan baru wajib diisi.');
+      return;
+    }
+    if (cleanNew === renamePerguruanTarget.label) {
+      setRenamePerguruanTarget(null);
+      return;
+    }
+    const targets = getMembersInPerguruan(renamePerguruanTarget.label);
+    if (targets.length === 0) {
+      setRenamePerguruanTarget(null);
+      return;
+    }
+    setRenamingPerguruan(true);
+    setRenamePerguruanError(null);
+    try {
+      const res = await renameForkiPerguruanBatch(targets, cleanNew);
+      onAuditEvent?.({
+        action: 'member_update',
+        targetLabel: `${renamePerguruanTarget.label} → ${cleanNew}`,
+        targetId: `${res.updated}_anggota`,
+        summary: `Mengubah perguruan "${renamePerguruanTarget.label}" menjadi "${cleanNew}" untuk ${res.updated} anggota${res.failed > 0 ? `, gagal ${res.failed}` : ''}`,
+      });
+      if (selectedPerguruan === renamePerguruanTarget.label) {
+        setSelectedPerguruan(cleanNew);
+      }
+      onStatusMessage(
+        res.failed > 0
+          ? `Perguruan diubah menjadi "${cleanNew}" (${res.updated} berhasil, ${res.failed} gagal).`
+          : `Perguruan "${renamePerguruanTarget.label}" berhasil diubah menjadi "${cleanNew}" (${res.updated} anggota diperbarui).`
+      );
+      setRenamePerguruanTarget(null);
+      await reloadMembers();
+    } catch (err) {
+      setRenamePerguruanError(err instanceof Error ? err.message : 'Gagal mengubah nama perguruan.');
+    } finally {
+      setRenamingPerguruan(false);
+    }
+  };
+
+  const openExtendModal = (label: string, targets: ForkiMember[]) => {
+    if (targets.length === 0) return;
+    const firstIso = toIsoDateFromForkiValidUntil(targets[0]?.validUntil);
+    const defaultIso = toIsoDateFromForkiValidUntil(DEFAULT_FORKI_VALID_UNTIL) || '2028-12-30';
+    setExtendIsoDate(firstIso || defaultIso);
+    setExtendReactivate(true);
+    setExtendError(null);
+    setExtendProgress(null);
+    setExtendTarget({ label, members: targets });
+  };
+
+  const handleExtendValiditySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!extendTarget) return;
+    const formatted = formatForkiValidUntilFromIso(extendIsoDate);
+    if (!formatted) {
+      setExtendError('Pilih tanggal, bulan, dan tahun yang valid terlebih dahulu.');
+      return;
+    }
+    setExtending(true);
+    setExtendError(null);
+    setExtendProgress({ done: 0, total: extendTarget.members.length });
+    try {
+      const res = await extendForkiMembersValidityBatch(
+        extendTarget.members,
+        formatted,
+        { reactivateStatus: extendReactivate },
+        (done, total) => setExtendProgress({ done, total })
+      );
+      onAuditEvent?.({
+        action: 'member_update',
+        targetLabel: extendTarget.label,
+        targetId: `${res.updated}_kta`,
+        summary: `Memperpanjang masa aktif KTA (${extendTarget.label}) menjadi ${formatted} untuk ${res.updated} anggota${res.failed > 0 ? `, gagal ${res.failed}` : ''}`,
+      });
+      onStatusMessage(
+        res.failed > 0
+          ? `Masa aktif KTA diperpanjang ke ${formatted} (${res.updated} berhasil, ${res.failed} gagal).`
+          : `Masa aktif KTA (${extendTarget.label}) berhasil diperpanjang hingga ${formatted} (${res.updated.toLocaleString('id-ID')} anggota).`
+      );
+      setExtendTarget(null);
+      setSelectedMemberKeys(new Set());
+      await reloadMembers();
+    } catch (err) {
+      setExtendError(err instanceof Error ? err.message : 'Gagal memperpanjang masa aktif KTA.');
+    } finally {
+      setExtending(false);
+      setExtendProgress(null);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Member Detail KPI Summary Row */}
@@ -627,6 +812,13 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
 
       {/* Header Summary & Actions */}
       <div className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5">
+        <input
+          ref={perguruanImportInputRef}
+          type="file"
+          accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+          onChange={(e) => void handlePerguruanImportFile(e)}
+          className="hidden"
+        />
         <div className="flex items-center gap-2">
           <IdCard className="h-5 w-5 text-[#7D0606]" aria-hidden="true" />
           <h2 className="text-lg font-bold text-slate-900">Database Anggota FORKI JEPARA</h2>
@@ -669,6 +861,23 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
               <ListOrdered className="h-3.5 w-3.5" aria-hidden="true" />
             )}
             Rapikan No. Urut
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              selectedPerguruan !== 'ALL'
+                ? openExtendModal(
+                    `Perguruan ${selectedPerguruan}`,
+                    getMembersInPerguruan(selectedPerguruan)
+                  )
+                : openExtendModal('Semua Anggota', allMembers)
+            }
+            disabled={allMembers.length === 0 || extending || importingPerguruan}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-700/30 bg-white px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-700 hover:text-white disabled:opacity-60 whitespace-nowrap"
+          >
+            <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+            {selectedPerguruan !== 'ALL' ? `Perpanjang (${selectedPerguruan})` : 'Perpanjang KTA'}
           </button>
 
           <button
@@ -728,36 +937,73 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
               const pct =
                 memberStats.total > 0 ? Math.round((p.total / memberStats.total) * 100) : 0;
               const active = selectedPerguruan === p.label;
+              const groupMembers = getMembersInPerguruan(p.label);
               return (
-                <button
+                <div
                   key={p.label}
-                  type="button"
-                  onClick={() =>
-                    setSelectedPerguruan((prev) => (prev === p.label ? 'ALL' : p.label))
-                  }
-                  className={`rounded-lg border p-3 text-left transition-colors ${
+                  className={`flex flex-col justify-between rounded-lg border p-3 transition-colors ${
                     active
                       ? 'border-[#7D0606] bg-red-50/70 ring-1 ring-[#7D0606]/25'
                       : 'border-slate-200 bg-slate-50/50 hover:border-slate-300 hover:bg-slate-50'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-bold text-slate-900">{p.label}</span>
-                    <span className="font-mono text-xs font-bold text-[#7D0606] tabular-nums">
-                      {p.total} atlet ({pct}%)
-                    </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedPerguruan((prev) => (prev === p.label ? 'ALL' : p.label))
+                    }
+                    className="w-full text-left"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-xs font-bold text-slate-900">{p.label}</span>
+                      <span className="shrink-0 font-mono text-xs font-bold text-[#7D0606] tabular-nums">
+                        {p.total} atlet ({pct}%)
+                      </span>
+                    </div>
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                      <div
+                        className="h-full rounded-full bg-[#7D0606]"
+                        style={{ width: `${Math.max(4, pct)}%` }}
+                      />
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-slate-500 tabular-nums">
+                      {p.active} aktif
+                      {p.inactive > 0 ? ` · ${p.inactive} nonaktif` : ''} · {p.withPhoto} foto
+                    </p>
+                  </button>
+                  <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-200/80 pt-2">
+                    {p.label !== 'BELUM DIISI' && (
+                      <button
+                        type="button"
+                        onClick={() => triggerPerguruanImport(p.label)}
+                        disabled={importingPerguruan}
+                        className="inline-flex h-7 items-center gap-1 rounded-md border border-[#1E3A5F]/30 bg-white px-2 text-[11px] font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F]/10 disabled:opacity-50"
+                        aria-label={`Impor anggota ke perguruan ${p.label}`}
+                      >
+                        <Upload className="h-3 w-3" aria-hidden="true" />
+                        Impor
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openRenamePerguruanModal(p.label, p.total)}
+                      className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-300 bg-white px-2 text-[11px] font-semibold text-slate-700 hover:border-[#7D0606] hover:text-[#7D0606]"
+                      aria-label={`Ubah nama perguruan ${p.label}`}
+                    >
+                      <Pencil className="h-3 w-3" aria-hidden="true" />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openExtendModal(`Perguruan ${p.label}`, groupMembers)}
+                      className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-700 hover:text-white"
+                      aria-label={`Perpanjang masa aktif KTA perguruan ${p.label}`}
+                    >
+                      <CalendarPlus className="h-3 w-3" aria-hidden="true" />
+                      Perpanjang
+                    </button>
                   </div>
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                    <div
-                      className="h-full rounded-full bg-[#7D0606]"
-                      style={{ width: `${Math.max(4, pct)}%` }}
-                    />
-                  </div>
-                  <p className="mt-1.5 text-[11px] text-slate-500 tabular-nums">
-                    {p.active} aktif
-                    {p.inactive > 0 ? ` · ${p.inactive} nonaktif` : ''} · {p.withPhoto} foto
-                  </p>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -833,37 +1079,73 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
 
       {/* Interactive Breakdown Cards */}
       {viewMode === 'perguruan' && perguruanGroups.length > 0 && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {perguruanGroups.map((group) => {
             const active = selectedPerguruan === group.label;
             const pct = allMembers.length ? Math.round((group.count / allMembers.length) * 100) : 0;
             return (
-              <button
+              <div
                 key={group.label}
-                type="button"
-                onClick={() =>
-                  setSelectedPerguruan((prev) => (prev === group.label ? 'ALL' : group.label))
-                }
-                className={`rounded-xl border p-4 text-left transition-all ${
+                className={`flex flex-col justify-between rounded-xl border p-4 transition-all ${
                   active
                     ? 'border-[#7D0606] bg-red-50/60 ring-1 ring-[#7D0606]/30'
                     : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
                 }`}
               >
-                <p className="truncate text-xs font-bold tracking-wide text-slate-900">
-                  {group.label}
-                </p>
-                <p className="mt-1.5 font-mono text-2xl font-bold text-[#7D0606] tabular-nums">
-                  {group.count}
-                </p>
-                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                  <div
-                    className="h-full rounded-full bg-[#7D0606]"
-                    style={{ width: `${Math.max(6, pct)}%` }}
-                  />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedPerguruan((prev) => (prev === group.label ? 'ALL' : group.label))
+                  }
+                  className="w-full text-left"
+                >
+                  <p className="truncate text-xs font-bold tracking-wide text-slate-900">
+                    {group.label}
+                  </p>
+                  <p className="mt-1.5 font-mono text-2xl font-bold text-[#7D0606] tabular-nums">
+                    {group.count}
+                  </p>
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className="h-full rounded-full bg-[#7D0606]"
+                      style={{ width: `${Math.max(6, pct)}%` }}
+                    />
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500 tabular-nums">{pct}% dari total</p>
+                </button>
+                <div className="mt-3 flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-200/80 pt-2.5">
+                  {group.label !== 'BELUM DIISI' && (
+                    <button
+                      type="button"
+                      onClick={() => triggerPerguruanImport(group.label)}
+                      disabled={importingPerguruan}
+                      className="inline-flex h-7 items-center gap-1 rounded-md border border-[#1E3A5F]/30 bg-white px-2 text-[11px] font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F]/10 disabled:opacity-50"
+                      aria-label={`Impor anggota ke perguruan ${group.label}`}
+                    >
+                      <Upload className="h-3 w-3" aria-hidden="true" />
+                      Impor
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openRenamePerguruanModal(group.label, group.count)}
+                    className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-300 bg-white px-2 text-[11px] font-semibold text-slate-700 hover:border-[#7D0606] hover:text-[#7D0606]"
+                    aria-label={`Ubah nama perguruan ${group.label}`}
+                  >
+                    <Pencil className="h-3 w-3" aria-hidden="true" />
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openExtendModal(`Perguruan ${group.label}`, group.items)}
+                    className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-700 hover:text-white"
+                    aria-label={`Perpanjang masa aktif KTA perguruan ${group.label}`}
+                  >
+                    <CalendarPlus className="h-3 w-3" aria-hidden="true" />
+                    Perpanjang
+                  </button>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-500 tabular-nums">{pct}% dari total</p>
-              </button>
+              </div>
             );
           })}
         </div>
@@ -1125,7 +1407,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
           </div>
         ) : (
           <>
-            {onConfirmDeleteBatch && selectedMemberKeys.size > 0 && (
+            {selectedMemberKeys.size > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-red-200 bg-red-50 px-4 py-2.5 text-xs">
                 <p className="font-semibold text-red-900">
                   {selectedMemberKeys.size.toLocaleString('id-ID')} anggota dipilih
@@ -1134,24 +1416,40 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => setSelectedMemberKeys(new Set())}
-                    disabled={deletingBatch}
+                    disabled={deletingBatch || extending}
                     className="inline-flex h-8 items-center rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                   >
                     Batal Pilih
                   </button>
                   <button
                     type="button"
-                    onClick={handleDeleteSelectedMembers}
-                    disabled={deletingBatch}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-md bg-red-700 px-3 text-xs font-semibold text-white hover:bg-red-800 disabled:opacity-50"
+                    onClick={() =>
+                      openExtendModal(
+                        `${selectedMemberKeys.size} anggota terpilih`,
+                        allMembers.filter((m) => selectedMemberKeys.has(m.memberKey))
+                      )
+                    }
+                    disabled={deletingBatch || extending}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md bg-emerald-700 px-3 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
                   >
-                    {deletingBatch ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                    Hapus Terpilih ({selectedMemberKeys.size})
+                    <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                    Perpanjang KTA ({selectedMemberKeys.size})
                   </button>
+                  {onConfirmDeleteBatch && (
+                    <button
+                      type="button"
+                      onClick={handleDeleteSelectedMembers}
+                      disabled={deletingBatch || extending}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md bg-red-700 px-3 text-xs font-semibold text-white hover:bg-red-800 disabled:opacity-50"
+                    >
+                      {deletingBatch ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      Hapus Terpilih ({selectedMemberKeys.size})
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -1727,21 +2025,36 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                     className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-xs uppercase"
                   />
                 </div>
-                <div>
-                  <label htmlFor="forki-valid" className="block text-xs font-semibold text-slate-700">
-                    Masa Berlaku
+                <div className="sm:col-span-2">
+                  <label htmlFor="forki-valid-date" className="block text-xs font-semibold text-slate-700">
+                    Masa Berlaku (Pilih Tanggal / Bulan / Tahun)
                   </label>
-                  <input
-                    id="forki-valid"
-                    type="text"
-                    maxLength={FORKI_MAX_VALID_UNTIL_LEN}
-                    value={form.validUntil || ''}
-                    onChange={(e) => setForm((p) => ({ ...p, validUntil: e.target.value }))}
-                    placeholder="30 DESEMBER 2028"
-                    className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-xs"
-                  />
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    <input
+                      id="forki-valid-date"
+                      type="date"
+                      value={toIsoDateFromForkiValidUntil(form.validUntil)}
+                      onChange={(e) => {
+                        const formatted = formatForkiValidUntilFromIso(e.target.value);
+                        if (formatted) {
+                          setForm((p) => ({ ...p, validUntil: formatted }));
+                        }
+                      }}
+                      className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900"
+                    />
+                    <input
+                      id="forki-valid"
+                      type="text"
+                      maxLength={FORKI_MAX_VALID_UNTIL_LEN}
+                      value={form.validUntil || ''}
+                      onChange={(e) => setForm((p) => ({ ...p, validUntil: e.target.value.toUpperCase() }))}
+                      placeholder="30 DESEMBER 2028"
+                      aria-label="Teks masa berlaku KTA"
+                      className="h-10 min-w-[140px] flex-1 rounded-lg border border-slate-300 px-3 text-xs uppercase"
+                    />
+                  </div>
                 </div>
-                <div>
+                <div className="sm:col-span-3">
                   <label htmlFor="forki-status" className="block text-xs font-semibold text-slate-700">
                     Status
                   </label>
@@ -1872,6 +2185,227 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
             setCropSourceUrl(null);
           }}
         />
+      )}
+
+      {/* Rename Perguruan Modal */}
+      {renamePerguruanTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Ubah Nama Kelompok Perguruan"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3">
+              <div className="flex items-center gap-2">
+                <Pencil className="h-4 w-4 text-[#7D0606]" aria-hidden="true" />
+                <h3 className="text-sm font-bold text-slate-900 sm:text-base">
+                  Ubah Nama Perguruan
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={renamingPerguruan}
+                onClick={() => setRenamePerguruanTarget(null)}
+                aria-label="Tutup form ubah nama perguruan"
+                className="rounded-md p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-50"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleRenamePerguruanSubmit(e)} className="mt-4 space-y-3.5">
+              {renamePerguruanError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                  {renamePerguruanError}
+                </div>
+              )}
+              <div>
+                <label
+                  htmlFor="rename-perguruan-input"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Nama Perguruan Baru <span className="text-red-600">*</span>
+                </label>
+                <input
+                  id="rename-perguruan-input"
+                  type="text"
+                  autoFocus
+                  required
+                  disabled={renamingPerguruan}
+                  value={renamePerguruanInput}
+                  onChange={(e) => {
+                    setRenamePerguruanInput(e.target.value.toUpperCase());
+                    if (renamePerguruanError) setRenamePerguruanError(null);
+                  }}
+                  placeholder="Contoh: INKAI / INKANAS / LEMKARI"
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm uppercase focus:border-[#7D0606] focus:outline-none disabled:opacity-60"
+                />
+                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
+                  Seluruh <strong>{renamePerguruanTarget.count.toLocaleString('id-ID')}</strong> anggota di kelompok{' '}
+                  <strong>{renamePerguruanTarget.label}</strong> akan ikut diperbarui.
+                </p>
+                {(() => {
+                  const candidate = renamePerguruanInput.trim().replace(/\s+/g, ' ').toUpperCase();
+                  if (
+                    !candidate ||
+                    candidate === renamePerguruanTarget.label ||
+                    !perguruanGroups.some((g) => g.label === candidate)
+                  ) {
+                    return null;
+                  }
+                  return (
+                    <p className="mt-1.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
+                      Perguruan <strong>{candidate}</strong> sudah ada — anggota akan digabung ke sana.
+                    </p>
+                  );
+                })()}
+              </div>
+              <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-3">
+                <button
+                  type="button"
+                  disabled={renamingPerguruan}
+                  onClick={() => setRenamePerguruanTarget(null)}
+                  className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={renamingPerguruan}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#7D0606] px-4 text-xs font-semibold text-white hover:bg-[#5C0404] disabled:opacity-60"
+                >
+                  {renamingPerguruan ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  {renamingPerguruan ? 'Menyimpan…' : 'Simpan Perguruan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Extend KTA Validity Modal */}
+      {extendTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Perpanjang Masa Aktif KTA"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3">
+              <div className="flex items-center gap-2">
+                <Calendar className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                <h3 className="text-sm font-bold text-slate-900 sm:text-base">
+                  Perpanjang Masa Aktif KTA
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={extending}
+                onClick={() => setExtendTarget(null)}
+                aria-label="Tutup form perpanjang KTA"
+                className="rounded-md p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-50"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleExtendValiditySubmit(e)} className="mt-4 space-y-3.5">
+              {extendError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                  {extendError}
+                </div>
+              )}
+
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-700">
+                Sasaran: <strong>{extendTarget.label}</strong> (
+                <strong className="font-mono">{extendTarget.members.length.toLocaleString('id-ID')}</strong>{' '}
+                anggota)
+              </div>
+
+              <div>
+                <label
+                  htmlFor="extend-kta-date"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Pilih Tanggal, Bulan, dan Tahun Berlaku Baru <span className="text-red-600">*</span>
+                </label>
+                <input
+                  id="extend-kta-date"
+                  type="date"
+                  required
+                  disabled={extending}
+                  value={extendIsoDate}
+                  onChange={(e) => {
+                    setExtendIsoDate(e.target.value);
+                    if (extendError) setExtendError(null);
+                  }}
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none disabled:opacity-60"
+                />
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  {[1, 2, 3].map((yr) => (
+                    <button
+                      key={yr}
+                      type="button"
+                      disabled={extending}
+                      onClick={() => setExtendIsoDate((prev) => addYearsToIsoDate(prev, yr))}
+                      className="inline-flex h-7 items-center rounded-md border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-700 hover:text-white disabled:opacity-50"
+                    >
+                      +{yr} Tahun
+                    </button>
+                  ))}
+                </div>
+                {formatForkiValidUntilFromIso(extendIsoDate) && (
+                  <p className="mt-2 text-xs text-slate-600">
+                    Tercetak di KTA:{' '}
+                    <strong className="font-mono text-emerald-800">
+                      {formatForkiValidUntilFromIso(extendIsoDate)}
+                    </strong>
+                  </p>
+                )}
+              </div>
+
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={extendReactivate}
+                  disabled={extending}
+                  onChange={(e) => setExtendReactivate(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 accent-emerald-700"
+                />
+                <span>Aktifkan kembali anggota yang sebelumnya berstatus nonaktif</span>
+              </label>
+
+              <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-3">
+                <button
+                  type="button"
+                  disabled={extending}
+                  onClick={() => setExtendTarget(null)}
+                  className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={extending}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-700 px-4 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                >
+                  {extending ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  {extending && extendProgress
+                    ? `Menyimpan ${extendProgress.done}/${extendProgress.total}`
+                    : 'Simpan Masa Aktif'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );
