@@ -31,11 +31,13 @@ export function computePhoneViewportMetrics(env: PhoneViewportEnv): PhoneViewpor
 
   // Fallback for Android browsers that also spoof screen.width to ~980px in portrait "Desktop site" mode
   // (tablets/iPads are <= 1.44 aspect ratio; phones are ~1.65-2.22 even with browser chrome)
+  const isSpoofedPhonePortraitScreen =
+    screenW > 0 && screenH >= screenW * 1.45 && vh >= vw;
   const isSpoofedPhoneDesktop =
     (coarsePointer || (anyCoarse && hasTouch)) &&
     vw >= 760 &&
-    vw <= 1050 &&
-    vh >= vw * 1.45;
+    vw <= 1080 &&
+    (vh >= vw * 1.45 || isSpoofedPhonePortraitScreen);
 
   const forceMobile = vw <= 540 || isPhoneScreen || isSpoofedPhoneDesktop;
   const isDesktopModeOnPhone = forceMobile && vw > 540 && vh >= vw;

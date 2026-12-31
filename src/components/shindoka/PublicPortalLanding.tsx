@@ -20,6 +20,7 @@ import { buildVerificationUrl, normalizeQrKey } from '../../lib/shindokaNormaliz
 import { searchIjazahByName, signInUnifiedAdmin } from '../../lib/shindokaSupabase';
 import { getDefaultVerifyBaseUrl } from '../../lib/shindokaPreset';
 import { generateQrWithLogoDataUrl } from '../../lib/qrWithLogo';
+import { usePhoneViewportMetrics } from '../../lib/phoneLayout';
 import { ShindokaLogo } from './ShindokaLogo';
 
 interface PublicPortalLandingProps {
@@ -73,6 +74,7 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
   const [showPass, setShowPass] = useState(false);
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const { forceMobile, zoom, minHeightPx } = usePhoneViewportMetrics();
 
   const portalRootUrl = useMemo(() => getDefaultVerifyBaseUrl(), []);
 
@@ -244,10 +246,22 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
   };
 
   return (
-    <div className="flex min-h-dvh w-full flex-col overflow-x-hidden bg-white text-neutral-950">
+    <div className="min-h-dvh w-full overflow-x-hidden bg-white text-neutral-950">
+      <div
+        className={`flex flex-col bg-white ${minHeightPx ? '' : 'min-h-dvh'}`}
+        style={
+          zoom > 1
+            ? { zoom, minHeight: minHeightPx ? `${minHeightPx}px` : undefined }
+            : undefined
+        }
+      >
       {/* Calm White Top Bar — identical structure to FORKI landing */}
       <header className="w-full border-b border-neutral-200/80 bg-white">
-        <div className="mx-auto flex h-[68px] w-full max-w-5xl items-center justify-between gap-6 px-5 sm:px-8">
+        <div
+          className={`mx-auto flex h-[68px] w-full items-center justify-between gap-6 ${
+            forceMobile ? 'px-5' : 'max-w-5xl px-5 sm:px-8'
+          }`}
+        >
           <button
             type="button"
             onClick={() => {
@@ -308,8 +322,16 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
       {/* Main Content */}
       <main className="flex flex-1 items-center">
         {pageView === 'admin_login' ? (
-          <div className="mx-auto flex w-full max-w-5xl justify-center px-5 py-12 sm:px-8 sm:py-16">
-            <section className="w-full max-w-[400px] rounded-2xl border border-neutral-200 bg-white p-7 shadow-sm sm:p-8">
+          <div
+            className={`mx-auto flex w-full justify-center ${
+              forceMobile ? 'px-5 py-10' : 'max-w-5xl px-5 py-12 sm:px-8 sm:py-16'
+            }`}
+          >
+            <section
+              className={`w-full max-w-[400px] rounded-2xl border border-neutral-200 bg-white p-7 shadow-sm ${
+                forceMobile ? '' : 'sm:p-8'
+              }`}
+            >
               <div className="flex flex-col items-center text-center">
                 <ShindokaLogo size={52} className="mb-3" />
                 <h1 className="font-[family-name:var(--font-display)] text-2xl font-bold tracking-[-0.02em] text-neutral-950">
@@ -416,8 +438,16 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
             </section>
           </div>
         ) : pageView === 'portal' ? (
-          <div className="mx-auto w-full max-w-2xl px-5 py-10 sm:px-8">
-            <div className="rounded-xl border border-neutral-200 bg-white p-6 sm:p-7">
+          <div
+            className={`mx-auto w-full ${
+              forceMobile ? 'px-5 py-8' : 'max-w-2xl px-5 py-10 sm:px-8'
+            }`}
+          >
+            <div
+              className={`rounded-xl border border-neutral-200 bg-white p-6 ${
+                forceMobile ? '' : 'sm:p-7'
+              }`}
+            >
               <p className="text-xs font-medium text-neutral-500">
                 Portal Verifikasi Ijazah SHINDOKA
               </p>
@@ -428,7 +458,11 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
                 Masukkan Nomor Ijazah, pindai QR Code dengan kamera, atau cari berdasarkan nama lengkap.
               </p>
 
-              <div className="mt-5 inline-flex w-full rounded-md border border-neutral-200 bg-neutral-50 p-1 sm:w-auto">
+              <div
+                className={`mt-5 inline-flex w-full rounded-md border border-neutral-200 bg-neutral-50 p-1 ${
+                  forceMobile ? '' : 'sm:w-auto'
+                }`}
+              >
                 <button
                   type="button"
                   onClick={() => {
@@ -436,7 +470,9 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
                     setSearchError(null);
                     setNameMatches([]);
                   }}
-                  className={`flex-1 rounded px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap sm:flex-initial ${
+                  className={`flex-1 rounded px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                    forceMobile ? '' : 'sm:flex-initial'
+                  } ${
                     searchMode === 'nomor'
                       ? 'bg-white text-neutral-950 shadow-xs'
                       : 'text-neutral-600 hover:text-neutral-950'
@@ -452,7 +488,9 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
                     setNameMatches([]);
                     void stopCamera();
                   }}
-                  className={`flex-1 rounded px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap sm:flex-initial ${
+                  className={`flex-1 rounded px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                    forceMobile ? '' : 'sm:flex-initial'
+                  } ${
                     searchMode === 'nama'
                       ? 'bg-white text-neutral-950 shadow-xs'
                       : 'text-neutral-600 hover:text-neutral-950'
@@ -518,7 +556,11 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
                       />
                     </div>
 
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div
+                      className={`grid grid-cols-1 gap-3 ${
+                        forceMobile ? '' : 'sm:grid-cols-2'
+                      }`}
+                    >
                       <div>
                         <label
                           htmlFor="public-pengcab-peserta"
@@ -632,14 +674,24 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
             </div>
           </div>
         ) : (
-          <div className="mx-auto grid w-full max-w-5xl grid-cols-1 items-center gap-10 px-5 py-10 sm:px-8 md:grid-cols-12 md:gap-10 md:py-14 lg:gap-16 lg:py-16">
+          <div
+            className={`mx-auto grid w-full grid-cols-1 items-center ${
+              forceMobile
+                ? 'gap-10 px-5 py-10'
+                : 'max-w-5xl gap-10 px-5 py-10 sm:px-8 md:grid-cols-12 md:gap-10 md:py-14 lg:gap-16 lg:py-16'
+            }`}
+          >
             {/* Left: Quiet, confident typography matching FORKI front page */}
-            <section className="min-w-0 md:col-span-6">
+            <section className={forceMobile ? 'min-w-0' : 'min-w-0 md:col-span-6'}>
               <p className="text-sm font-medium text-neutral-500">
                 Pengprov SHINDOKA Jawa Tengah
               </p>
 
-              <h1 className="mt-3 font-[family-name:var(--font-display)] text-[clamp(1.9rem,3.6vw,3rem)] font-bold leading-[1.12] tracking-[-0.025em] text-neutral-950 [text-wrap:balance]">
+              <h1
+                className={`mt-3 font-[family-name:var(--font-display)] font-bold leading-[1.12] tracking-[-0.025em] text-neutral-950 [text-wrap:balance] ${
+                  forceMobile ? 'text-[1.9rem]' : 'text-[clamp(1.9rem,3.6vw,3rem)]'
+                }`}
+              >
                 Kartu Anggota &amp; Ijazah Digital
               </h1>
 
@@ -663,8 +715,12 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
             </section>
 
             {/* Right: Soft borderless QR surface — pure, balanced, scannable */}
-            <section className="min-w-0 md:col-span-6">
-              <div className="mx-auto w-full rounded-xl bg-neutral-50 p-5 sm:max-w-[340px] sm:p-6 md:ml-auto md:mr-0 lg:p-7">
+            <section className={forceMobile ? 'min-w-0' : 'min-w-0 md:col-span-6'}>
+              <div
+                className={`mx-auto w-full rounded-xl bg-neutral-50 p-5 ${
+                  forceMobile ? '' : 'sm:max-w-[340px] sm:p-6 md:ml-auto md:mr-0 lg:p-7'
+                }`}
+              >
                 <div className="flex aspect-square w-full items-center justify-center rounded-lg bg-white p-3 shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
                   {portalQrUrl ? (
                     <img
@@ -718,17 +774,23 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
 
       {/* Quiet Footer */}
       <footer className="w-full border-t border-neutral-100 bg-white">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-5 py-4 text-xs text-neutral-400 sm:px-8">
+        <div
+          className={`mx-auto flex items-center justify-between gap-4 py-4 text-xs text-neutral-400 ${
+            forceMobile ? 'px-5' : 'max-w-5xl px-5 sm:px-8'
+          }`}
+        >
           <span>SHINDOKA · Jawa Tengah</span>
           <span>Layanan Resmi</span>
         </div>
       </footer>
+      </div>
 
       {/* Modal QR Layar Penuh */}
       {qrFullscreen && portalQrUrl && (
         <div
           role="dialog"
           aria-modal="true"
+          style={zoom > 1 ? { zoom } : undefined}
           className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-white p-6 text-center"
         >
           <button
@@ -740,14 +802,20 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
             Tutup
           </button>
           <ShindokaLogo size={54} className="mb-3" />
-          <h2 className="font-[family-name:var(--font-brand)] text-2xl font-extrabold tracking-[0.05em] text-neutral-950 sm:text-3xl">
+          <h2
+            className={`font-[family-name:var(--font-brand)] text-2xl font-extrabold tracking-[0.05em] text-neutral-950 ${
+              forceMobile ? '' : 'sm:text-3xl'
+            }`}
+          >
             SHINDOKA
           </h2>
           <div className="mt-6 flex items-center justify-center rounded-xl bg-neutral-50 p-5">
             <img
               src={portalQrUrl}
               alt="QR Portal Verifikasi SHINDOKA"
-              className="h-[min(64vw,400px)] w-[min(64vw,400px)] rounded-lg bg-white p-2 object-contain"
+              className={`rounded-lg bg-white p-2 object-contain ${
+                forceMobile ? 'h-[250px] w-[250px]' : 'h-[min(64vw,400px)] w-[min(64vw,400px)]'
+              }`}
             />
           </div>
           <p className="mt-5 font-[family-name:var(--font-display)] text-lg font-semibold text-neutral-900">

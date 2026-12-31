@@ -24,6 +24,7 @@ import {
 } from '../../lib/firestoreService';
 import { fetchIjazahByQrKey } from '../../lib/shindokaSupabase';
 import { getGoogleDrivePdfOpenUrl, normalizeQrKey } from '../../lib/shindokaNormalizer';
+import { usePhoneViewportMetrics } from '../../lib/phoneLayout';
 import { ShindokaLogo } from './ShindokaLogo';
 
 interface PublicVerificationViewProps {
@@ -109,6 +110,7 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
   const [isDownloading, setIsDownloading] = useState(false);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const { forceMobile, zoom, minHeightPx } = usePhoneViewportMetrics();
 
   useEffect(() => {
     let cancelled = false;
@@ -221,10 +223,22 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
   const pdfOpenUrl = record ? getGoogleDrivePdfOpenUrl(record.pdfDriveUrl) : '';
 
   return (
-    <div className="min-h-dvh bg-[#F8F8F6] text-[#0F1114]">
+    <div className="min-h-dvh w-full overflow-x-hidden bg-[#F8F8F6] text-[#0F1114]">
+      <div
+        className={`flex flex-col bg-[#F8F8F6] ${minHeightPx ? '' : 'min-h-dvh'}`}
+        style={
+          zoom > 1
+            ? { zoom, minHeight: minHeightPx ? `${minHeightPx}px` : undefined }
+            : undefined
+        }
+      >
       {/* Top Bar Bersih */}
       <header className="border-b border-neutral-200 bg-white">
-        <div className="mx-auto flex h-16 max-w-3xl items-center justify-between gap-4 px-4 sm:px-6">
+        <div
+          className={`mx-auto flex h-16 items-center justify-between gap-4 px-4 ${
+            forceMobile ? '' : 'max-w-3xl sm:px-6'
+          }`}
+        >
           <div className="flex min-w-0 items-center gap-2.5">
             <ShindokaLogo size={32} className="shrink-0" />
             <span className="truncate font-[family-name:var(--font-brand)] text-base font-extrabold tracking-[0.04em] text-[#0F1114]">
@@ -245,7 +259,11 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
       </header>
 
       {/* Kartu Verifikasi Resmi: Foto Sertifikat & Unduh PDF */}
-      <main className="mx-auto max-w-3xl px-4 py-6 sm:px-6 sm:py-9">
+      <main
+        className={`mx-auto w-full flex-1 px-4 py-6 ${
+          forceMobile ? '' : 'max-w-3xl sm:px-6 sm:py-9'
+        }`}
+      >
         <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-xs">
           {loading ? (
             <div className="px-6 py-12 text-center">
@@ -301,11 +319,13 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
                 </span>
               </div>
 
-              <div className="space-y-4 p-4 sm:p-6">
+              <div className={`space-y-4 p-4 ${forceMobile ? '' : 'sm:p-6'}`}>
                 {noticeMsg && (
                   <div
                     role="status"
-                    className="flex items-start gap-2.5 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs sm:text-sm text-emerald-950"
+                    className={`flex items-start gap-2.5 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs text-emerald-950 ${
+                      forceMobile ? '' : 'sm:text-sm'
+                    }`}
                   >
                     <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
                     <span>{noticeMsg}</span>
@@ -315,7 +335,9 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
                 {errorMsg && (
                   <div
                     role="alert"
-                    className="flex items-start gap-2.5 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-xs sm:text-sm text-red-900"
+                    className={`flex items-start gap-2.5 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-900 ${
+                      forceMobile ? '' : 'sm:text-sm'
+                    }`}
                   >
                     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
                     <span>{errorMsg}</span>
@@ -323,7 +345,11 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
                 )}
 
                 {/* Foto Sertifikatnya Saja (seperti FORKI) */}
-                <div className="overflow-hidden rounded-xl border border-neutral-200 bg-neutral-100 p-2 sm:p-3">
+                <div
+                  className={`overflow-hidden rounded-xl border border-neutral-200 bg-neutral-100 p-2 ${
+                    forceMobile ? '' : 'sm:p-3'
+                  }`}
+                >
                   <div
                     className={`relative w-full overflow-hidden rounded-lg bg-white shadow-xs ${
                       previewOrientation === 'portrait'
@@ -384,6 +410,7 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
           Dokumen elektronik diverifikasi melalui basis data resmi SHINDOKA Indonesia.
         </p>
       </main>
+      </div>
     </div>
   );
 };

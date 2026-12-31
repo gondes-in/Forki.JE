@@ -76,3 +76,17 @@ test('laptop / PC desktop (1440x900) stays normal desktop layout', () => {
   assert.equal(res.zoom, 1);
   assert.equal(res.minHeightPx, null);
 });
+
+test('phone with Desktop site mode ON stays locked to mobile even if virtual keyboard shrinks vh', () => {
+  const res = computePhoneViewportMetrics({
+    vw: 980,
+    vh: 1120,
+    screenW: 980,
+    screenH: 1960,
+    coarsePointer: true,
+    anyCoarse: true,
+    hasTouch: true,
+  });
+  assert.equal(res.forceMobile, true);
+  assert.ok(res.zoom > 2.2 && res.zoom <= 2.5);
+});
