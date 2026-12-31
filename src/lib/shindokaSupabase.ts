@@ -86,12 +86,18 @@ export async function getShindokaSupabaseClient(): Promise<SupabaseClient | null
 
 export function participantToSupabaseRow(p: ShindokaParticipant): ShindokaSupabaseRow {
   const qrKey = normalizeQrKey(p.qrKey || p.nomorIjazah || `${p.no}-${p.nama}`);
-  const cleanFolder = getParticipantEventFolder(p);
   const nextExtra: Record<string, string> = { ...(p.extraColumns || {}) };
-  if (cleanFolder) {
-    nextExtra[EVENT_FOLDER_EXTRA_KEY] = cleanFolder;
+  if (p.eventFolder !== undefined) {
+    nextExtra[EVENT_FOLDER_EXTRA_KEY] = normalizeEventFolderName(p.eventFolder);
+  } else if (Object.prototype.hasOwnProperty.call(nextExtra, EVENT_FOLDER_EXTRA_KEY)) {
+    nextExtra[EVENT_FOLDER_EXTRA_KEY] = normalizeEventFolderName(
+      nextExtra[EVENT_FOLDER_EXTRA_KEY]
+    );
   } else {
-    delete nextExtra[EVENT_FOLDER_EXTRA_KEY];
+    const autoFolder = getParticipantEventFolder(p);
+    if (autoFolder) {
+      nextExtra[EVENT_FOLDER_EXTRA_KEY] = autoFolder;
+    }
   }
   return {
     qr_key: qrKey,

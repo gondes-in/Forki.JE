@@ -17,13 +17,22 @@ export function normalizeEventFolderName(raw: unknown): string {
   return raw.replace(/\s+/g, ' ').trim().slice(0, 80);
 }
 
+/**
+ * Resolves a participant's event folder:
+ * 1. Explicit `eventFolder` field
+ * 2. Explicit `extraColumns.__event_folder` key (even when empty string '' — means explicitly unassigned)
+ * 3. Auto-detected fallback from `tanggalUjian` so existing DB records immediately group into event folders
+ */
 export function getParticipantEventFolder(
-  participant: Pick<ShindokaParticipant, 'eventFolder' | 'extraColumns'>
+  participant: Pick<ShindokaParticipant, 'eventFolder' | 'extraColumns' | 'tanggalUjian'>
 ): string {
   const direct = normalizeEventFolderName(participant.eventFolder);
   if (direct) return direct;
-  const fromExtra = normalizeEventFolderName(participant.extraColumns?.[EVENT_FOLDER_EXTRA_KEY]);
-  return fromExtra;
+  const extra = participant.extraColumns;
+  if (extra && Object.prototype.hasOwnProperty.call(extra, EVENT_FOLDER_EXTRA_KEY)) {
+    return normalizeEventFolderName(extra[EVENT_FOLDER_EXTRA_KEY]);
+  }
+  return normalizeEventFolderName(participant.tanggalUjian);
 }
 
 export function withParticipantEventFolder(
@@ -32,11 +41,8 @@ export function withParticipantEventFolder(
 ): ShindokaParticipant {
   const cleanFolder = normalizeEventFolderName(folderName);
   const nextExtra = { ...(participant.extraColumns || {}) };
-  if (cleanFolder) {
-    nextExtra[EVENT_FOLDER_EXTRA_KEY] = cleanFolder;
-  } else {
-    delete nextExtra[EVENT_FOLDER_EXTRA_KEY];
-  }
+  // Store empty string when explicitly unassigned so auto-fallback from tanggalUjian does not re-group it
+  nextExtra[EVENT_FOLDER_EXTRA_KEY] = cleanFolder;
   return {
     ...participant,
     eventFolder: cleanFolder || undefined,
@@ -46,7 +52,7 @@ export function withParticipantEventFolder(
 
 export function mergeEventFolderNames(
   customFolders: string[],
-  participants: Array<Pick<ShindokaParticipant, 'eventFolder' | 'extraColumns'>>
+  participants: Array<Pick<ShindokaParticipant, 'eventFolder' | 'extraColumns' | 'tanggalUjian'>>
 ): string[] {
   const byLower = new Map<string, string>();
   const add = (raw: string) => {
@@ -63,7 +69,7 @@ export function mergeEventFolderNames(
 }
 
 export function matchesEventFolderFilter(
-  participant: Pick<ShindokaParticipant, 'eventFolder' | 'extraColumns'>,
+  participant: Pick<ShindokaParticipant, 'eventFolder' | 'extraColumns' | 'tanggalUjian'>,
   activeFolder: string
 ): boolean {
   if (!activeFolder || activeFolder === ALL_EVENT_FOLDERS_ID) return true;

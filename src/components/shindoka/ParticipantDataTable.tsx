@@ -47,6 +47,7 @@ interface ParticipantDataTableProps {
   onAddParticipant?: (participant: ShindokaParticipant) => void | Promise<void>;
   onUpdateParticipant: (id: string, patch: Partial<ShindokaParticipant>) => void | Promise<void>;
   onDeleteParticipant?: (participant: ShindokaParticipant) => void;
+  onDeleteParticipantsBulk?: (participants: ShindokaParticipant[]) => void | Promise<void>;
   onToggleSelect: (id: string) => void;
   onToggleSelectFiltered: (filteredIds: string[], selectAll: boolean) => void;
   onSyncToSupabase: (rowsToSync: ShindokaParticipant[]) => Promise<void>;
@@ -115,6 +116,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
   onAddParticipant,
   onUpdateParticipant,
   onDeleteParticipant,
+  onDeleteParticipantsBulk,
   onToggleSelect,
   onToggleSelectFiltered,
   onSyncToSupabase,
@@ -726,6 +728,75 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
 
       {/* Filter, Sinkronisasi Supabase & Tabel */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        {currentActiveFolder !== ALL_EVENT_FOLDERS_ID && (
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 bg-slate-50 px-4 py-3 sm:px-5">
+            <div className="flex min-w-0 items-center gap-2 text-xs">
+              <FolderOpen className="h-4 w-4 shrink-0 text-amber-600" />
+              <span className="truncate font-bold text-slate-950">
+                {currentActiveFolder === UNGROUPED_EVENT_FOLDER_ID
+                  ? 'Tanpa Folder'
+                  : currentActiveFolder}
+              </span>
+              <span className="text-slate-500 tabular-nums">
+                ({folderScopedParticipants.length} peserta)
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onAddParticipant && (
+                <button
+                  type="button"
+                  onClick={openCreateModal}
+                  className="inline-flex h-8 items-center gap-1 rounded-md bg-slate-900 px-2.5 text-[11px] font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <Plus className="h-3 w-3" />
+                  Tambah Manual
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+              >
+                <Upload className="h-3 w-3" />
+                Impor ke Folder
+              </button>
+              {currentActiveFolder !== UNGROUPED_EVENT_FOLDER_ID && onRenameEventFolder && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFolderModal({
+                      mode: 'rename',
+                      oldName: currentActiveFolder,
+                      name: currentActiveFolder,
+                      error: null,
+                      submitting: false,
+                    })
+                  }
+                  className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+                >
+                  <Pencil className="h-3 w-3" />
+                  Ubah Nama
+                </button>
+              )}
+              {currentActiveFolder !== UNGROUPED_EVENT_FOLDER_ID && onDeleteEventFolder && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDeleteFolderModal({
+                      folderName: currentActiveFolder,
+                      count: folderScopedParticipants.length,
+                      submitting: false,
+                    })
+                  }
+                  className="inline-flex h-8 items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 text-[11px] font-semibold text-red-700 hover:bg-red-50 whitespace-nowrap"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  Hapus Folder
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         <div className="flex flex-col gap-3 border-b border-slate-200 p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-1 flex-wrap items-center gap-2.5">
             <div className="relative min-w-[220px] flex-1">
@@ -873,6 +944,18 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                   Pindahkan ({selectedParticipants.length})
                 </button>
               </div>
+            )}
+
+            {onDeleteParticipantsBulk && selectedParticipants.length > 0 && (
+              <button
+                type="button"
+                disabled={syncingSupabase}
+                onClick={() => void onDeleteParticipantsBulk(selectedParticipants)}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2.5 text-[11px] font-semibold text-red-700 hover:bg-red-600 hover:text-white disabled:opacity-50 whitespace-nowrap"
+              >
+                <Trash2 className="h-3 w-3" />
+                Hapus Terpilih ({selectedParticipants.length})
+              </button>
             )}
 
             {filtered.length > 0 && (

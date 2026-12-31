@@ -44,8 +44,13 @@ test('normalizeEventFolderName trims and collapses whitespace', () => {
   assert.equal(normalizeEventFolderName(null), '');
 });
 
-test('withParticipantEventFolder writes and removes reserved extra column key', () => {
-  const base = makeParticipant({ extraColumns: { Asal: 'SMA 1' } });
+test('withParticipantEventFolder marks explicit unassign so auto-fallback does not re-group', () => {
+  const base = makeParticipant({
+    tanggalUjian: '20 Desember 2026',
+    extraColumns: { Asal: 'SMA 1' },
+  });
+  assert.equal(getParticipantEventFolder(base), '20 Desember 2026');
+
   const assigned = withParticipantEventFolder(base, 'Kejurprov 2026');
   assert.equal(assigned.eventFolder, 'Kejurprov 2026');
   assert.equal(assigned.extraColumns[EVENT_FOLDER_EXTRA_KEY], 'Kejurprov 2026');
@@ -53,19 +58,26 @@ test('withParticipantEventFolder writes and removes reserved extra column key', 
 
   const cleared = withParticipantEventFolder(assigned, '');
   assert.equal(cleared.eventFolder, undefined);
-  assert.equal(EVENT_FOLDER_EXTRA_KEY in cleared.extraColumns, false);
+  assert.equal(cleared.extraColumns[EVENT_FOLDER_EXTRA_KEY], '');
   assert.equal(cleared.extraColumns.Asal, 'SMA 1');
+  assert.equal(getParticipantEventFolder(cleared), '');
 });
 
-test('getParticipantEventFolder falls back to extraColumns key', () => {
-  const p = makeParticipant({ extraColumns: { [EVENT_FOLDER_EXTRA_KEY]: 'Gashuku 2026' } });
-  assert.equal(getParticipantEventFolder(p), 'Gashuku 2026');
+test('getParticipantEventFolder falls back to extraColumns key then tanggalUjian', () => {
+  const fromExtra = makeParticipant({
+    tanggalUjian: '10 Mei 2026',
+    extraColumns: { [EVENT_FOLDER_EXTRA_KEY]: 'Gashuku 2026' },
+  });
+  assert.equal(getParticipantEventFolder(fromExtra), 'Gashuku 2026');
+
+  const fromDate = makeParticipant({ tanggalUjian: 'UKT 8 November 2026' });
+  assert.equal(getParticipantEventFolder(fromDate), 'UKT 8 November 2026');
 });
 
 test('mergeEventFolderNames deduplicates case-insensitively and sorts', () => {
   const merged = mergeEventFolderNames(['UKT Jepara 2026', 'Empty Folder'], [
     makeParticipant({ eventFolder: 'ukt jepara 2026' }),
-    makeParticipant({ eventFolder: 'AKP Cup 2026' }),
+    makeParticipant({ tanggalUjian: 'AKP Cup 2026' }),
   ]);
   assert.deepEqual(merged, ['AKP Cup 2026', 'Empty Folder', 'UKT Jepara 2026']);
 });
@@ -135,5 +147,6 @@ test('renameEventFolderInParticipants renames or unassigns matching participants
   const cleared = renameEventFolderInParticipants(renamed.nextParticipants, 'Batch Baru', '');
   assert.equal(cleared.changedParticipants.length, 1);
   assert.equal(cleared.nextParticipants[0].eventFolder, undefined);
+  assert.equal(getParticipantEventFolder(cleared.nextParticipants[0]), '');
   assert.equal(cleared.nextParticipants[1].eventFolder, 'Batch Lain');
 });

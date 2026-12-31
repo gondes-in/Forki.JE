@@ -1600,6 +1600,67 @@ export async function deleteParticipantDoc(
   }
 }
 
+export async function deleteParticipantsBatch(
+  eventId: string,
+  participants: Participant[],
+  onProgress?: (done: number, total: number) => void
+): Promise<{ deleted: number }> {
+  const list = participants.filter((p) => Boolean(p.barcodeKey));
+  if (list.length === 0) return { deleted: 0 };
+
+  let deleted = 0;
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const CONCURRENCY = 5;
+    for (let i = 0; i < list.length; i += CONCURRENCY) {
+      const chunk = list.slice(i, i + CONCURRENCY);
+      await Promise.all(
+        chunk.map((p) =>
+          callSupabaseRpc('forki_certificates_delete', {
+            p_token: token,
+            p_barcode_key: p.barcodeKey,
+          })
+        )
+      );
+      deleted += chunk.length;
+      onProgress?.(deleted, list.length);
+    }
+    return { deleted };
+  }
+
+  for (const p of list) {
+    await deleteParticipantDoc(eventId, p);
+    deleted += 1;
+    onProgress?.(deleted, list.length);
+  }
+  return { deleted };
+}
+
+export async function renameCertificateEventBatch(
+  eventId: string,
+  participants: Participant[],
+  nextEventName: string,
+  onProgress?: (done: number, total: number) => void
+): Promise<{ updated: number }> {
+  if (participants.length === 0) return { updated: 0 };
+  const cleanName = nextEventName.trim().slice(0, 160);
+  const rows: CsvParticipantInput[] = participants.map((p) => ({
+    barcode: p.barcode || p.barcodeKey,
+    certificateNumber: p.certificateNumber || p.barcode || p.barcodeKey,
+    name: p.name,
+    ttl: p.ttl || '',
+    institution: p.institution || '',
+    category: p.category || '',
+    award: p.award || '',
+    eventName: cleanName,
+    organizer: p.organizer || '',
+  }));
+  const res = await importParticipantsBatch(eventId, rows, (done, total) => {
+    onProgress?.(done, total);
+  });
+  return { updated: res.imported };
+}
+
 export async function recountEventTotals(eventId: string): Promise<{
   totalParticipants: number;
   printedCount: number;

@@ -413,6 +413,37 @@ export function App() {
     });
   };
 
+  const handleDeleteParticipantsBulk = async (targets: ShindokaParticipant[]) => {
+    if (targets.length === 0) return;
+    setSyncingSupabase(true);
+    try {
+      if (hasStudioAccess && supabaseConfigured) {
+        const CONCURRENCY = 5;
+        for (let i = 0; i < targets.length; i += CONCURRENCY) {
+          const chunk = targets.slice(i, i + CONCURRENCY);
+          await Promise.all(chunk.map((row) => deleteIjazahParticipantSupabase(row.qrKey)));
+        }
+      }
+      const idSet = new Set(targets.map((t) => t.id));
+      setParticipants((prev) => prev.filter((p) => !idSet.has(p.id)));
+      setBannerMessage({
+        type: 'success',
+        text: `${targets.length} data peserta ijazah berhasil dihapus.`,
+      });
+    } catch (err) {
+      setBannerMessage({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? `Gagal menghapus sebagian data dari Supabase: ${err.message}`
+            : 'Gagal menghapus data terpilih dari Supabase.',
+      });
+      throw err;
+    } finally {
+      setSyncingSupabase(false);
+    }
+  };
+
   const handleCreateEventFolder = (rawName: string): { ok: boolean; error?: string } => {
     const clean = normalizeEventFolderName(rawName);
     if (!clean) return { ok: false, error: 'Nama folder event wajib diisi.' };
@@ -777,6 +808,7 @@ export function App() {
         onAddIjazahParticipant={handleAddParticipant}
         onUpdateIjazahParticipant={handleUpdateParticipant}
         onDeleteIjazahParticipant={handleDeleteParticipant}
+        onDeleteIjazahParticipantsBulk={handleDeleteParticipantsBulk}
         onToggleSelectIjazah={handleToggleSelect}
         onToggleSelectFilteredIjazah={handleToggleSelectFiltered}
         onSelectPreviewIjazahId={(id) => setPreviewParticipantId(id)}

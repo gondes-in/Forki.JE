@@ -52,11 +52,13 @@ import type { SupabaseAdminSessionUser } from '../../lib/supabaseClient';
 import {
   deleteOfficerAccount,
   deleteParticipantDoc,
+  deleteParticipantsBatch,
   deleteTemplateAsset,
   exportParticipantsCsv,
   fetchAllParticipants,
   fetchDownloadedCount,
   fetchParticipantsPage,
+  renameCertificateEventBatch,
   getAppConfig,
   getEventDoc,
   importOfficersBatch,
@@ -146,6 +148,7 @@ interface ShindokaAdminWorkspaceProps {
   onAddIjazahParticipant?: (row: ShindokaParticipant) => void | Promise<void>;
   onUpdateIjazahParticipant: (id: string, patch: Partial<ShindokaParticipant>) => void | Promise<void>;
   onDeleteIjazahParticipant?: (row: ShindokaParticipant) => void | Promise<void>;
+  onDeleteIjazahParticipantsBulk?: (rows: ShindokaParticipant[]) => void | Promise<void>;
   onToggleSelectIjazah: (id: string) => void;
   onToggleSelectFilteredIjazah: (ids: string[], selectAll: boolean) => void;
   onSelectPreviewIjazahId: (id: string) => void;
@@ -188,6 +191,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
   onAddIjazahParticipant,
   onUpdateIjazahParticipant,
   onDeleteIjazahParticipant,
+  onDeleteIjazahParticipantsBulk,
   onToggleSelectIjazah,
   onToggleSelectFilteredIjazah,
   onSelectPreviewIjazahId,
@@ -281,6 +285,20 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
 
   // Participant table states
   const [participants, setParticipants] = useState<Participant[]>([]);
+  const [allCertParticipants, setAllCertParticipants] = useState<Participant[]>([]);
+  const [isLoadingAllCerts, setIsLoadingAllCerts] = useState(false);
+  const [customCertEventFolders, setCustomCertEventFolders] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('shindoka_cert_event_folders_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        : [];
+    } catch {
+      return [];
+    }
+  });
   const [filter, setFilter] = useState<ParticipantFilter>('all');
   const [pageNumber, setPageNumber] = useState(1);
   const [pageSize, setPageSize] = useState(25);
@@ -551,6 +569,36 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
     [certConfig, eventId, hasCloudAdmin]
   );
 
+  const persistCertEventFolders = useCallback((next: string[]) => {
+    const dedup = new Map<string, string>();
+    for (const name of next) {
+      const clean = name.replace(/\s+/g, ' ').trim().slice(0, 160);
+      if (!clean) continue;
+      if (!dedup.has(clean.toLowerCase())) {
+        dedup.set(clean.toLowerCase(), clean);
+      }
+    }
+    const list = Array.from(dedup.values()).sort((a, b) => a.localeCompare(b, 'id'));
+    setCustomCertEventFolders(list);
+    try {
+      window.localStorage.setItem('shindoka_cert_event_folders_v1', JSON.stringify(list));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const loadAllCertParticipants = useCallback(async () => {
+    setIsLoadingAllCerts(true);
+    try {
+      const all = await fetchAllParticipants(eventId);
+      setAllCertParticipants(all);
+    } catch {
+      // keep existing snapshot on transient error
+    } finally {
+      setIsLoadingAllCerts(false);
+    }
+  }, [eventId]);
+
   const loadParticipantsList = useCallback(
     async (targetPage = pageNumber, targetFilter = filter, targetSize = pageSize) => {
       setIsLoadingParticipants(true);
@@ -588,6 +636,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
   useEffect(() => {
     void loadWorkspaceData();
     void loadParticipantsList(1, 'all', pageSize);
+    void loadAllCertParticipants();
     void loadOfficersList();
 
     const unsubEv = subscribeEvent(eventId, (ev) => {
@@ -835,6 +884,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                   setRefreshTick((t) => t + 1);
                   void loadWorkspaceData();
                   void loadParticipantsList(1, filter, pageSize);
+                  void loadAllCertParticipants();
                   setStatusBanner('Data dashboard berhasil disegarkan.');
                 }}
                 className={`inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 whitespace-nowrap ${
@@ -1209,6 +1259,19 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                           })
                       : undefined
                   }
+                  onDeleteParticipantsBulk={
+                    onDeleteIjazahParticipantsBulk
+                      ? (rows) =>
+                          setConfirmState({
+                            isOpen: true,
+                            title: 'Hapus Peserta Terpilih',
+                            description: `Hapus permanen ${rows.length} data peserta ijazah yang dicentang?`,
+                            confirmLabel: `Hapus (${rows.length})`,
+                            tone: 'danger',
+                            onConfirm: () => onDeleteIjazahParticipantsBulk(rows),
+                          })
+                      : undefined
+                  }
                   onToggleSelect={onToggleSelectIjazah}
                   onToggleSelectFiltered={onToggleSelectFilteredIjazah}
                   onSyncToSupabase={onSyncIjazahSupabase}
@@ -1319,6 +1382,90 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                   queueCount={queueItems.length}
                   downloadedCount={downloadedCount}
                   items={participants}
+                  allItems={allCertParticipants}
+                  isLoadingAllItems={isLoadingAllCerts}
+                  customEventFolders={customCertEventFolders}
+                  onCreateEventFolder={(name) => {
+                    const clean = name.replace(/\s+/g, ' ').trim();
+                    if (!clean) return { ok: false, error: 'Nama folder event wajib diisi.' };
+                    const exists = [
+                      ...customCertEventFolders,
+                      ...allCertParticipants.map((p) => p.eventName || ''),
+                    ].some((item) => item.trim().toLowerCase() === clean.toLowerCase());
+                    if (exists) return { ok: false, error: `Folder "${clean}" sudah ada.` };
+                    persistCertEventFolders([...customCertEventFolders, clean]);
+                    setStatusBanner(`Folder event "${clean}" berhasil dibuat.`);
+                    return { ok: true };
+                  }}
+                  onRenameEventFolder={async (oldName, newName) => {
+                    const cleanOld = oldName.replace(/\s+/g, ' ').trim();
+                    const cleanNew = newName.replace(/\s+/g, ' ').trim();
+                    if (!cleanNew) return { ok: false, error: 'Nama folder baru wajib diisi.' };
+                    const targets = allCertParticipants.filter(
+                      (p) => (p.eventName || '').trim().toLowerCase() === cleanOld.toLowerCase()
+                    );
+                    if (targets.length > 0) {
+                      await renameCertificateEventBatch(eventId, targets, cleanNew);
+                    }
+                    persistCertEventFolders(
+                      customCertEventFolders
+                        .filter((n) => n.toLowerCase() !== cleanOld.toLowerCase())
+                        .concat(cleanNew)
+                    );
+                    await Promise.all([
+                      loadParticipantsList(pageNumber, filter, pageSize),
+                      loadAllCertParticipants(),
+                    ]);
+                    setStatusBanner(
+                      `Folder "${cleanOld}" diubah menjadi "${cleanNew}" (${targets.length} sertifikat diperbarui).`
+                    );
+                    return { ok: true };
+                  }}
+                  onDeleteEventFolder={async (folderName, mode) => {
+                    const cleanTarget = folderName.replace(/\s+/g, ' ').trim();
+                    const targets = allCertParticipants.filter(
+                      (p) => (p.eventName || '').trim().toLowerCase() === cleanTarget.toLowerCase()
+                    );
+                    if (mode === 'delete-participants' && targets.length > 0) {
+                      await deleteParticipantsBatch(eventId, targets);
+                      setStatusBanner(
+                        `Folder "${cleanTarget}" dan ${targets.length} sertifikat berhasil dihapus.`
+                      );
+                    } else if (targets.length > 0) {
+                      await renameCertificateEventBatch(eventId, targets, '');
+                      setStatusBanner(
+                        `Folder "${cleanTarget}" dihapus. ${targets.length} sertifikat dipindahkan ke Tanpa Event.`
+                      );
+                    } else {
+                      setStatusBanner(`Folder "${cleanTarget}" dihapus.`);
+                    }
+                    persistCertEventFolders(
+                      customCertEventFolders.filter(
+                        (n) => n.toLowerCase() !== cleanTarget.toLowerCase()
+                      )
+                    );
+                    await Promise.all([
+                      loadParticipantsList(1, filter, pageSize),
+                      loadAllCertParticipants(),
+                    ]);
+                  }}
+                  onDeleteParticipantsBulk={(rows) =>
+                    setConfirmState({
+                      isOpen: true,
+                      title: 'Hapus Sertifikat Terpilih',
+                      description: `Hapus permanen ${rows.length} sertifikat yang dicentang?`,
+                      confirmLabel: `Hapus (${rows.length})`,
+                      tone: 'danger',
+                      onConfirm: async () => {
+                        await deleteParticipantsBatch(eventId, rows);
+                        await Promise.all([
+                          loadParticipantsList(pageNumber, filter, pageSize),
+                          loadAllCertParticipants(),
+                        ]);
+                        setStatusBanner(`${rows.length} sertifikat berhasil dihapus.`);
+                      },
+                    })
+                  }
                   filter={filter}
                   pageNumber={pageNumber}
                   pageSize={pageSize}
@@ -1367,7 +1514,10 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                       confirmLabel: 'Reset',
                       onConfirm: async () => {
                         await resetParticipantPrintStatus(eventId, p);
-                        await loadParticipantsList(pageNumber, filter, pageSize);
+                        await Promise.all([
+                          loadParticipantsList(pageNumber, filter, pageSize),
+                          loadAllCertParticipants(),
+                        ]);
                       },
                     })
                   }
@@ -1380,22 +1530,43 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                       tone: 'danger',
                       onConfirm: async () => {
                         await deleteParticipantDoc(eventId, p);
-                        await loadParticipantsList(pageNumber, filter, pageSize);
+                        await Promise.all([
+                          loadParticipantsList(pageNumber, filter, pageSize),
+                          loadAllCertParticipants(),
+                        ]);
                       },
                     })
                   }
                   onSaveParticipant={async (input, existingKey) => {
                     const saved = await upsertParticipantDoc(eventId, input, existingKey);
-                    await loadParticipantsList(pageNumber, filter, pageSize);
+                    if (saved.eventName?.trim()) {
+                      persistCertEventFolders([...customCertEventFolders, saved.eventName.trim()]);
+                    }
+                    await Promise.all([
+                      loadParticipantsList(pageNumber, filter, pageSize),
+                      loadAllCertParticipants(),
+                    ]);
                     return saved;
                   }}
                   onImportParticipants={async (rows, onProgress) => {
                     await importParticipantsBatch(eventId, rows, onProgress);
-                    await loadParticipantsList(1, filter, pageSize);
+                    const importedEvents = rows
+                      .map((r) => (r.eventName || '').trim())
+                      .filter(Boolean);
+                    if (importedEvents.length > 0) {
+                      persistCertEventFolders([...customCertEventFolders, ...importedEvents]);
+                    }
+                    await Promise.all([
+                      loadParticipantsList(1, filter, pageSize),
+                      loadAllCertParticipants(),
+                    ]);
                   }}
                   onSeedDemoParticipants={async () => {
                     await seedDemoParticipants(eventId);
-                    await loadParticipantsList(1, filter, pageSize);
+                    await Promise.all([
+                      loadParticipantsList(1, filter, pageSize),
+                      loadAllCertParticipants(),
+                    ]);
                     setStatusBanner('Data contoh sertifikat berhasil dimuat.');
                   }}
                   onExportCsv={async () => {
@@ -1563,7 +1734,10 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                   }
                   onImportCsvRows={async (rows: CsvParticipantInput[], onProg) => {
                     await importParticipantsBatch(eventId, rows, onProg);
-                    await loadParticipantsList(1, filter, pageSize);
+                    await Promise.all([
+                      loadParticipantsList(1, filter, pageSize),
+                      loadAllCertParticipants(),
+                    ]);
                   }}
                   onExportCsv={async () => {
                     const csv = await exportParticipantsCsv(eventId);
