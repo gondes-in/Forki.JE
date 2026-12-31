@@ -680,54 +680,49 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
                 )}
 
                 {notFoundInfo && (
-                  <div className="overflow-hidden rounded-xl border border-red-200/90 bg-white shadow-xs">
-                    <div className="flex items-center gap-2 border-b border-red-200/80 bg-gradient-to-r from-red-50 via-red-50/70 to-white px-4 py-2.5">
-                      <SearchX className="h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
-                      <span className="text-[11px] font-bold tracking-wide text-red-900">
-                        SERTIFIKAT TIDAK DITEMUKAN
-                      </span>
+                  <div className="rounded-lg border border-neutral-200 bg-neutral-50/70 p-4 text-center">
+                    <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-700">
+                      <SearchX className="h-4 w-4" aria-hidden="true" />
                     </div>
-                    <div className={`p-4 text-center ${forceMobile ? '' : 'sm:p-5'}`}>
-                      <p className="text-sm font-semibold text-neutral-950">
-                        Data atas nama &ldquo;{notFoundInfo.name}&rdquo; belum tersedia
-                      </p>
-                      <p className="mt-1 text-xs leading-relaxed text-neutral-600">
-                        {notFoundInfo.filter
-                          ? `Pencarian pada filter (${notFoundInfo.filter}) tidak menemukan ijazah yang cocok. Coba kosongkan kolom filter opsional atau periksa ejaan nama.`
-                          : 'Pastikan ejaan nama lengkap sesuai dengan yang tertera pada ijazah, atau coba periksa menggunakan Nomor Ijazah.'}
-                      </p>
-                      <div
-                        className={`mt-4 flex flex-col gap-2 ${
-                          forceMobile ? '' : 'sm:flex-row sm:justify-center'
-                        }`}
+                    <p className="mt-2.5 text-sm font-semibold text-neutral-950">
+                      Sertifikat atas nama &ldquo;{notFoundInfo.name}&rdquo; tidak ditemukan
+                    </p>
+                    <p className="mt-1 text-xs leading-relaxed text-neutral-500">
+                      {notFoundInfo.filter
+                        ? `Tidak ada data yang cocok pada filter (${notFoundInfo.filter}). Coba kosongkan kolom filter atau periksa ejaan nama.`
+                        : 'Periksa kembali ejaan nama lengkap atau coba cari menggunakan Nomor Ijazah.'}
+                    </p>
+                    <div
+                      className={`mt-3.5 flex flex-col gap-2 ${
+                        forceMobile ? '' : 'sm:flex-row sm:justify-center'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotFoundInfo(null);
+                          setNamaInput('');
+                          setPengcabInput('');
+                          setWilayahInput('');
+                        }}
+                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-neutral-950 px-4 text-xs font-medium text-white transition-colors hover:bg-neutral-800 whitespace-nowrap"
                       >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setNotFoundInfo(null);
-                            setNamaInput('');
-                            setPengcabInput('');
-                            setWilayahInput('');
-                          }}
-                          className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-neutral-950 px-4 text-xs font-semibold text-white transition-colors hover:bg-neutral-800 whitespace-nowrap"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                          Cari Ulang
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void stopCamera();
-                            setNotFoundInfo(null);
-                            setSearchError(null);
-                            setPageView('umum');
-                          }}
-                          className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-4 text-xs font-semibold text-neutral-800 transition-colors hover:border-neutral-400 hover:bg-neutral-50 whitespace-nowrap"
-                        >
-                          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                          Kembali ke Beranda
-                        </button>
-                      </div>
+                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                        Cari Ulang
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void stopCamera();
+                          setNotFoundInfo(null);
+                          setSearchError(null);
+                          setPageView('umum');
+                        }}
+                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md border border-neutral-200 bg-white px-4 text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-400 hover:text-neutral-950 whitespace-nowrap"
+                      >
+                        <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                        Kembali
+                      </button>
                     </div>
                   </div>
                 )}
