@@ -52,6 +52,7 @@ import {
 } from '../lib/forkiMemberUtils';
 import { loadOrientedPhotoDataUrl } from '../lib/imageCompress';
 import { matchesForkiMemberSearch, paginateArray } from '../lib/listPagination';
+import { useVirtualList } from '../lib/useVirtualList';
 import { triggerXlsxDownload } from '../lib/xlsxExporter';
 import {
   clearForkiMemberPhotoCache,
@@ -70,6 +71,12 @@ interface ForkiMembersPanelProps {
   onStatusMessage: (msg: string) => void;
   onConfirmDelete: (member: ForkiMember, onConfirmed: () => Promise<void>) => void;
   onOpenInputCard?: () => void;
+  onAuditEvent?: (evt: {
+    action: 'member_create' | 'member_update' | 'member_delete';
+    targetLabel: string;
+    targetId: string;
+    summary: string;
+  }) => void;
 }
 
 const EMPTY_FORM: ForkiMemberInput = {
@@ -93,6 +100,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
   onStatusMessage,
   onConfirmDelete,
   onOpenInputCard,
+  onAuditEvent,
 }) => {
   const [allMembers, setAllMembers] = useState<ForkiMember[]>([]);
   const [totalCount, setTotalCount] = useState<number>(0);
@@ -232,6 +240,33 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     [filteredMembers, currentPage, pageSize]
   );
 
+  // Virtual scrolling activates automatically on larger pages (e.g. 50/100/250/500/1000+ rows)
+  const desktopVirtual = useVirtualList({
+    totalCount: pagedMembers.length,
+    itemHeight: 86,
+    overscan: 6,
+    threshold: 20,
+    defaultViewportHeight: 620,
+  });
+
+  const mobileVirtual = useVirtualList({
+    totalCount: pagedMembers.length,
+    itemHeight: 224,
+    overscan: 4,
+    threshold: 16,
+    defaultViewportHeight: 580,
+  });
+
+  const visibleDesktopMembers = useMemo(
+    () => pagedMembers.slice(desktopVirtual.window.startIndex, desktopVirtual.window.endIndex),
+    [pagedMembers, desktopVirtual.window.startIndex, desktopVirtual.window.endIndex]
+  );
+
+  const visibleMobileMembers = useMemo(
+    () => pagedMembers.slice(mobileVirtual.window.startIndex, mobileVirtual.window.endIndex),
+    [pagedMembers, mobileVirtual.window.startIndex, mobileVirtual.window.endIndex]
+  );
+
   // Keep state synchronized if deletions shrink totalPages below currentPage
   useEffect(() => {
     if (paginationMeta.currentPage !== currentPage) {
@@ -241,6 +276,8 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
 
   const handlePageChange = (nextPage: number) => {
     setCurrentPage(nextPage);
+    desktopVirtual.resetScroll();
+    mobileVirtual.resetScroll();
     listSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
 
@@ -319,6 +356,12 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
         form.photoDataUrl ? form.photoDataUrl : form.removePhoto ? null : undefined
       );
       setFormOpen(false);
+      onAuditEvent?.({
+        action: editingMember ? 'member_update' : 'member_create',
+        targetLabel: saved.name,
+        targetId: saved.memberId,
+        summary: `${editingMember ? 'Memperbarui' : 'Menambahkan'} data atlet ${saved.name} (${saved.memberId})`,
+      });
       onStatusMessage(
         `Data atlet ${saved.memberId} (${saved.name}) berhasil disimpan ke database FORKI JEPARA.`
       );
@@ -960,9 +1003,27 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
           </div>
         ) : (
           <>
-            {/* Mobile & Tablet (< lg): distinct bordered card per member, zero horizontal scroll */}
-            <div className="space-y-3 bg-slate-100/90 p-2.5 sm:p-3.5 lg:hidden">
-              {pagedMembers.map((m, idx) => {
+            {/* Mobile & Tablet (< lg): distinct bordered card per member, virtualized for long lists */}
+            <div
+              ref={mobileVirtual.containerRef}
+              onScroll={mobileVirtual.onScroll}
+              className={`bg-slate-100/90 p-2.5 sm:p-3.5 lg:hidden ${
+                mobileVirtual.isVirtualized ? 'max-h-[70vh] overflow-y-auto overscroll-contain' : ''
+              }`}
+            >
+              <div
+                style={
+                  mobileVirtual.isVirtualized
+                    ? {
+                        paddingTop: mobileVirtual.window.offsetTop,
+                        paddingBottom: mobileVirtual.window.offsetBottom,
+                      }
+                    : undefined
+                }
+                className="space-y-3"
+              >
+              {visibleMobileMembers.map((m, relIdx) => {
+                const idx = mobileVirtual.window.startIndex + relIdx;
                 const statusInfo = getForkiStatusInfo(m);
                 const fallbackSeq = paginationMeta.startIndex + idx + 1;
                 return (
@@ -1072,6 +1133,12 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                       onClick={() =>
                         onConfirmDelete(m, async () => {
                           await deleteForkiMember(m.memberKey);
+                          onAuditEvent?.({
+                            action: 'member_delete',
+                            targetLabel: m.name,
+                            targetId: m.memberId,
+                            summary: `Menghapus data atlet ${m.name} (${m.memberId})`,
+                          });
                           onStatusMessage(`Data atlet ${m.memberId} dihapus.`);
                           void reloadMembers();
                         })
@@ -1087,12 +1154,21 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                 </article>
                 );
               })}
+              </div>
             </div>
 
-            {/* Desktop (>= lg): compact 100%-width table, zero horizontal scroll */}
-            <div className="hidden lg:block">
+            {/* Desktop (>= lg): compact 100%-width virtualized table, zero horizontal scroll */}
+            <div
+              ref={desktopVirtual.containerRef}
+              onScroll={desktopVirtual.onScroll}
+              className={`hidden lg:block ${
+                desktopVirtual.isVirtualized
+                  ? 'max-h-[620px] overflow-y-auto overscroll-contain'
+                  : ''
+              }`}
+            >
               <table className="w-full table-fixed text-left text-xs">
-                <thead className="border-b-2 border-slate-300 bg-slate-100 text-[11px] font-bold uppercase tracking-wide text-slate-700">
+                <thead className="sticky top-0 z-10 border-b-2 border-slate-300 bg-slate-100 text-[11px] font-bold uppercase tracking-wide text-slate-700">
                   <tr>
                     <th className="w-12 px-2.5 py-3 text-center">No.</th>
                     <th className="w-[30%] px-3 py-3">Foto &amp; Atlet</th>
@@ -1103,7 +1179,16 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {pagedMembers.map((m, idx) => {
+                  {desktopVirtual.isVirtualized && desktopVirtual.window.offsetTop > 0 && (
+                    <tr aria-hidden="true">
+                      <td
+                        colSpan={6}
+                        style={{ height: desktopVirtual.window.offsetTop, padding: 0, border: 0 }}
+                      />
+                    </tr>
+                  )}
+                  {visibleDesktopMembers.map((m, relIdx) => {
+                    const idx = desktopVirtual.window.startIndex + relIdx;
                     const statusInfo = getForkiStatusInfo(m);
                     const fallbackSeq = paginationMeta.startIndex + idx + 1;
                     return (
@@ -1184,6 +1269,12 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                             onClick={() =>
                               onConfirmDelete(m, async () => {
                                 await deleteForkiMember(m.memberKey);
+                                onAuditEvent?.({
+                                  action: 'member_delete',
+                                  targetLabel: m.name,
+                                  targetId: m.memberId,
+                                  summary: `Menghapus data atlet ${m.name} (${m.memberId})`,
+                                });
                                 onStatusMessage(`Data atlet ${m.memberId} dihapus.`);
                                 void reloadMembers();
                               })
@@ -1199,6 +1290,14 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                     </tr>
                     );
                   })}
+                  {desktopVirtual.isVirtualized && desktopVirtual.window.offsetBottom > 0 && (
+                    <tr aria-hidden="true">
+                      <td
+                        colSpan={6}
+                        style={{ height: desktopVirtual.window.offsetBottom, padding: 0, border: 0 }}
+                      />
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>

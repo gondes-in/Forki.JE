@@ -1,7 +1,7 @@
 import type { AppTab } from '../types';
 
 export type TemplateSubTab = 'member' | 'certificate';
-export type SettingsSubTab = 'qr' | 'admin' | 'database';
+export type SettingsSubTab = 'qr' | 'admin' | 'database' | 'audit';
 
 export interface SavedNavState {
   activeTab: AppTab;
@@ -28,7 +28,7 @@ const VALID_APP_TABS: readonly AppTab[] = [
   'settings',
 ];
 const VALID_TEMPLATE_SUB_TABS: readonly TemplateSubTab[] = ['member', 'certificate'];
-const VALID_SETTINGS_SUB_TABS: readonly SettingsSubTab[] = ['qr', 'admin', 'database'];
+const VALID_SETTINGS_SUB_TABS: readonly SettingsSubTab[] = ['qr', 'admin', 'database', 'audit'];
 const ADMIN_ONLY_TABS: readonly AppTab[] = [
   'members',
   'member-input',

@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { generateQrWithLogoDataUrl } from '../lib/qrWithLogo';
 import {
+  Bell,
+  BellOff,
   Check,
   Copy,
   Download,
   Loader2,
   Printer,
   QrCode,
+  Radio,
+  RefreshCw,
   Trash2,
   X,
 } from 'lucide-react';
@@ -33,6 +37,10 @@ interface PrintQueuePanelProps {
   downloadedCount: number;
   isAdmin: boolean;
   certConfig: CertificateConfig;
+  lastSyncedAt?: Date | null;
+  soundEnabled?: boolean;
+  onToggleSound?: () => void;
+  onRefreshQueue?: () => void;
   onLookupFullParticipant: (barcodeKey: string) => Promise<Participant | null>;
   onPrintQueuedCertificate: (dataUrl: string, participant: Participant) => void;
   onRemoveFromQueue: (item: PrintQueueItem) => void;
@@ -46,6 +54,10 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
   downloadedCount,
   isAdmin,
   certConfig,
+  lastSyncedAt = null,
+  soundEnabled = true,
+  onToggleSound,
+  onRefreshQueue,
   onLookupFullParticipant,
   onPrintQueuedCertificate,
   onRemoveFromQueue,
@@ -148,12 +160,63 @@ export const PrintQueuePanel: React.FC<PrintQueuePanelProps> = ({
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Antrian Cetak</h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Antrian Cetak</h1>
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800"
+              role="status"
+            >
+              <Radio className="h-3 w-3 animate-pulse text-emerald-600" aria-hidden="true" />
+              Live Broadcast
+              {lastSyncedAt && (
+                <span className="font-mono text-[10px] font-medium text-emerald-700 tabular-nums">
+                  ·{' '}
+                  {lastSyncedAt.toLocaleTimeString('id-ID', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                  })}
+                </span>
+              )}
+            </span>
+          </div>
           <p className="mt-1 text-sm text-slate-600">
-            Daftar permintaan cetak dari HP peserta masuk otomatis secara <em>real-time</em>.
+            Antrean dari HP peserta &amp; seluruh meja cetak tersinkronisasi otomatis secara{' '}
+            <em>real-time</em> tanpa perlu refresh manual.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {onToggleSound && (
+            <button
+              type="button"
+              onClick={onToggleSound}
+              className={`inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                soundEnabled
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                  : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+              }`}
+              title={soundEnabled ? 'Matikan suara antrean baru' : 'Aktifkan suara antrean baru'}
+              aria-pressed={soundEnabled}
+            >
+              {soundEnabled ? (
+                <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <BellOff className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {soundEnabled ? 'Suara Aktif' : 'Suara Mati'}
+            </button>
+          )}
+          {onRefreshQueue && (
+            <button
+              type="button"
+              onClick={onRefreshQueue}
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              title="Sinkronkan ulang antrian sekarang"
+            >
+              <RefreshCw className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
+              Sinkron
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowQrModal(true)}

@@ -52,6 +52,7 @@ import {
 import { isSupabaseMode } from '../lib/firebase';
 import { isSupabaseCertSchemaMissingTtl } from '../lib/firestoreService';
 import { matchesParticipantSearch, paginateArray } from '../lib/listPagination';
+import { useVirtualList } from '../lib/useVirtualList';
 import { parseSpreadsheetFile } from '../lib/spreadsheetParser';
 import { buildCertificatesXlsxBytes, triggerXlsxDownload } from '../lib/xlsxExporter';
 import { PaginationBar } from './PaginationBar';
@@ -177,6 +178,9 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   const [createFolderModalOpen, setCreateFolderModalOpen] = useState(false);
   const [newFolderNameInput, setNewFolderNameInput] = useState('');
   const [createFolderError, setCreateFolderError] = useState<string | null>(null);
+  const [importPreviewOpen, setImportPreviewOpen] = useState(false);
+  const [pendingImportRows, setPendingImportRows] = useState<CsvParticipantInput[]>([]);
+  const [pendingImportFileName, setPendingImportFileName] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const tableSectionRef = useRef<HTMLDivElement | null>(null);
 
@@ -519,6 +523,33 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
     [displayedRows]
   );
 
+  // Virtual scrolling activates automatically when viewing > 20 rows (scales smoothly to 10,000+ rows)
+  const desktopVirtual = useVirtualList({
+    totalCount: displayedRows.length,
+    itemHeight: 82,
+    overscan: 6,
+    threshold: 20,
+    defaultViewportHeight: 620,
+  });
+
+  const mobileVirtual = useVirtualList({
+    totalCount: displayedRows.length,
+    itemHeight: 248,
+    overscan: 4,
+    threshold: 16,
+    defaultViewportHeight: 580,
+  });
+
+  const visibleDesktopRows = useMemo(
+    () => displayedRows.slice(desktopVirtual.window.startIndex, desktopVirtual.window.endIndex),
+    [displayedRows, desktopVirtual.window.startIndex, desktopVirtual.window.endIndex]
+  );
+
+  const visibleMobileRows = useMemo(
+    () => displayedRows.slice(mobileVirtual.window.startIndex, mobileVirtual.window.endIndex),
+    [displayedRows, mobileVirtual.window.startIndex, mobileVirtual.window.endIndex]
+  );
+
   const fallbackBrowseTotal = useMemo(() => {
     if (filter === 'printed') return printed;
     if (filter === 'pending') return pending;
@@ -595,15 +626,34 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
             eventName: targetActiveFolder,
           }))
         : mapped;
-      setImportProgress({ done: 0, total: preparedRows.length });
-      await onImportParticipants(preparedRows, (done, totalRows) => {
-        setImportProgress({ done, total: totalRows });
-      });
+
+      setPendingImportRows(preparedRows);
+      setPendingImportFileName(file.name);
+      setImportPreviewOpen(true);
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'Gagal mengimpor file CSV / Excel.');
     } finally {
       setImporting(false);
       setImportProgress(null);
+    }
+  };
+
+  const confirmAndExecuteImport = async () => {
+    if (!onImportParticipants || !pendingImportRows.length) return;
+    setImportPreviewOpen(false);
+    setImporting(true);
+    try {
+      setImportProgress({ done: 0, total: pendingImportRows.length });
+      await onImportParticipants(pendingImportRows, (done, totalRows) => {
+        setImportProgress({ done, total: totalRows });
+      });
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Gagal mengimpor data peserta.');
+    } finally {
+      setImporting(false);
+      setImportProgress(null);
+      setPendingImportRows([]);
+      setPendingImportFileName('');
     }
   };
 
@@ -694,7 +744,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
               </button>
             </>
           )}
-          {onDownloadAllPdf && (
+          {isAdmin && onDownloadAllPdf && (
             <button
               type="button"
               onClick={() => void onDownloadAllPdf()}
@@ -714,7 +764,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                   : 'Unduh Semua PDF (A4)'}
             </button>
           )}
-          {onExportXlsx && (
+          {isAdmin && onExportXlsx && (
             <button
               type="button"
               onClick={() => void onExportXlsx()}
@@ -729,7 +779,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
               Ekspor Excel (.xlsx)
             </button>
           )}
-          {onExportCsv && (
+          {isAdmin && onExportCsv && (
             <button
               type="button"
               onClick={() => void onExportCsv()}
@@ -746,6 +796,20 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
           )}
         </div>
       </div>
+
+      {!isAdmin && (
+        <div
+          role="note"
+          className="flex items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-900"
+        >
+          <Printer className="h-4 w-4 shrink-0 text-sky-700" aria-hidden="true" />
+          <span>
+            <strong>Mode Operator Meja Cetak:</strong> Anda dapat mencari, melihat pratinjau,
+            mencetak sertifikat, dan menampilkan QR barcode. Tambah, edit, hapus, impor, dan
+            ekspor massal dibatasi khusus Admin.
+          </span>
+        </div>
+      )}
 
       {importError && (
         <div
@@ -1629,9 +1693,26 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
           </div>
         ) : (
           <>
-            {/* Mobile & Tablet (< lg): distinct bordered card per participant, zero horizontal scroll */}
-            <div className="space-y-3 bg-slate-100/90 p-2.5 sm:p-3.5 lg:hidden">
-              {displayedRows.map(({ participant: p, ctx }) => (
+            {/* Mobile & Tablet (< lg): distinct bordered card per participant, virtualized for long lists */}
+            <div
+              ref={mobileVirtual.containerRef}
+              onScroll={mobileVirtual.onScroll}
+              className={`bg-slate-100/90 p-2.5 sm:p-3.5 lg:hidden ${
+                mobileVirtual.isVirtualized ? 'max-h-[70vh] overflow-y-auto overscroll-contain' : ''
+              }`}
+            >
+              <div
+                style={
+                  mobileVirtual.isVirtualized
+                    ? {
+                        paddingTop: mobileVirtual.window.offsetTop,
+                        paddingBottom: mobileVirtual.window.offsetBottom,
+                      }
+                    : undefined
+                }
+                className="space-y-3"
+              >
+              {visibleMobileRows.map(({ participant: p, ctx }) => (
                 <article
                   key={p.barcodeKey}
                   className="space-y-3 rounded-xl border border-slate-300 bg-white p-3.5 shadow-xs transition-shadow hover:border-slate-400 hover:shadow-sm sm:p-4"
@@ -1796,12 +1877,21 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                   </div>
                 </article>
               ))}
+              </div>
             </div>
 
-            {/* Tablet & Desktop (>= lg): 6-column table-fixed aligned with database & Excel columns, zero horizontal scroll */}
-            <div className="hidden lg:block">
+            {/* Tablet & Desktop (>= lg): 6-column virtualized table-fixed, zero horizontal scroll */}
+            <div
+              ref={desktopVirtual.containerRef}
+              onScroll={desktopVirtual.onScroll}
+              className={`hidden lg:block ${
+                desktopVirtual.isVirtualized
+                  ? 'max-h-[620px] overflow-y-auto overscroll-contain'
+                  : ''
+              }`}
+            >
               <table className="w-full table-fixed border-collapse text-left text-xs">
-              <thead className="border-b-2 border-slate-300 bg-slate-100 text-[11px] font-bold uppercase tracking-wide text-slate-700">
+              <thead className="sticky top-0 z-10 border-b-2 border-slate-300 bg-slate-100 text-[11px] font-bold uppercase tracking-wide text-slate-700">
                 <tr>
                   <th className="w-[18%] px-3 py-3">No. Sertifikat / Kode</th>
                   <th className="w-[21%] px-3 py-3">Nama &amp; Tgl Lahir</th>
@@ -1812,7 +1902,15 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {displayedRows.map(({ participant: p, ctx }) => (
+                {desktopVirtual.isVirtualized && desktopVirtual.window.offsetTop > 0 && (
+                  <tr aria-hidden="true">
+                    <td
+                      colSpan={6}
+                      style={{ height: desktopVirtual.window.offsetTop, padding: 0, border: 0 }}
+                    />
+                  </tr>
+                )}
+                {visibleDesktopRows.map(({ participant: p, ctx }) => (
                   <tr key={p.barcodeKey} className="align-top odd:bg-white even:bg-slate-50/60 transition-colors hover:bg-slate-100/80">
                     <td className="px-3 py-3 break-words">
                       <p className="font-mono text-[11px] font-semibold text-[#1E3A5F] tabular-nums break-all">
@@ -1944,6 +2042,14 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                     </td>
                   </tr>
                 ))}
+                {desktopVirtual.isVirtualized && desktopVirtual.window.offsetBottom > 0 && (
+                  <tr aria-hidden="true">
+                    <td
+                      colSpan={6}
+                      style={{ height: desktopVirtual.window.offsetBottom, padding: 0, border: 0 }}
+                    />
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -2377,6 +2483,85 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Spreadsheet Import Preview Modal */}
+      {importPreviewOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pratinjau Impor Data Sertifikat"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-4"
+        >
+          <div className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 sm:text-base">
+                  Pratinjau Impor Berkas ({pendingImportFileName})
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Ditemukan <strong className="font-mono text-slate-900">{pendingImportRows.length}</strong> baris sertifikat valid. Periksa sampel data di bawah sebelum menyimpan.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setImportPreviewOpen(false)}
+                aria-label="Tutup pratinjau impor"
+                className="rounded-md p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-100 font-bold uppercase tracking-wide text-slate-700">
+                  <tr>
+                    <th className="px-3 py-2.5">No. Sertifikat</th>
+                    <th className="px-3 py-2.5">Nama Peserta</th>
+                    <th className="px-3 py-2.5">TTL</th>
+                    <th className="px-3 py-2.5">Pengcab / Instansi</th>
+                    <th className="px-3 py-2.5">Event</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 bg-white">
+                  {pendingImportRows.slice(0, 8).map((row, idx) => (
+                    <tr key={idx} className="hover:bg-slate-50">
+                      <td className="px-3 py-2 font-mono text-xs text-[#1E3A5F]">{row.certificateNumber || row.barcode}</td>
+                      <td className="px-3 py-2 font-semibold text-slate-900">{row.name}</td>
+                      <td className="px-3 py-2 text-slate-600">{row.ttl || '—'}</td>
+                      <td className="px-3 py-2 text-slate-700">{row.institution || '—'}</td>
+                      <td className="px-3 py-2 text-slate-700">{row.eventName || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {pendingImportRows.length > 8 && (
+                <div className="bg-slate-50 px-3 py-2 text-center text-[11px] text-slate-500">
+                  Dan {pendingImportRows.length - 8} baris lainnya…
+                </div>
+              )}
+            </div>
+
+            <div className="mt-5 flex items-center justify-end gap-2 border-t border-slate-200 pt-3">
+              <button
+                type="button"
+                onClick={() => setImportPreviewOpen(false)}
+                className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmAndExecuteImport()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-4 text-xs font-semibold text-white hover:bg-[#162C49]"
+              >
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                Lanjutkan Impor ({pendingImportRows.length} Sertifikat)
+              </button>
+            </div>
           </div>
         </div>
       )}

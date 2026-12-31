@@ -45,3 +45,13 @@ export function playScanSound(kind: 'success' | 'duplicate' | 'error') {
     // Audio playback is optional and non-blocking
   }
 }
+
+export function playQueueArrivalSound() {
+  try {
+    playTone(659.25, 0, 0.12, 0.055);
+    playTone(987.77, 0.1, 0.18, 0.055);
+  } catch {
+    // Audio playback is optional and non-blocking
+  }
+}
+

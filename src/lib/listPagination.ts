@@ -1,6 +1,6 @@
 import type { ForkiMember, Participant } from '../types';
 
-export const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
+export const PAGE_SIZE_OPTIONS = [10, 25, 50, 100, 250, 500, 1000] as const;
 export type PageSizeOption = (typeof PAGE_SIZE_OPTIONS)[number];
 
 export interface PaginationMeta {
@@ -23,7 +23,7 @@ export type PaginationWindowItem =
 export function normalizePageSize(raw: number, fallback: PageSizeOption = 25): number {
   const n = Math.floor(Number(raw));
   if (!Number.isFinite(n) || n < 1) return fallback;
-  return Math.min(n, 200);
+  return Math.min(n, 10000);
 }
 
 export function computePaginationMeta(

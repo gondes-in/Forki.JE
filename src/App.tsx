@@ -6,6 +6,7 @@ import {
   ChevronDown,
   Database,
   FileBadge2,
+  History,
   IdCard,
   ListOrdered,
   Loader2,
@@ -121,8 +122,13 @@ import { ForkiMembersPanel } from './components/ForkiMembersPanel';
 import { ForkiCardEditor } from './components/ForkiCardEditor';
 import { FirebaseDatabasePanel } from './components/FirebaseDatabasePanel';
 import { AdminAccountsPanel } from './components/AdminAccountsPanel';
+import { AuditLogPanel } from './components/AuditLogPanel';
 import { SmoothScrollProvider } from './components/SmoothScrollProvider';
 import { isActiveRegisteredAdmin } from './lib/adminAccountService';
+import { isNavGroupAllowedForRole, isTabAllowedForRole } from './lib/accessControl';
+import { recordAuditLog } from './lib/auditLogService';
+import { detectNewQueueItems } from './lib/queueBroadcast';
+import { playQueueArrivalSound } from './lib/soundFeedback';
 import {
   DEFAULT_SUPABASE_EVENT_ID,
   normalizePortalQrCode,
@@ -181,6 +187,7 @@ const SETTINGS_SUB_ITEMS: Array<{
   { id: 'qr', label: 'QR & Acara', icon: QrCode },
   { id: 'admin', label: 'Akun Admin & Password', icon: ShieldCheck },
   { id: 'database', label: 'Database & Backup', icon: Database },
+  { id: 'audit', label: 'Log Aktivitas', icon: History },
 ];
 
 class AppErrorBoundary extends React.Component<
@@ -414,6 +421,11 @@ function MainApp() {
   // Live print queue & downloaded count
   const [queueItems, setQueueItems] = useState<PrintQueueItem[]>([]);
   const [downloadedCount, setDownloadedCount] = useState(0);
+  const [lastQueueSyncedAt, setLastQueueSyncedAt] = useState<Date | null>(null);
+  const [queueSoundEnabled, setQueueSoundEnabled] = useState<boolean>(true);
+  const seenQueueKeysRef = useRef<Set<string> | null>(null);
+  const queueSoundEnabledRef = useRef(true);
+  queueSoundEnabledRef.current = queueSoundEnabled;
 
   // Certificate config & synced template assets
   const [certConfig, setCertConfig] = useState<CertificateConfig>(DEFAULT_CERT_CONFIG);
@@ -681,8 +693,21 @@ function MainApp() {
         applyCompletedToState();
         throw err;
       }
+      if (currentMember) {
+        recordAuditLog({
+          eventId,
+          action: 'template_update',
+          actorUid: currentMember.uid,
+          actorOfficerId: currentMember.officerId,
+          actorName: currentMember.displayName,
+          actorRole: currentMember.role,
+          targetLabel: 'Template Desain',
+          targetId: eventId,
+          summary: successMessage,
+        });
+      }
     },
-    [activeEvent, certConfig, memberCardTemplates]
+    [activeEvent, certConfig, memberCardTemplates, currentMember]
   );
 
   const openEventWorkspace = useCallback(
@@ -1029,27 +1054,49 @@ function MainApp() {
     return unsub;
   }, [activeEvent?.eventId]);
 
-  // Real-time waiting Print Queue listener (Firebase snapshot or Supabase live polling)
+  // Reset new-queue tracker when switching event/session
+  useEffect(() => {
+    seenQueueKeysRef.current = null;
+  }, [activeEvent?.eventId]);
+
+  // Real-time waiting Print Queue listener (Firebase snapshot + BroadcastChannel + adaptive Supabase polling)
   useEffect(() => {
     if (!activeEvent?.eventId || !currentMember) {
       setQueueItems([]);
+      setLastQueueSyncedAt(null);
       return;
     }
+    const isOperatorFocusTab = activeTab === 'queue' || activeTab === 'scan';
     const unsub = subscribePrintQueueWaiting(
       activeEvent.eventId,
-      (list) => setQueueItems(list),
-      () => {}
+      (list) => {
+        const newlyArrived = detectNewQueueItems(seenQueueKeysRef.current, list);
+        seenQueueKeysRef.current = new Set(list.map((i) => i.barcodeKey));
+        setQueueItems(list);
+        if (newlyArrived.length > 0) {
+          if (queueSoundEnabledRef.current) {
+            playQueueArrivalSound();
+          }
+          const first = newlyArrived[0];
+          const extra =
+            newlyArrived.length > 1 ? ` (+${newlyArrived.length - 1} lainnya)` : '';
+          setStatusBanner(
+            `Antrian baru masuk: "${first.name}"${extra} siap dicetak.`
+          );
+        }
+      },
+      () => {},
+      {
+        fastPolling: isOperatorFocusTab,
+        onSync: (syncedAt) => setLastQueueSyncedAt(syncedAt),
+      }
     );
     return unsub;
-  }, [activeEvent?.eventId, currentMember, refreshNonce]);
+  }, [activeEvent?.eventId, currentMember, refreshNonce, activeTab]);
 
-  // Guard admin-only tabs when non-admin officer logs in
+  // Strict RBAC guard: redirect any admin-only tab immediately for operator/panitia accounts
   useEffect(() => {
-    if (
-      currentMember &&
-      currentMember.role !== 'admin' &&
-      (activeTab === 'members' || activeTab === 'member-input')
-    ) {
+    if (currentMember && !isTabAllowedForRole(activeTab, currentMember.role)) {
       setActiveTab('queue');
     }
   }, [currentMember, activeTab]);
@@ -1420,6 +1467,17 @@ function MainApp() {
       },
       ...prev.slice(0, 14),
     ]);
+    recordAuditLog({
+      eventId: activeEvent.eventId,
+      action: 'print',
+      actorUid: currentMember.uid,
+      actorOfficerId: currentMember.officerId,
+      actorName: currentMember.displayName,
+      actorRole: currentMember.role,
+      targetLabel: updated.name,
+      targetId: updated.certificateNumber || updated.barcode,
+      summary: `Mencetak sertifikat "${updated.name}" (${updated.certificateNumber || updated.barcode}) · cetakan ke-${updated.printCount}`,
+    });
     setStatusBanner(`"${updated.name}" tercatat sudah dicetak oleh ${currentMember.officerId}.`);
   };
 
@@ -1554,7 +1612,7 @@ function MainApp() {
   const renderSidebarNav = (closeOnSelect: boolean) => (
     <nav className="flex-1 space-y-2 overflow-y-auto px-3 py-4" aria-label="Menu utama">
       {(['FORKI JEPARA', 'Sertifikat Lomba', 'Template', 'Pengaturan Sistem'] as NavGroup[]).map((group) => {
-        if (group === 'Pengaturan Sistem' && !isAdmin) return null;
+        if (!isNavGroupAllowedForRole(group, currentMember.role)) return null;
 
         const isTemplateGroup = group === 'Template';
         const isSettingsGroup = group === 'Pengaturan Sistem';
@@ -2023,6 +2081,10 @@ function MainApp() {
                 downloadedCount={downloadedCount}
                 isAdmin={isAdmin}
                 certConfig={certConfig}
+                lastSyncedAt={lastQueueSyncedAt}
+                soundEnabled={queueSoundEnabled}
+                onToggleSound={() => setQueueSoundEnabled((prev) => !prev)}
+                onRefreshQueue={() => setRefreshNonce((n) => n + 1)}
                 onLookupFullParticipant={async (key) => {
                   const found = await lookupParticipantByBarcode(activeEvent.eventId, key);
                   if (!found) return null;
@@ -2040,6 +2102,17 @@ function MainApp() {
                     onConfirm: async () => {
                       await removePrintQueueTicket(activeEvent.eventId, item.barcodeKey);
                       setQueueItems((prev) => prev.filter((q) => q.barcodeKey !== item.barcodeKey));
+                      recordAuditLog({
+                        eventId: activeEvent.eventId,
+                        action: 'queue_remove',
+                        actorUid: currentMember.uid,
+                        actorOfficerId: currentMember.officerId,
+                        actorName: currentMember.displayName,
+                        actorRole: currentMember.role,
+                        targetLabel: item.name,
+                        targetId: item.certificateNumber || item.barcode,
+                        summary: `Mengeluarkan "${item.name}" dari antrian cetak`,
+                      });
                       if (isSupabaseMode()) {
                         void refreshDownloadedStats(activeEvent.eventId);
                       }
@@ -2170,6 +2243,17 @@ function MainApp() {
                     tone: 'danger',
                     onConfirm: async () => {
                       await resetParticipantPrintStatus(activeEvent.eventId, p);
+                      recordAuditLog({
+                        eventId: activeEvent.eventId,
+                        action: 'print_reset',
+                        actorUid: currentMember.uid,
+                        actorOfficerId: currentMember.officerId,
+                        actorName: currentMember.displayName,
+                        actorRole: currentMember.role,
+                        targetLabel: p.name,
+                        targetId: p.certificateNumber || p.barcode,
+                        summary: `Mereset status cetak "${p.name}" menjadi Belum Dicetak`,
+                      });
                       setStatusBanner(`Status "${p.name}" berhasil direset.`);
                       if (isSearchActive && activeSearchQuery) {
                         const refreshed = await searchParticipantsSmart(
@@ -2202,6 +2286,17 @@ function MainApp() {
                     tone: 'danger',
                     onConfirm: async () => {
                       await deleteParticipantDoc(activeEvent.eventId, p);
+                      recordAuditLog({
+                        eventId: activeEvent.eventId,
+                        action: 'participant_delete',
+                        actorUid: currentMember.uid,
+                        actorOfficerId: currentMember.officerId,
+                        actorName: currentMember.displayName,
+                        actorRole: currentMember.role,
+                        targetLabel: p.name,
+                        targetId: p.certificateNumber || p.barcode,
+                        summary: `Menghapus data sertifikat "${p.name}" (${p.certificateNumber || p.barcode})`,
+                      });
                       setStatusBanner(`Data sertifikat "${p.name}" dihapus.`);
                       setAllCertificates((prev) =>
                         prev.filter((item) => item.barcodeKey !== p.barcodeKey)
@@ -2225,108 +2320,142 @@ function MainApp() {
                     },
                   })
                 }
-                onSaveParticipant={async (input, existingBarcodeKey) => {
-                  const ttlMap = await ensureMemberTtlMap();
-                  const enrichedInput = enrichParticipantWithMemberTtl(input, ttlMap);
-                  const rawSaved = enrichParticipantWithMemberTtl(
-                    await upsertParticipantDoc(
-                      activeEvent.eventId,
-                      enrichedInput,
-                      existingBarcodeKey
-                    ),
-                    ttlMap
-                  );
-                  const saved =
-                    !rawSaved.ttl && enrichedInput.ttl
-                      ? { ...rawSaved, ttl: enrichedInput.ttl }
-                      : rawSaved;
-                  if (existingBarcodeKey) {
-                    setTableItems((prev) =>
-                      prev.map((item) =>
-                        item.barcodeKey === existingBarcodeKey ? saved : item
-                      )
-                    );
-                    setAllCertificates((prev) =>
-                      prev.map((item) =>
-                        item.barcodeKey === existingBarcodeKey ? saved : item
-                      )
-                    );
-                  } else if (isSearchActive && activeSearchQuery) {
-                    const refreshed = await searchParticipantsSmart(
-                      activeEvent.eventId,
-                      activeSearchQuery
-                    );
-                    setTableItems(refreshed);
-                    void refreshAllCertificatesSummary(activeEvent.eventId);
-                  } else {
-                    void loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize);
-                    void refreshAllCertificatesSummary(activeEvent.eventId);
-                  }
-                  if (activeParticipant?.barcodeKey === saved.barcodeKey) {
-                    setActiveParticipant(saved);
-                  }
-                  if (isSupabaseMode()) {
-                    void refreshDownloadedStats(activeEvent.eventId);
-                  }
-                  if (isSupabaseMode() && isSupabaseCertSchemaMissingTtl() && enrichedInput.ttl) {
-                    setStatusBanner(
-                      `Data sertifikat "${saved.name}" tersimpan, tetapi kolom TTL belum aktif di database Supabase Anda. Jalankan ulang file schema_certificates.sql di Supabase SQL Editor agar TTL tersimpan permanen dan tampil di portal peserta.`
-                    );
-                  } else {
-                    setStatusBanner(`Data sertifikat "${saved.name}" berhasil disimpan.`);
-                  }
-                  return saved;
-                }}
-                onImportParticipants={async (rows: CsvParticipantInput[], onProgress) => {
-                  const ttlMap = await ensureMemberTtlMap();
-                  const enrichedRows = enrichParticipantsWithMemberTtl(rows, ttlMap);
-                  const ttlCount = enrichedRows.filter((r) => Boolean(r.ttl?.trim())).length;
-                  const res = await importParticipantsBatch(activeEvent.eventId, enrichedRows, onProgress);
-                  setCursorStack([null]);
-                  setIsSearchActive(false);
-                  setActiveSearchQuery('');
-                  await Promise.all([
-                    loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize),
-                    refreshDownloadedStats(activeEvent.eventId),
-                    refreshAllCertificatesSummary(activeEvent.eventId),
-                  ]);
-                  if (isSupabaseMode() && isSupabaseCertSchemaMissingTtl() && ttlCount > 0) {
-                    setStatusBanner(
-                      `Impor selesai: ${res.imported.toLocaleString('id-ID')} sertifikat (${ttlCount.toLocaleString('id-ID')} baris memiliki TTL), namun kolom TTL belum aktif di database Supabase. Jalankan ulang schema_certificates.sql di Supabase SQL Editor agar TTL terbaca permanen.`
-                    );
-                  } else {
-                    setStatusBanner(
-                      `Impor selesai: ${res.imported.toLocaleString('id-ID')} sertifikat disimpan (${res.skipped} dilewati, ${ttlCount.toLocaleString('id-ID')} dengan TTL).`
-                    );
-                  }
-                }}
-                onExportCsv={handleExportCsv}
-                onExportXlsx={handleExportCertificatesXlsx}
-                onDownloadAllPdf={handleDownloadAllCertificatesPdf}
+                onSaveParticipant={
+                  isAdmin
+                    ? async (input, existingBarcodeKey) => {
+                        const ttlMap = await ensureMemberTtlMap();
+                        const enrichedInput = enrichParticipantWithMemberTtl(input, ttlMap);
+                        const rawSaved = enrichParticipantWithMemberTtl(
+                          await upsertParticipantDoc(
+                            activeEvent.eventId,
+                            enrichedInput,
+                            existingBarcodeKey
+                          ),
+                          ttlMap
+                        );
+                        const saved =
+                          !rawSaved.ttl && enrichedInput.ttl
+                            ? { ...rawSaved, ttl: enrichedInput.ttl }
+                            : rawSaved;
+                        recordAuditLog({
+                          eventId: activeEvent.eventId,
+                          action: existingBarcodeKey ? 'participant_update' : 'participant_create',
+                          actorUid: currentMember.uid,
+                          actorOfficerId: currentMember.officerId,
+                          actorName: currentMember.displayName,
+                          actorRole: currentMember.role,
+                          targetLabel: saved.name,
+                          targetId: saved.certificateNumber || saved.barcode,
+                          summary: `${existingBarcodeKey ? 'Memperbarui' : 'Menambahkan'} data sertifikat "${saved.name}" (${saved.certificateNumber || saved.barcode})`,
+                        });
+                        if (existingBarcodeKey) {
+                          setTableItems((prev) =>
+                            prev.map((item) =>
+                              item.barcodeKey === existingBarcodeKey ? saved : item
+                            )
+                          );
+                          setAllCertificates((prev) =>
+                            prev.map((item) =>
+                              item.barcodeKey === existingBarcodeKey ? saved : item
+                            )
+                          );
+                        } else if (isSearchActive && activeSearchQuery) {
+                          const refreshed = await searchParticipantsSmart(
+                            activeEvent.eventId,
+                            activeSearchQuery
+                          );
+                          setTableItems(refreshed);
+                          void refreshAllCertificatesSummary(activeEvent.eventId);
+                        } else {
+                          void loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize);
+                          void refreshAllCertificatesSummary(activeEvent.eventId);
+                        }
+                        if (activeParticipant?.barcodeKey === saved.barcodeKey) {
+                          setActiveParticipant(saved);
+                        }
+                        if (isSupabaseMode()) {
+                          void refreshDownloadedStats(activeEvent.eventId);
+                        }
+                        if (isSupabaseMode() && isSupabaseCertSchemaMissingTtl() && enrichedInput.ttl) {
+                          setStatusBanner(
+                            `Data sertifikat "${saved.name}" tersimpan, tetapi kolom TTL belum aktif di database Supabase Anda. Jalankan ulang file schema_certificates.sql di Supabase SQL Editor agar TTL tersimpan permanen dan tampil di portal peserta.`
+                          );
+                        } else {
+                          setStatusBanner(`Data sertifikat "${saved.name}" berhasil disimpan.`);
+                        }
+                        return saved;
+                      }
+                    : undefined
+                }
+                onImportParticipants={
+                  isAdmin
+                    ? async (rows: CsvParticipantInput[], onProgress) => {
+                        const ttlMap = await ensureMemberTtlMap();
+                        const enrichedRows = enrichParticipantsWithMemberTtl(rows, ttlMap);
+                        const ttlCount = enrichedRows.filter((r) => Boolean(r.ttl?.trim())).length;
+                        const res = await importParticipantsBatch(activeEvent.eventId, enrichedRows, onProgress);
+                        recordAuditLog({
+                          eventId: activeEvent.eventId,
+                          action: 'import_batch',
+                          actorUid: currentMember.uid,
+                          actorOfficerId: currentMember.officerId,
+                          actorName: currentMember.displayName,
+                          actorRole: currentMember.role,
+                          targetLabel: 'Impor Data Sertifikat',
+                          targetId: `${res.imported} data`,
+                          summary: `Mengimpor ${res.imported.toLocaleString('id-ID')} sertifikat (${res.skipped} dilewati, ${ttlCount.toLocaleString('id-ID')} dengan TTL)`,
+                        });
+                        setCursorStack([null]);
+                        setIsSearchActive(false);
+                        setActiveSearchQuery('');
+                        await Promise.all([
+                          loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize),
+                          refreshDownloadedStats(activeEvent.eventId),
+                          refreshAllCertificatesSummary(activeEvent.eventId),
+                        ]);
+                        if (isSupabaseMode() && isSupabaseCertSchemaMissingTtl() && ttlCount > 0) {
+                          setStatusBanner(
+                            `Impor selesai: ${res.imported.toLocaleString('id-ID')} sertifikat (${ttlCount.toLocaleString('id-ID')} baris memiliki TTL), namun kolom TTL belum aktif di database Supabase. Jalankan ulang schema_certificates.sql di Supabase SQL Editor agar TTL terbaca permanen.`
+                          );
+                        } else {
+                          setStatusBanner(
+                            `Impor selesai: ${res.imported.toLocaleString('id-ID')} sertifikat disimpan (${res.skipped} dilewati, ${ttlCount.toLocaleString('id-ID')} dengan TTL).`
+                          );
+                        }
+                      }
+                    : undefined
+                }
+                onExportCsv={isAdmin ? handleExportCsv : undefined}
+                onExportXlsx={isAdmin ? handleExportCertificatesXlsx : undefined}
+                onDownloadAllPdf={isAdmin ? handleDownloadAllCertificatesPdf : undefined}
                 onStatusMessage={(msg) => setStatusBanner(msg)}
                 isExporting={isExporting}
                 isDownloadingPdf={isDownloadingAllPdf}
                 pdfProgress={pdfExportProgress}
-                onSeedDemoParticipants={async () => {
-                  try {
-                    await seedDemoParticipants(activeEvent.eventId);
-                    setCursorStack([null]);
-                    await Promise.all([
-                      loadPage(activeEvent.eventId, tableFilter, null, 1),
-                      refreshDownloadedStats(activeEvent.eventId),
-                      refreshAllCertificatesSummary(activeEvent.eventId),
-                    ]);
-                    setStatusBanner('2 contoh sertifikat berhasil ditambahkan.');
-                  } catch (err) {
-                    setStatusBanner(
-                      err instanceof Error ? err.message : 'Gagal membuat contoh sertifikat.'
-                    );
-                  }
-                }}
+                onSeedDemoParticipants={
+                  isAdmin
+                    ? async () => {
+                        try {
+                          await seedDemoParticipants(activeEvent.eventId);
+                          setCursorStack([null]);
+                          await Promise.all([
+                            loadPage(activeEvent.eventId, tableFilter, null, 1),
+                            refreshDownloadedStats(activeEvent.eventId),
+                            refreshAllCertificatesSummary(activeEvent.eventId),
+                          ]);
+                          setStatusBanner('2 contoh sertifikat berhasil ditambahkan.');
+                        } catch (err) {
+                          setStatusBanner(
+                            err instanceof Error ? err.message : 'Gagal membuat contoh sertifikat.'
+                          );
+                        }
+                      }
+                    : undefined
+                }
               />
             )}
 
-            {activeTab === 'template' && (
+            {activeTab === 'template' && isAdmin && (
               <TemplateEditor
                 activeView={templateSubTab}
                 config={certConfig}
@@ -2361,6 +2490,19 @@ function MainApp() {
                     onConfirm: onConfirmed,
                   })
                 }
+                onAuditEvent={(evt) =>
+                  recordAuditLog({
+                    eventId: activeEvent.eventId,
+                    action: evt.action,
+                    actorUid: currentMember.uid,
+                    actorOfficerId: currentMember.officerId,
+                    actorName: currentMember.displayName,
+                    actorRole: currentMember.role,
+                    targetLabel: evt.targetLabel,
+                    targetId: evt.targetId,
+                    summary: evt.summary,
+                  })
+                }
               />
             )}
 
@@ -2379,6 +2521,19 @@ function MainApp() {
                   frontTemplateUrl={memberCardTemplates.frontDataUrl}
                   backTemplateUrl={memberCardTemplates.backDataUrl}
                   onStatusMessage={(msg) => setStatusBanner(msg)}
+                  onAuditEvent={(evt) =>
+                    recordAuditLog({
+                      eventId: activeEvent.eventId,
+                      action: evt.action,
+                      actorUid: currentMember.uid,
+                      actorOfficerId: currentMember.officerId,
+                      actorName: currentMember.displayName,
+                      actorRole: currentMember.role,
+                      targetLabel: evt.targetLabel,
+                      targetId: evt.targetId,
+                      summary: evt.summary,
+                    })
+                  }
                 />
               </div>
             )}
@@ -2415,6 +2570,18 @@ function MainApp() {
                     <p className="mt-1 text-sm text-slate-600">
                       Pantau koneksi backend, unduh paket instalasi, serta lakukan backup dan impor
                       data.
+                    </p>
+                  </div>
+                )}
+
+                {activeTab === 'settings' && settingsSubTab === 'audit' && (
+                  <div>
+                    <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                      Log Aktivitas &amp; Audit
+                    </h1>
+                    <p className="mt-1 text-sm text-slate-600">
+                      Pantau riwayat cetak sertifikat, impor data, perubahan peserta, dan aksi
+                      admin beserta waktu kejadiannya.
                     </p>
                   </div>
                 )}
@@ -2564,6 +2731,17 @@ function MainApp() {
                   const ttlMap = await ensureMemberTtlMap();
                   const enrichedRows = enrichParticipantsWithMemberTtl(rows, ttlMap);
                   const res = await importParticipantsBatch(activeEvent.eventId, enrichedRows, onProgress);
+                  recordAuditLog({
+                    eventId: activeEvent.eventId,
+                    action: 'import_batch',
+                    actorUid: currentMember.uid,
+                    actorOfficerId: currentMember.officerId,
+                    actorName: currentMember.displayName,
+                    actorRole: currentMember.role,
+                    targetLabel: 'Impor CSV Peserta',
+                    targetId: `${res.imported} data`,
+                    summary: `Mengimpor ${res.imported.toLocaleString('id-ID')} peserta (${res.skipped} dilewati)`,
+                  });
                   setStatusBanner(
                     `Berhasil mengimpor ${res.imported.toLocaleString('id-ID')} peserta (${res.skipped} dilewati). Total peserta sekarang: ${res.totalParticipants.toLocaleString('id-ID')}.`
                   );
@@ -2606,6 +2784,25 @@ function MainApp() {
                       setActiveEvent(null);
                       setCurrentMember(null);
                     }}
+                  />
+                )}
+
+                {activeTab === 'settings' && settingsSubTab === 'audit' && (
+                  <AuditLogPanel
+                    eventId={activeEvent.eventId}
+                    eventTitle={activeEvent.title}
+                    onStatusMessage={(msg) => setStatusBanner(msg)}
+                    onConfirmClear={(onConfirmed) =>
+                      setConfirmState({
+                        isOpen: true,
+                        title: 'Bersihkan Seluruh Log Aktivitas?',
+                        description:
+                          'Seluruh riwayat aktivitas pada acara ini akan dihapus dari perangkat ini. Tindakan ini tidak memengaruhi data peserta maupun sertifikat.',
+                        confirmLabel: 'Bersihkan Log',
+                        tone: 'danger',
+                        onConfirm: onConfirmed,
+                      })
+                    }
                   />
                 )}
               </div>

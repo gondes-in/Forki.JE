@@ -259,3 +259,37 @@ export interface CsvForkiMemberInput {
   status?: ForkiMemberStatus;
   photoUrl?: string;
 }
+
+export type AuditActionType =
+  | 'print'
+  | 'print_reset'
+  | 'participant_create'
+  | 'participant_update'
+  | 'participant_delete'
+  | 'import_batch'
+  | 'queue_remove'
+  | 'template_update'
+  | 'member_create'
+  | 'member_update'
+  | 'member_delete'
+  | 'member_import'
+  | 'settings_update'
+  | 'officer_update'
+  | 'auth_login';
+
+export interface AuditLogEntry {
+  id: string;
+  eventId: string;
+  action: AuditActionType;
+  actorUid: string;
+  actorOfficerId: string;
+  actorName: string;
+  actorRole: 'admin' | 'panitia';
+  targetLabel: string;
+  targetId: string;
+  summary: string;
+  metadata?: Record<string, string | number | boolean>;
+  createdAt: string;
+  timestampLabel: string;
+}
+

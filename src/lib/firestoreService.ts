@@ -49,6 +49,7 @@ import { sanitizeFieldPositions } from './certificateLayout';
 import { DEFAULT_CERT_CONFIG } from './certificateRenderer';
 import { buildCertificatesCsvText } from './certificateUtils';
 import { matchesParticipantSearch } from './listPagination';
+import { broadcastQueueChange, subscribeQueueBroadcast } from './queueBroadcast';
 
 export function formatIndonesianTimestamp(date: Date | null | undefined): string {
   if (!date) return '';
@@ -1168,7 +1169,12 @@ export async function markParticipantPrinted(
         p_officer_name: officer.displayName.slice(0, 80),
       }
     );
-    return mapParticipantDoc(String(row.barcodeKey || participant.barcodeKey), row);
+    const updated = mapParticipantDoc(String(row.barcodeKey || participant.barcodeKey), row);
+    broadcastQueueChange(eventId, 'queue_printed', {
+      barcodeKey: participant.barcodeKey,
+      participantName: participant.name,
+    });
+    return updated;
   }
 
   const uid = auth?.currentUser?.uid || officer.uid;
@@ -1222,6 +1228,10 @@ export async function markParticipantPrinted(
     handleFirestoreError(error, OperationType.WRITE, `events/${eventId}/participants/${participant.barcodeKey}`);
   }
 
+  broadcastQueueChange(eventId, 'queue_printed', {
+    barcodeKey: participant.barcodeKey,
+    participantName: participant.name,
+  });
   return (await lookupParticipantByBarcode(eventId, participant.barcodeKey)) || participant;
 }
 
@@ -1282,7 +1292,12 @@ export async function requestParticipantPrintQueue(
         'forki_request_certificate_print',
         { p_barcode_key: participant.barcodeKey }
       );
-      return mapPrintQueueDoc(String(row.barcodeKey || participant.barcodeKey), row);
+      const item = mapPrintQueueDoc(String(row.barcodeKey || participant.barcodeKey), row);
+      broadcastQueueChange(eventId, 'queue_added', {
+        barcodeKey: participant.barcodeKey,
+        participantName: participant.name,
+      });
+      return item;
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (/could not find the function|does not exist|pgrst202/i.test(msg)) {
@@ -1356,7 +1371,12 @@ export async function requestParticipantPrintQueue(
   }
 
   const fresh = await getDoc(qRef);
-  return mapPrintQueueDoc(fresh.id, fresh.data() as Record<string, unknown>);
+  const item = mapPrintQueueDoc(fresh.id, fresh.data() as Record<string, unknown>);
+  broadcastQueueChange(eventId, 'queue_added', {
+    barcodeKey: participant.barcodeKey,
+    participantName: participant.name,
+  });
+  return item;
 }
 
 export function subscribeMyPrintTicket(
@@ -1403,16 +1423,23 @@ export function subscribeMyPrintTicket(
 export function subscribePrintQueueWaiting(
   eventId: string,
   onUpdate: (items: PrintQueueItem[]) => void,
-  onError?: (err: unknown) => void
+  onError?: (err: unknown) => void,
+  options?: { fastPolling?: boolean; onSync?: (syncedAt: Date) => void }
 ): Unsubscribe {
+  const fastPolling = options?.fastPolling ?? true;
   if (isSupabaseMode()) {
     let active = true;
+    let inFlight = false;
+    let timerId: number | null = null;
+
     const poll = async () => {
+      if (!active || inFlight) return;
       const token = getSupabaseSessionToken();
       if (!token) {
         if (active) onUpdate([]);
         return;
       }
+      inFlight = true;
       try {
         const rows = await callSupabaseRpc<Array<Record<string, unknown>>>(
           'forki_certificates_queue_list',
@@ -1420,17 +1447,56 @@ export function subscribePrintQueueWaiting(
         );
         if (!active) return;
         onUpdate((rows || []).map((r) => mapPrintQueueDoc(String(r.barcodeKey || ''), r)));
+        options?.onSync?.(new Date());
       } catch (err) {
         if (active) onError?.(err);
+      } finally {
+        inFlight = false;
       }
     };
-    void poll();
-    const timer = window.setInterval(() => {
+
+    const scheduleNext = () => {
+      if (!active) return;
+      if (timerId !== null) window.clearTimeout(timerId);
+      const isHidden = typeof document !== 'undefined' && document.hidden;
+      const delayMs = isHidden ? 8000 : fastPolling ? 2000 : 4000;
+      timerId = window.setTimeout(() => {
+        void poll().finally(scheduleNext);
+      }, delayMs);
+    };
+
+    const triggerImmediateSync = () => {
+      if (!active) return;
       void poll();
-    }, 4500);
+    };
+
+    const onVisibility = () => {
+      if (!document.hidden) triggerImmediateSync();
+    };
+
+    void poll().finally(scheduleNext);
+    const unsubBroadcast = subscribeQueueBroadcast(eventId, () => {
+      triggerImmediateSync();
+    });
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', triggerImmediateSync);
+      window.addEventListener('online', triggerImmediateSync);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+
     return () => {
       active = false;
-      window.clearInterval(timer);
+      if (timerId !== null) window.clearTimeout(timerId);
+      unsubBroadcast();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', triggerImmediateSync);
+        window.removeEventListener('online', triggerImmediateSync);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
     };
   }
   if (!db) return () => {};
@@ -1441,19 +1507,30 @@ export function subscribePrintQueueWaiting(
     where('status', '==', 'waiting'),
     limit(200)
   );
-  return onSnapshot(
+  const unsubSnapshot = onSnapshot(
     q,
     (snap) => {
       const list = snap.docs
         .map((d) => mapPrintQueueDoc(d.id, d.data() as Record<string, unknown>))
         .sort((a, b) => (a.requestedAtDate?.getTime() || 0) - (b.requestedAtDate?.getTime() || 0));
       onUpdate(list);
+      options?.onSync?.(new Date());
     },
     (error) => {
       if (onError) onError(error);
       else handleFirestoreError(error, OperationType.LIST, path);
     }
   );
+  // Instant optimistic signal when another tab on the same browser updates the queue
+  const unsubBroadcast = subscribeQueueBroadcast(eventId, (msg) => {
+    if (msg.kind === 'queue_removed' || msg.kind === 'queue_printed') {
+      options?.onSync?.(new Date());
+    }
+  });
+  return () => {
+    unsubSnapshot();
+    unsubBroadcast();
+  };
 }
 
 export async function removePrintQueueTicket(
@@ -1466,6 +1543,7 @@ export async function removePrintQueueTicket(
       p_token: token,
       p_barcode_key: barcodeKey,
     });
+    broadcastQueueChange(eventId, 'queue_removed', { barcodeKey });
     return;
   }
   const batch = writeBatch(db);
@@ -1477,6 +1555,7 @@ export async function removePrintQueueTicket(
   });
   try {
     await batch.commit();
+    broadcastQueueChange(eventId, 'queue_removed', { barcodeKey });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `events/${eventId}/printQueue/${barcodeKey}`);
   }
@@ -1518,6 +1597,7 @@ export async function resetParticipantPrintStatus(
 
   try {
     await batch.commit();
+    broadcastQueueChange(eventId, 'queue_refresh', { barcodeKey: participant.barcodeKey });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `events/${eventId}/participants/${participant.barcodeKey}`);
   }

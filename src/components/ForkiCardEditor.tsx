@@ -54,6 +54,12 @@ interface ForkiCardEditorProps {
   frontTemplateUrl?: string | null;
   backTemplateUrl?: string | null;
   onStatusMessage?: (msg: string) => void;
+  onAuditEvent?: (evt: {
+    action: 'member_create' | 'member_import';
+    targetLabel: string;
+    targetId: string;
+    summary: string;
+  }) => void;
 }
 
 const DEFAULT_DRAFT: ForkiMemberInput = {
@@ -103,6 +109,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
   frontTemplateUrl,
   backTemplateUrl,
   onStatusMessage,
+  onAuditEvent,
 }) => {
   const [draft, setDraft] = useState<ForkiMemberInput>(DEFAULT_DRAFT);
   const [lookupInput, setLookupInput] = useState('');
@@ -217,6 +224,12 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
         saved.memberKey,
         draft.photoDataUrl ? draft.photoDataUrl : draft.removePhoto ? null : undefined
       );
+      onAuditEvent?.({
+        action: 'member_create',
+        targetLabel: saved.name,
+        targetId: saved.memberId,
+        summary: `Menyimpan kartu anggota ${saved.name} (${saved.memberId})`,
+      });
       setSuccessMsg(
         `Kartu anggota ${saved.name} (${saved.memberId}) berhasil disimpan ke database FORKI JEPARA.`
       );
@@ -275,6 +288,12 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
       setImportProgress({ done, total });
     });
     const msg = `Impor selesai: ${res.imported.toLocaleString('id-ID')} atlet disimpan ke database FORKI JEPARA (${res.skipped} dilewati).`;
+    onAuditEvent?.({
+      action: 'member_import',
+      targetLabel: 'Impor Massal Anggota',
+      targetId: `${res.imported} data`,
+      summary: msg,
+    });
     setSuccessMsg(msg);
     onStatusMessage?.(msg);
   };
