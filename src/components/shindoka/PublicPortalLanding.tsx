@@ -9,11 +9,10 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileX2,
   Loader2,
   Maximize2,
-  RotateCcw,
   Search,
-  SearchX,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -287,10 +286,18 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
     }
   };
 
+  const isPortalNotFoundView = pageView === 'portal' && Boolean(notFoundInfo);
+
   return (
-    <div className="min-h-dvh w-full overflow-x-hidden bg-white text-neutral-950">
+    <div
+      className={`min-h-dvh w-full overflow-x-hidden text-neutral-950 ${
+        isPortalNotFoundView ? 'bg-[#F8F8F6]' : 'bg-white'
+      }`}
+    >
       <div
-        className={`flex flex-col bg-white ${minHeightPx ? '' : 'min-h-dvh'}`}
+        className={`flex flex-col ${isPortalNotFoundView ? 'bg-[#F8F8F6]' : 'bg-white'} ${
+          minHeightPx ? '' : 'min-h-dvh'
+        }`}
         style={
           zoom > 1
             ? { zoom, minHeight: minHeightPx ? `${minHeightPx}px` : undefined }
@@ -311,6 +318,8 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
               setPageView('umum');
               setLoginError(null);
               setSearchError(null);
+              setNotFoundInfo(null);
+              setNameMatches([]);
             }}
             className="flex min-w-0 items-center gap-2.5 text-left"
           >
@@ -351,11 +360,13 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
                 setPageView('umum');
                 setLoginError(null);
                 setSearchError(null);
+                setNotFoundInfo(null);
+                setNameMatches([]);
               }}
               className="inline-flex h-9 items-center gap-1.5 rounded-md border border-neutral-200 bg-white px-3.5 text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-400 hover:text-neutral-950 whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              Kembali
+              {isPortalNotFoundView ? 'Laman Umum' : 'Kembali'}
             </button>
           )}
         </div>
@@ -482,6 +493,76 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
                 </form>
               )}
             </section>
+          </div>
+        ) : isPortalNotFoundView && notFoundInfo ? (
+          <div
+            className={`mx-auto w-full px-4 py-6 ${
+              forceMobile ? '' : 'max-w-3xl sm:px-6 sm:py-9'
+            }`}
+          >
+            <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-red-200 bg-red-50/75 px-5 py-3.5">
+                <div className="flex items-center gap-2">
+                  <FileX2 className="h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+                  <span className="text-xs font-bold tracking-wide text-red-900">
+                    NAMA TIDAK TERDAFTAR
+                  </span>
+                </div>
+                <span className="max-w-[200px] truncate font-mono text-[11px] font-medium text-red-900">
+                  {notFoundInfo.name}
+                </span>
+              </div>
+
+              <div className={`space-y-4 p-4 ${forceMobile ? '' : 'sm:p-6'}`}>
+                <div
+                  className={`overflow-hidden rounded-xl border border-neutral-200 bg-neutral-100 p-2 ${
+                    forceMobile ? '' : 'sm:p-3'
+                  }`}
+                >
+                  <div
+                    className={`flex flex-col items-center justify-center rounded-lg bg-white px-5 py-12 text-center shadow-xs ${
+                      forceMobile ? '' : 'sm:px-8 sm:py-16'
+                    }`}
+                  >
+                    <div className="flex h-12 w-12 items-center justify-center rounded-full border border-red-200 bg-red-50 text-red-700">
+                      <FileX2 className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                    <h1 className="mt-4 font-[family-name:var(--font-display)] text-lg font-bold tracking-[-0.02em] text-neutral-950">
+                      Sertifikat Tidak Ditemukan
+                    </h1>
+                    <p className="mx-auto mt-2 max-w-sm text-xs leading-relaxed text-neutral-600">
+                      Nama{' '}
+                      <span className="font-semibold text-neutral-900">
+                        &ldquo;{notFoundInfo.name}&rdquo;
+                      </span>
+                      {notFoundInfo.filter ? ` (${notFoundInfo.filter})` : ''} belum terdaftar pada
+                      basis data resmi SHINDOKA.
+                    </p>
+                    <p className="mx-auto mt-1.5 max-w-sm text-[11px] leading-relaxed text-neutral-500">
+                      Periksa kembali ejaan nama lengkap atau cari menggunakan Nomor Ijazah.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotFoundInfo(null);
+                      setSearchError(null);
+                    }}
+                    className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-[#0F1114] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#23272D]"
+                  >
+                    <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                    Kembali &amp; Cek Sertifikat Lain
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <p className="mt-4 text-center text-xs text-neutral-500">
+              Dokumen elektronik diverifikasi melalui basis data resmi SHINDOKA Indonesia.
+            </p>
           </div>
         ) : pageView === 'portal' ? (
           <div
@@ -676,54 +757,6 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
                   >
                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
                     <span>{searchError}</span>
-                  </div>
-                )}
-
-                {notFoundInfo && (
-                  <div className="rounded-lg border border-neutral-200 bg-neutral-50/70 p-4 text-center">
-                    <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-700">
-                      <SearchX className="h-4 w-4" aria-hidden="true" />
-                    </div>
-                    <p className="mt-2.5 text-sm font-semibold text-neutral-950">
-                      Sertifikat atas nama &ldquo;{notFoundInfo.name}&rdquo; tidak ditemukan
-                    </p>
-                    <p className="mt-1 text-xs leading-relaxed text-neutral-500">
-                      {notFoundInfo.filter
-                        ? `Tidak ada data yang cocok pada filter (${notFoundInfo.filter}). Coba kosongkan kolom filter atau periksa ejaan nama.`
-                        : 'Periksa kembali ejaan nama lengkap atau coba cari menggunakan Nomor Ijazah.'}
-                    </p>
-                    <div
-                      className={`mt-3.5 flex flex-col gap-2 ${
-                        forceMobile ? '' : 'sm:flex-row sm:justify-center'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNotFoundInfo(null);
-                          setNamaInput('');
-                          setPengcabInput('');
-                          setWilayahInput('');
-                        }}
-                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-neutral-950 px-4 text-xs font-medium text-white transition-colors hover:bg-neutral-800 whitespace-nowrap"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                        Cari Ulang
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void stopCamera();
-                          setNotFoundInfo(null);
-                          setSearchError(null);
-                          setPageView('umum');
-                        }}
-                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md border border-neutral-200 bg-white px-4 text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-400 hover:text-neutral-950 whitespace-nowrap"
-                      >
-                        <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                        Kembali
-                      </button>
-                    </div>
                   </div>
                 )}
 
