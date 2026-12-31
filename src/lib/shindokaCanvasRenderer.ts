@@ -11,7 +11,22 @@ import {
   normalizeQrKey,
   sanitizePdfFilenameBase,
 } from './shindokaNormalizer';
-import { DEFAULT_SHINDOKA_TEMPLATE_URL } from './shindokaPreset';
+import {
+  DEFAULT_SHINDOKA_TEMPLATE_URL,
+  SHINDOKA_DEFAULT_FONT_FAMILY,
+} from './shindokaPreset';
+
+async function waitForWebFontsReady(): Promise<void> {
+  if (typeof document === 'undefined' || !('fonts' in document)) return;
+  try {
+    await Promise.race([
+      document.fonts.ready,
+      new Promise<void>((resolve) => window.setTimeout(resolve, 750)),
+    ]);
+  } catch {
+    // ignore web font loading wait failure
+  }
+}
 
 const imageCache = new Map<string, Promise<HTMLImageElement | null>>();
 
@@ -161,6 +176,7 @@ function drawFittedText(
     align: 'left' | 'center' | 'right';
     fontSizePx: number;
     fontWeight: string;
+    fontFamily?: string;
     color: string;
     autoShrink: boolean;
     baseline?: CanvasTextBaseline;
@@ -172,7 +188,7 @@ function drawFittedText(
   ctx.save();
   let currentSize = Math.max(8, options.fontSizePx);
   const minSize = Math.max(8, currentSize * 0.48);
-  const fontFamily = '"IBM Plex Sans", "Archivo", Arial, sans-serif';
+  const fontFamily = options.fontFamily?.trim() || SHINDOKA_DEFAULT_FONT_FAMILY;
 
   ctx.font = `${options.fontWeight} ${currentSize}px ${fontFamily}`;
   if (options.autoShrink && options.maxWidthPx > 0) {
@@ -207,6 +223,7 @@ export async function renderShindokaIjazahCanvas(
   const tplUrl = options.templateSrc || DEFAULT_SHINDOKA_TEMPLATE_URL;
 
   const tplImg = await loadImageSafe(tplUrl, !tplUrl.startsWith('/'));
+  await waitForWebFontsReady();
   const baseW = tplImg?.naturalWidth || 1414;
   const baseH = tplImg?.naturalHeight || 2000;
 
@@ -231,21 +248,23 @@ export async function renderShindokaIjazahCanvas(
 
   // 1. PAS FOTO (centerX, centerY, width % W, height % H, cover/contain)
   const pf = layout.pas_foto;
-  const pfW = (pf.width / 100) * W;
-  const pfH = (pf.height / 100) * H;
-  const pfX = (pf.centerX / 100) * W - pfW / 2;
-  const pfY = (pf.centerY / 100) * H - pfH / 2;
+  if (pf.visible !== false) {
+    const pfW = (pf.width / 100) * W;
+    const pfH = (pf.height / 100) * H;
+    const pfX = (pf.centerX / 100) * W - pfW / 2;
+    const pfY = (pf.centerY / 100) * H - pfH / 2;
 
-  const thumbUrl = getGoogleDrivePhotoThumbnailUrl(participant.fotoDriveUrl, 800);
-  if (thumbUrl) {
-    const photoImg = await loadImageSafe(thumbUrl, true);
-    if (photoImg) {
-      drawImageCoverOrContain(ctx, photoImg, pfX, pfY, pfW, pfH, pf.fit);
+    const thumbUrl = getGoogleDrivePhotoThumbnailUrl(participant.fotoDriveUrl, 800);
+    if (thumbUrl) {
+      const photoImg = await loadImageSafe(thumbUrl, true);
+      if (photoImg) {
+        drawImageCoverOrContain(ctx, photoImg, pfX, pfY, pfW, pfH, pf.fit);
+      } else {
+        drawPhotoFallbackPlaceholder(ctx, pfX, pfY, pfW, pfH, participant.nama);
+      }
     } else {
       drawPhotoFallbackPlaceholder(ctx, pfX, pfY, pfW, pfH, participant.nama);
     }
-  } else {
-    drawPhotoFallbackPlaceholder(ctx, pfX, pfY, pfW, pfH, participant.nama);
   }
 
   // 2. NOMOR IJAZAH
@@ -265,151 +284,172 @@ export async function renderShindokaIjazahCanvas(
       align: noCfg.align,
       fontSizePx: (noCfg.fontSizePct / 100) * H,
       fontWeight: noCfg.fontWeight,
+      fontFamily: noCfg.fontFamily,
       color: noCfg.color,
       autoShrink: true,
     });
   }
 
   // 3. NAMA
-  drawFittedText(ctx, participant.nama, {
-    x: (layout.nama.x / 100) * W,
-    y: (layout.nama.y / 100) * H,
-    maxWidthPx: (layout.nama.maxWidth / 100) * W,
-    align: layout.nama.align,
-    fontSizePx: (layout.nama.fontSizePct / 100) * H,
-    fontWeight: layout.nama.fontWeight,
-    color: layout.nama.color,
-    autoShrink: layout.nama.autoShrink,
-  });
+  if (layout.nama.visible !== false) {
+    drawFittedText(ctx, participant.nama, {
+      x: (layout.nama.x / 100) * W,
+      y: (layout.nama.y / 100) * H,
+      maxWidthPx: (layout.nama.maxWidth / 100) * W,
+      align: layout.nama.align,
+      fontSizePx: (layout.nama.fontSizePct / 100) * H,
+      fontWeight: layout.nama.fontWeight,
+      fontFamily: layout.nama.fontFamily,
+      color: layout.nama.color,
+      autoShrink: layout.nama.autoShrink,
+    });
+  }
 
   // 4. TEMPAT TANGGAL LAHIR
-  drawFittedText(ctx, participant.ttl, {
-    x: (layout.ttl.x / 100) * W,
-    y: (layout.ttl.y / 100) * H,
-    maxWidthPx: (layout.ttl.maxWidth / 100) * W,
-    align: layout.ttl.align,
-    fontSizePx: (layout.ttl.fontSizePct / 100) * H,
-    fontWeight: layout.ttl.fontWeight,
-    color: layout.ttl.color,
-    autoShrink: layout.ttl.autoShrink,
-  });
+  if (layout.ttl.visible !== false) {
+    drawFittedText(ctx, participant.ttl, {
+      x: (layout.ttl.x / 100) * W,
+      y: (layout.ttl.y / 100) * H,
+      maxWidthPx: (layout.ttl.maxWidth / 100) * W,
+      align: layout.ttl.align,
+      fontSizePx: (layout.ttl.fontSizePct / 100) * H,
+      fontWeight: layout.ttl.fontWeight,
+      fontFamily: layout.ttl.fontFamily,
+      color: layout.ttl.color,
+      autoShrink: layout.ttl.autoShrink,
+    });
+  }
 
   // 5. PENGCAB
-  drawFittedText(ctx, participant.pengcab, {
-    x: (layout.pengcab.x / 100) * W,
-    y: (layout.pengcab.y / 100) * H,
-    maxWidthPx: (layout.pengcab.maxWidth / 100) * W,
-    align: layout.pengcab.align,
-    fontSizePx: (layout.pengcab.fontSizePct / 100) * H,
-    fontWeight: layout.pengcab.fontWeight,
-    color: layout.pengcab.color,
-    autoShrink: layout.pengcab.autoShrink,
-  });
+  if (layout.pengcab.visible !== false) {
+    drawFittedText(ctx, participant.pengcab, {
+      x: (layout.pengcab.x / 100) * W,
+      y: (layout.pengcab.y / 100) * H,
+      maxWidthPx: (layout.pengcab.maxWidth / 100) * W,
+      align: layout.pengcab.align,
+      fontSizePx: (layout.pengcab.fontSizePct / 100) * H,
+      fontWeight: layout.pengcab.fontWeight,
+      fontFamily: layout.pengcab.fontFamily,
+      color: layout.pengcab.color,
+      autoShrink: layout.pengcab.autoShrink,
+    });
+  }
 
   // 6. UJIAN INFO (dengan mask box putih/custom)
   const ujian = layout.ujian_info;
-  const ujianBoxX = (ujian.x / 100) * W;
-  const ujianBoxY = (ujian.y / 100) * H;
-  const ujianBoxW = (ujian.width / 100) * W;
-  const ujianBoxH = (ujian.height / 100) * H;
-  const ujianText = formatTemplateText(ujian.template, participant);
+  if (ujian.visible !== false) {
+    const ujianBoxX = (ujian.x / 100) * W;
+    const ujianBoxY = (ujian.y / 100) * H;
+    const ujianBoxW = (ujian.width / 100) * W;
+    const ujianBoxH = (ujian.height / 100) * H;
+    const ujianText = formatTemplateText(ujian.template, participant);
 
-  ctx.save();
-  ctx.globalAlpha = Math.max(0, Math.min(1, ujian.maskOpacity));
-  ctx.fillStyle = ujian.maskBg || '#FFFFFF';
-  ctx.fillRect(ujianBoxX, ujianBoxY - ujianBoxH / 2, ujianBoxW, ujianBoxH);
-  ctx.restore();
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, ujian.maskOpacity));
+    ctx.fillStyle = ujian.maskBg || '#FFFFFF';
+    ctx.fillRect(ujianBoxX, ujianBoxY - ujianBoxH / 2, ujianBoxW, ujianBoxH);
+    ctx.restore();
 
-  const ujianAnchorX =
-    ujian.align === 'center'
-      ? ujianBoxX + ujianBoxW / 2
-      : ujian.align === 'right'
-        ? ujianBoxX + ujianBoxW
-        : ujianBoxX + Math.max(2, W * 0.002);
+    const ujianAnchorX =
+      ujian.align === 'center'
+        ? ujianBoxX + ujianBoxW / 2
+        : ujian.align === 'right'
+          ? ujianBoxX + ujianBoxW
+          : ujianBoxX + Math.max(2, W * 0.002);
 
-  drawFittedText(ctx, ujianText, {
-    x: ujianAnchorX,
-    y: ujianBoxY,
-    maxWidthPx: Math.max(20, ujianBoxW - W * 0.004),
-    align: ujian.align,
-    fontSizePx: (ujian.fontSizePct / 100) * H,
-    fontWeight: ujian.fontWeight,
-    color: ujian.color,
-    autoShrink: true,
-  });
+    drawFittedText(ctx, ujianText, {
+      x: ujianAnchorX,
+      y: ujianBoxY,
+      maxWidthPx: Math.max(20, ujianBoxW - W * 0.004),
+      align: ujian.align,
+      fontSizePx: (ujian.fontSizePct / 100) * H,
+      fontWeight: ujian.fontWeight,
+      fontFamily: ujian.fontFamily,
+      color: ujian.color,
+      autoShrink: true,
+    });
+  }
 
   // 7. TINGKAT SABUK
-  drawFittedText(ctx, participant.tingkatSabuk, {
-    x: (layout.tingkat_sabuk.x / 100) * W,
-    y: (layout.tingkat_sabuk.y / 100) * H,
-    maxWidthPx: (layout.tingkat_sabuk.maxWidth / 100) * W,
-    align: layout.tingkat_sabuk.align,
-    fontSizePx: (layout.tingkat_sabuk.fontSizePct / 100) * H,
-    fontWeight: layout.tingkat_sabuk.fontWeight,
-    color: layout.tingkat_sabuk.color,
-    autoShrink: layout.tingkat_sabuk.autoShrink,
-  });
+  if (layout.tingkat_sabuk.visible !== false) {
+    drawFittedText(ctx, participant.tingkatSabuk, {
+      x: (layout.tingkat_sabuk.x / 100) * W,
+      y: (layout.tingkat_sabuk.y / 100) * H,
+      maxWidthPx: (layout.tingkat_sabuk.maxWidth / 100) * W,
+      align: layout.tingkat_sabuk.align,
+      fontSizePx: (layout.tingkat_sabuk.fontSizePct / 100) * H,
+      fontWeight: layout.tingkat_sabuk.fontWeight,
+      fontFamily: layout.tingkat_sabuk.fontFamily,
+      color: layout.tingkat_sabuk.color,
+      autoShrink: layout.tingkat_sabuk.autoShrink,
+    });
+  }
 
   // 8. TANGGAL TERBIT (dengan mask box)
   const terbit = layout.tanggal_terbit;
-  const terbitBoxX = (terbit.x / 100) * W;
-  const terbitBoxY = (terbit.y / 100) * H;
-  const terbitBoxW = (terbit.width / 100) * W;
-  const terbitBoxH = (terbit.height / 100) * H;
-  const terbitText = formatTemplateText(terbit.template, participant);
+  if (terbit.visible !== false) {
+    const terbitBoxX = (terbit.x / 100) * W;
+    const terbitBoxY = (terbit.y / 100) * H;
+    const terbitBoxW = (terbit.width / 100) * W;
+    const terbitBoxH = (terbit.height / 100) * H;
+    const terbitText = formatTemplateText(terbit.template, participant);
 
-  ctx.save();
-  ctx.globalAlpha = Math.max(0, Math.min(1, terbit.maskOpacity));
-  ctx.fillStyle = terbit.maskBg || '#FFFFFF';
-  ctx.fillRect(terbitBoxX, terbitBoxY - terbitBoxH / 2, terbitBoxW, terbitBoxH);
-  ctx.restore();
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, terbit.maskOpacity));
+    ctx.fillStyle = terbit.maskBg || '#FFFFFF';
+    ctx.fillRect(terbitBoxX, terbitBoxY - terbitBoxH / 2, terbitBoxW, terbitBoxH);
+    ctx.restore();
 
-  const terbitAnchorX =
-    terbit.align === 'center'
-      ? terbitBoxX + terbitBoxW / 2
-      : terbit.align === 'right'
-        ? terbitBoxX + terbitBoxW
-        : terbitBoxX + Math.max(2, W * 0.002);
+    const terbitAnchorX =
+      terbit.align === 'center'
+        ? terbitBoxX + terbitBoxW / 2
+        : terbit.align === 'right'
+          ? terbitBoxX + terbitBoxW
+          : terbitBoxX + Math.max(2, W * 0.002);
 
-  drawFittedText(ctx, terbitText, {
-    x: terbitAnchorX,
-    y: terbitBoxY,
-    maxWidthPx: Math.max(20, terbitBoxW - W * 0.004),
-    align: terbit.align,
-    fontSizePx: (terbit.fontSizePct / 100) * H,
-    fontWeight: terbit.fontWeight,
-    color: terbit.color,
-    autoShrink: true,
-  });
+    drawFittedText(ctx, terbitText, {
+      x: terbitAnchorX,
+      y: terbitBoxY,
+      maxWidthPx: Math.max(20, terbitBoxW - W * 0.004),
+      align: terbit.align,
+      fontSizePx: (terbit.fontSizePct / 100) * H,
+      fontWeight: terbit.fontWeight,
+      fontFamily: terbit.fontFamily,
+      color: terbit.color,
+      autoShrink: true,
+    });
+  }
 
   // 9. QR CODE VERIFIKASI
   const qrCfg = layout.qr_code;
-  const qrKey = normalizeQrKey(participant.qrKey || participant.nomorIjazah || participant.id);
-  const qrUrl = buildVerificationUrl(verifyBaseUrl, qrKey);
-  const qrOuterSize = (qrCfg.width / 100) * W;
-  const qrX = (qrCfg.centerX / 100) * W - qrOuterSize / 2;
-  const qrY = (qrCfg.centerY / 100) * H - qrOuterSize / 2;
-  const pad = Math.max(0, qrCfg.paddingPx * scale);
-  const innerSize = Math.max(24, Math.round(qrOuterSize - pad * 2));
+  if (qrCfg.visible !== false) {
+    const qrKey = normalizeQrKey(participant.qrKey || participant.nomorIjazah || participant.id);
+    const qrUrl = buildVerificationUrl(verifyBaseUrl, qrKey);
+    const qrOuterSize = (qrCfg.width / 100) * W;
+    const qrX = (qrCfg.centerX / 100) * W - qrOuterSize / 2;
+    const qrY = (qrCfg.centerY / 100) * H - qrOuterSize / 2;
+    const pad = Math.max(0, qrCfg.paddingPx * scale);
+    const innerSize = Math.max(24, Math.round(qrOuterSize - pad * 2));
 
-  const qrCanvas = document.createElement('canvas');
-  await QRCode.toCanvas(qrCanvas, qrUrl, {
-    width: innerSize,
-    margin: 0,
-    errorCorrectionLevel: qrCfg.errorCorrectionLevel || 'M',
-    color: {
-      dark: '#111111',
-      light: qrCfg.bg || '#FFFFFF',
-    },
-  });
+    const qrCanvas = document.createElement('canvas');
+    await QRCode.toCanvas(qrCanvas, qrUrl, {
+      width: innerSize,
+      margin: 0,
+      errorCorrectionLevel: qrCfg.errorCorrectionLevel || 'M',
+      color: {
+        dark: '#111111',
+        light: qrCfg.bg || '#FFFFFF',
+      },
+    });
 
-  ctx.save();
-  drawRoundedRectPath(ctx, qrX, qrY, qrOuterSize, qrOuterSize, qrCfg.borderRadiusPx * scale);
-  ctx.fillStyle = qrCfg.bg || '#FFFFFF';
-  ctx.fill();
-  ctx.clip();
-  ctx.drawImage(qrCanvas, qrX + pad, qrY + pad, innerSize, innerSize);
-  ctx.restore();
+    ctx.save();
+    drawRoundedRectPath(ctx, qrX, qrY, qrOuterSize, qrOuterSize, qrCfg.borderRadiusPx * scale);
+    ctx.fillStyle = qrCfg.bg || '#FFFFFF';
+    ctx.fill();
+    ctx.clip();
+    ctx.drawImage(qrCanvas, qrX + pad, qrY + pad, innerSize, innerSize);
+    ctx.restore();
+  }
 
   return canvas;
 }

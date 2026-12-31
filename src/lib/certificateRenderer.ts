@@ -460,7 +460,9 @@ export async function renderCertificateToCanvas(
   };
 
   if (isDefaultIjazahSheet) {
-    const fields = buildIjazahFieldData(participant, config);
+    const examCityOverride = (participant as Participant & { examCityOverride?: string })
+      .examCityOverride;
+    const fields = buildIjazahFieldData(participant, config, { examCity: examCityOverride });
 
     const erasePrintedInkPreserveWatermark = (
       xPct: number,
@@ -635,7 +637,9 @@ export async function renderCertificateToCanvas(
   ctx.textBaseline = 'middle';
 
   if (drawDynamicParticipantText) {
-    const ijazahFields = buildIjazahFieldData(participant, config);
+    const examCityOverride = (participant as Participant & { examCityOverride?: string })
+      .examCityOverride;
+    const ijazahFields = buildIjazahFieldData(participant, config, { examCity: examCityOverride });
     const certNumStyle = fieldStyles.certificateNumber;
     const nameStyle = fieldStyles.name;
     const ttlStyle = fieldStyles.ttl;

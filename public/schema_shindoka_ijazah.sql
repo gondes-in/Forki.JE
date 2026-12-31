@@ -46,33 +46,34 @@ CREATE TRIGGER trg_ijazah_updated_at
 
 ALTER TABLE public.ijazah ENABLE ROW LEVEL SECURITY;
 
--- Siapa saja (halaman verifikasi publik ?no=...) dapat membaca data ijazah
+-- Akses langsung ke public.ijazah dibatasi untuk pengguna terautentikasi;
+-- halaman verifikasi publik (?no=...) disarankan memakai RPC forki_lookup_ijazah_by_code & forki_lookup_ijazah_by_name dari SKRIP_DATABASE_SUPABASE_SHINDOKA.txt
 DROP POLICY IF EXISTS "ijazah_public_select" ON public.ijazah;
 CREATE POLICY "ijazah_public_select"
   ON public.ijazah
   FOR SELECT
-  TO anon, authenticated
-  USING (true);
+  TO authenticated
+  USING (auth.uid() IS NOT NULL);
 
--- Hanya Admin yang login via Supabase Auth (email & password) yang boleh menulis/mengubah
+-- Hanya Admin yang login via Supabase Auth (atau RPC admin terverifikasi) yang boleh menulis/mengubah
 DROP POLICY IF EXISTS "ijazah_admin_insert" ON public.ijazah;
 CREATE POLICY "ijazah_admin_insert"
   ON public.ijazah
   FOR INSERT
   TO authenticated
-  WITH CHECK (true);
+  WITH CHECK (auth.uid() IS NOT NULL);
 
 DROP POLICY IF EXISTS "ijazah_admin_update" ON public.ijazah;
 CREATE POLICY "ijazah_admin_update"
   ON public.ijazah
   FOR UPDATE
   TO authenticated
-  USING (true)
-  WITH CHECK (true);
+  USING (auth.uid() IS NOT NULL)
+  WITH CHECK (auth.uid() IS NOT NULL);
 
 DROP POLICY IF EXISTS "ijazah_admin_delete" ON public.ijazah;
 CREATE POLICY "ijazah_admin_delete"
   ON public.ijazah
   FOR DELETE
   TO authenticated
-  USING (true);
+  USING (auth.uid() IS NOT NULL);

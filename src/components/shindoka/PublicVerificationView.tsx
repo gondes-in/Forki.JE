@@ -11,7 +11,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import type { CertificateConfig, Participant, TemplateAssetId } from '../../types';
-import type { ShindokaParticipant } from '../../types/shindoka';
+import type { ShindokaLayoutConfig, ShindokaParticipant } from '../../types/shindoka';
 import {
   type CertificateOrientation,
   DEFAULT_CERT_CONFIG,
@@ -24,7 +24,22 @@ import {
   loadTemplateAsset,
   recordParticipantDownload,
 } from '../../lib/firestoreService';
-import { fetchIjazahByQrKey } from '../../lib/shindokaSupabase';
+import {
+  downloadSingleIjazahPdf,
+  renderShindokaIjazahCanvas,
+} from '../../lib/shindokaCanvasRenderer';
+import {
+  cloneDefaultShindokaLayout,
+  loadShindokaLayout,
+  loadTemplateDataUrl,
+  loadVerifyBaseUrl,
+  mergeWithDefaultLayout,
+} from '../../lib/shindokaPreset';
+import {
+  fetchIjazahByQrKey,
+  loadIjazahLayoutFromCloud,
+  loadIjazahTemplateFromCloud,
+} from '../../lib/shindokaSupabase';
 import { getGoogleDrivePdfOpenUrl, normalizeQrKey } from '../../lib/shindokaNormalizer';
 import { usePhoneViewportMetrics } from '../../lib/phoneLayout';
 import { ShindokaLogo } from './ShindokaLogo';
@@ -107,6 +122,11 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
   const [loading, setLoading] = useState(true);
   const [record, setRecord] = useState<ShindokaParticipant | null>(null);
   const [certConfig, setCertConfig] = useState<CertificateConfig>(DEFAULT_CERT_CONFIG);
+  const [ijazahLayout, setIjazahLayout] = useState<ShindokaLayoutConfig>(() =>
+    cloneDefaultShindokaLayout()
+  );
+  const [ijazahTemplateSrc, setIjazahTemplateSrc] = useState<string | null>(null);
+  const [verifyBaseUrl, setVerifyBaseUrl] = useState<string>(() => loadVerifyBaseUrl());
   const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
   const [previewOrientation, setPreviewOrientation] =
     useState<CertificateOrientation>('portrait');
@@ -134,10 +154,24 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
         loadTemplateAsset(DEFAULT_PUBLIC_EVENT_ID, 'signature1').catch(() => null),
         loadTemplateAsset(DEFAULT_PUBLIC_EVENT_ID, 'signature2').catch(() => null),
       ]),
+      Promise.all([
+        loadIjazahLayoutFromCloud().catch(() => null),
+        loadIjazahTemplateFromCloud().catch(() => null),
+        loadTemplateDataUrl().catch(() => null),
+      ]),
     ])
-      .then(([data, [settings, bg, bgBack, logo, sig1, sig2]]) => {
+      .then(([data, [settings, bg, bgBack, logo, sig1, sig2], [cloudLayout, cloudTpl, localTpl]]) => {
         if (cancelled) return;
         setRecord(data);
+
+        const localIjazahLayout = loadShindokaLayout();
+        const mergedIjazahLayout = cloudLayout?.layout
+          ? mergeWithDefaultLayout(cloudLayout.layout)
+          : localIjazahLayout;
+        setIjazahLayout(mergedIjazahLayout);
+        setIjazahTemplateSrc(cloudTpl || localTpl || null);
+        setVerifyBaseUrl(cloudLayout?.verifyBaseUrl || loadVerifyBaseUrl());
+
         const localSettings = readLocalCertSettings(DEFAULT_PUBLIC_EVENT_ID);
         const resolvedBg = bg ?? readLocalTemplateAsset(DEFAULT_PUBLIC_EVENT_ID, 'templateBg');
         const resolvedBgBack =
@@ -178,8 +212,10 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
     [record]
   );
 
+  const isShindokaRecord = Boolean(record && record.id.startsWith('shindoka_'));
+
   useEffect(() => {
-    if (!certParticipant) {
+    if (!record || !certParticipant) {
       setPreviewDataUrl(null);
       return;
     }
@@ -187,6 +223,21 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
     setIsRendering(true);
     void (async () => {
       try {
+        if (isShindokaRecord) {
+          const canvas = await renderShindokaIjazahCanvas({
+            participant: record,
+            layout: ijazahLayout,
+            templateSrc: ijazahTemplateSrc,
+            verifyBaseUrl,
+            scale: 0.72,
+          });
+          if (!cancelled) {
+            setPreviewOrientation(canvas.width >= canvas.height ? 'landscape' : 'portrait');
+            setPreviewDataUrl(canvas.toDataURL('image/jpeg', 0.92));
+          }
+          return;
+        }
+
         const [orientation, url] = await Promise.all([
           resolveCertificateOrientation(certConfig),
           generateCertificateDataUrl(certConfig, certParticipant),
@@ -207,16 +258,34 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [certParticipant, certConfig]);
+  }, [
+    record,
+    certParticipant,
+    certConfig,
+    isShindokaRecord,
+    ijazahLayout,
+    ijazahTemplateSrc,
+    verifyBaseUrl,
+  ]);
 
   const handleDownloadPdf = async () => {
-    if (!certParticipant) return;
+    if (!record || !certParticipant) return;
     setIsDownloading(true);
     setErrorMsg(null);
     setNoticeMsg(null);
     try {
-      await downloadCertificatePdf(certConfig, certParticipant);
-      await recordParticipantDownload(DEFAULT_PUBLIC_EVENT_ID, certParticipant).catch(() => null);
+      if (isShindokaRecord) {
+        await downloadSingleIjazahPdf({
+          participant: record,
+          layout: ijazahLayout,
+          templateSrc: ijazahTemplateSrc,
+          verifyBaseUrl,
+          scale: 1,
+        });
+      } else {
+        await downloadCertificatePdf(certConfig, certParticipant);
+        await recordParticipantDownload(DEFAULT_PUBLIC_EVENT_ID, certParticipant).catch(() => null);
+      }
       setNoticeMsg('Sertifikat PDF berhasil diunduh ke perangkat Anda.');
     } catch {
       setErrorMsg('Gagal mengunduh PDF. Pastikan koneksi internet stabil dan coba lagi.');

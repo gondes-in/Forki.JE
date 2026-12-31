@@ -108,6 +108,7 @@ test('mapRawRowsToParticipants handles optional Drive links and preserves extra 
 
 test('DEFAULT_SHINDOKA_LAYOUT matches calibrated SHINDOKA template coordinates', () => {
   assert.deepEqual(DEFAULT_SHINDOKA_LAYOUT.pas_foto, {
+    visible: true,
     centerX: 50.3,
     centerY: 42.6,
     width: 13.7,

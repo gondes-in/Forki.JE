@@ -103,6 +103,7 @@ import { FirebaseDatabasePanel } from '../FirebaseDatabasePanel';
 import { AdminAccountsPanel } from '../AdminAccountsPanel';
 import { ConfirmModal } from '../ConfirmModal';
 import { BarcodeCardModal, PrintableCardsSheet } from '../BarcodeCardModal';
+import { usePhoneViewportMetrics } from '../../lib/phoneLayout';
 import { ShindokaLogo } from './ShindokaLogo';
 import { ParticipantDataTable } from './ParticipantDataTable';
 import { VisualLayoutEditor } from './VisualLayoutEditor';
@@ -126,7 +127,9 @@ interface ShindokaAdminWorkspaceProps {
   ijazahParticipants: ShindokaParticipant[];
   activePreviewIjazah: ShindokaParticipant;
   onReplaceIjazahParticipants: (rows: ShindokaParticipant[], info: string) => void;
-  onUpdateIjazahParticipant: (id: string, patch: Partial<ShindokaParticipant>) => void;
+  onAddIjazahParticipant?: (row: ShindokaParticipant) => void | Promise<void>;
+  onUpdateIjazahParticipant: (id: string, patch: Partial<ShindokaParticipant>) => void | Promise<void>;
+  onDeleteIjazahParticipant?: (row: ShindokaParticipant) => void | Promise<void>;
   onToggleSelectIjazah: (id: string) => void;
   onToggleSelectFilteredIjazah: (ids: string[], selectAll: boolean) => void;
   onSelectPreviewIjazahId: (id: string) => void;
@@ -135,6 +138,11 @@ interface ShindokaAdminWorkspaceProps {
   syncingIjazahSupabase: boolean;
   ijazahLayout: ShindokaLayoutConfig;
   onChangeIjazahLayout: (next: ShindokaLayoutConfig) => void;
+  onSaveIjazahLayoutCloud?: () => Promise<void>;
+  ijazahLayoutCloudNotice?: {
+    type: 'idle' | 'saving' | 'saved' | 'local' | 'error';
+    text?: string;
+  };
   ijazahTemplateSrc: string | null;
   onUploadIjazahTemplate: (file: File) => Promise<void>;
   onResetIjazahTemplate: () => Promise<void>;
@@ -154,7 +162,9 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
   ijazahParticipants,
   activePreviewIjazah,
   onReplaceIjazahParticipants,
+  onAddIjazahParticipant,
   onUpdateIjazahParticipant,
+  onDeleteIjazahParticipant,
   onToggleSelectIjazah,
   onToggleSelectFilteredIjazah,
   onSelectPreviewIjazahId,
@@ -163,6 +173,8 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
   syncingIjazahSupabase,
   ijazahLayout,
   onChangeIjazahLayout,
+  onSaveIjazahLayoutCloud,
+  ijazahLayoutCloudNotice,
   ijazahTemplateSrc,
   onUploadIjazahTemplate,
   onResetIjazahTemplate,
@@ -170,6 +182,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
   onChangeVerifyBaseUrl,
 }) => {
   const [activeTab, setActiveTab] = useState<ShindokaUnifiedTab>('ijazah-data');
+  const { forceMobile, zoom, minHeightPx } = usePhoneViewportMetrics();
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1280
   );
@@ -203,9 +216,9 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
     };
   }, []);
 
-  const isCompactLayout = viewportWidth < 768;
-  const isTouchDevice = isCoarsePointer || viewportWidth < 1024;
-  const isDesktopWide = viewportWidth >= 1024 && !isCoarsePointer;
+  const isCompactLayout = forceMobile || viewportWidth < 768;
+  const isTouchDevice = forceMobile || isCoarsePointer || viewportWidth < 1024;
+  const isDesktopWide = !forceMobile && viewportWidth >= 1024 && !isCoarsePointer;
   const canHoverSidebar = !isTouchDevice && viewportWidth >= 1024;
   const effectivePinned = sidebarPinned && isDesktopWide;
 
@@ -669,7 +682,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
       ],
     },
     {
-      title: 'Sertifikat & Meja Panitia',
+      title: 'Meja Panitia (Cetak Langsung)',
       items: [
         {
           id: 'queue',
@@ -681,13 +694,13 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
         { id: 'participants', label: 'Data Sertifikat', icon: <Award className="h-4 w-4" /> },
         {
           id: 'template',
-          label: 'Template Sertifikat',
+          label: 'Template Sertifikat Acara',
           icon: <Palette className="h-4 w-4" />,
         },
       ],
     },
     {
-      title: 'Generator Ijazah SHINDOKA',
+      title: 'Generator Ijazah SHINDOKA (Berfoto & QR)',
       items: [
         {
           id: 'ijazah-data',
@@ -713,13 +726,13 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
     members: 'Kelola daftar anggota SHINDOKA, filter perguruan, serta pencetakan KTA.',
     'member-input': 'Tambah atau ubah biodata anggota dan sesuaikan tampilan kartu KTA.',
     'template-member': 'Atur gambar latar Kartu KTA tampak depan & belakang serta pemetaan kolom otomatis.',
-    'ijazah-data': 'Unggah file Excel/CSV multi-sheet, normalisasi nomor ijazah, dan sinkronkan ke Supabase.',
-    'ijazah-editor': 'Atur posisi pas foto, teks biodata, masker tanggal, dan QR Code pada ijazah SHINDOKA.',
-    'ijazah-drive': 'Render PDF beresolusi penuh, unduh arsip ZIP, dan unggah massal ke Google Drive.',
-    queue: 'Pantau antrian permohonan cetak sertifikat dari peserta secara langsung.',
-    scan: 'Pindai QR atau cari nama peserta untuk verifikasi dan cetak cepat.',
-    participants: 'Kelola basis data peserta sertifikat beserta ekspor Excel/CSV dan PDF.',
-    template: 'Pilih tema Ijazah/Sertifikat, atur posisi teks & QR Code, logo, tanda tangan, serta gambar depan & belakang.',
+    'ijazah-data': 'Kelola peserta Ijazah Resmi SHINDOKA: unggah Excel/CSV multi-sheet, tambah/edit manual, dan sinkronkan ke Supabase.',
+    'ijazah-editor': 'Atur posisi pas foto, teks biodata, jenis font, masker tanggal, dan QR Code Ijazah Resmi SHINDOKA (terhubung ke unduhan PDF verifikasi QR).',
+    'ijazah-drive': 'Render PDF Ijazah Resmi SHINDOKA beresolusi penuh, unduh arsip ZIP, dan unggah massal ke Google Drive.',
+    queue: 'Pantau antrian permohonan cetak langsung di lokasi acara oleh meja panitia.',
+    scan: 'Pindai QR atau cari nama peserta untuk verifikasi dan cetak cepat di meja panitia.',
+    participants: 'Kelola data sertifikat meja panitia beserta ekspor Excel/CSV dan pencetakan langsung.',
+    template: 'Atur tema Sertifikat Acara / Piagam Meja Panitia (tanpa pas foto) beserta logo, tanda tangan, dan tata letaknya.',
     'admin-accounts': 'Tambah akun admin baru, atur status aktif/nonaktif, dan ganti password akun Anda.',
     officers: 'Atur akun panitia, QR portal, dan impor peserta dari berkas CSV/Excel.',
     settings: 'Konfigurasi koneksi database, akun admin, dan pengaturan utama portal.',
@@ -746,7 +759,14 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
 
   return (
     <div className="min-h-dvh bg-[#F8FAFC] text-slate-900">
-      <div className="no-print flex min-h-dvh flex-col">
+      <div
+        className={`no-print flex flex-col ${minHeightPx ? '' : 'min-h-dvh'}`}
+        style={
+          zoom > 1
+            ? { zoom, minHeight: minHeightPx ? `${minHeightPx}px` : undefined }
+            : undefined
+        }
+      >
         {/* Top Bar Admin — 3-zona profesional adaptif semua ukuran layar */}
         <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur-sm">
           <div
@@ -1182,7 +1202,21 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                 <ParticipantDataTable
                   participants={ijazahParticipants}
                   onReplaceParticipants={onReplaceIjazahParticipants}
+                  onAddParticipant={onAddIjazahParticipant}
                   onUpdateParticipant={onUpdateIjazahParticipant}
+                  onDeleteParticipant={
+                    onDeleteIjazahParticipant
+                      ? (row) =>
+                          setConfirmState({
+                            isOpen: true,
+                            title: 'Hapus Peserta Ijazah',
+                            description: `Hapus data ijazah "${row.nama}" (${row.nomorIjazah || row.qrKey})?`,
+                            confirmLabel: 'Hapus',
+                            tone: 'danger',
+                            onConfirm: () => onDeleteIjazahParticipant(row),
+                          })
+                      : undefined
+                  }
                   onToggleSelect={onToggleSelectIjazah}
                   onToggleSelectFiltered={onToggleSelectFilteredIjazah}
                   onSyncToSupabase={onSyncIjazahSupabase}
@@ -1209,6 +1243,8 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                   verifyBaseUrl={verifyBaseUrl}
                   onChangeVerifyBaseUrl={onChangeVerifyBaseUrl}
                   previewParticipant={activePreviewIjazah}
+                  onSaveLayoutCloud={onSaveIjazahLayoutCloud}
+                  cloudSyncNotice={ijazahLayoutCloudNotice}
                 />
               )}
 

@@ -2,6 +2,7 @@ export type TextAlignMode = 'left' | 'center' | 'right';
 export type FontWeightMode = '400' | '500' | '600' | '700' | '800';
 
 export interface PasFotoElementConfig {
+  visible?: boolean;
   centerX: number;
   centerY: number;
   width: number;
@@ -17,21 +18,25 @@ export interface NomorIjazahElementConfig {
   align: TextAlignMode;
   fontSizePct: number;
   fontWeight: FontWeightMode;
+  fontFamily?: string;
   color: string;
 }
 
 export interface AutoShrinkTextElementConfig {
+  visible?: boolean;
   x: number;
   y: number;
   maxWidth: number;
   align: TextAlignMode;
   fontSizePct: number;
   fontWeight: FontWeightMode;
+  fontFamily?: string;
   color: string;
   autoShrink: boolean;
 }
 
 export interface MaskedTemplateElementConfig {
+  visible?: boolean;
   x: number;
   y: number;
   width: number;
@@ -41,11 +46,13 @@ export interface MaskedTemplateElementConfig {
   align: TextAlignMode;
   fontSizePct: number;
   fontWeight: FontWeightMode;
+  fontFamily?: string;
   color: string;
   template: string;
 }
 
 export interface QrCodeElementConfig {
+  visible?: boolean;
   centerX: number;
   centerY: number;
   width: number;

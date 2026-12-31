@@ -189,6 +189,68 @@ export function resolveFolderIdFromInput(folderInput: string): string | null {
   return extractGoogleDriveFileId(folderInput);
 }
 
+export class DriveAuthExpiredError extends Error {
+  readonly code = 'DRIVE_AUTH_EXPIRED';
+  constructor(message = 'Token Google Drive kedaluwarsa. Silakan hubungkan ulang Google Drive.') {
+    super(message);
+    this.name = 'DriveAuthExpiredError';
+  }
+}
+
+export function isDriveAuthExpiredError(err: unknown): boolean {
+  return (
+    err instanceof DriveAuthExpiredError ||
+    (typeof err === 'object' &&
+      err !== null &&
+      'code' in err &&
+      (err as { code?: unknown }).code === 'DRIVE_AUTH_EXPIRED')
+  );
+}
+
+function isTransientDriveStatus(status: number, errText: string): boolean {
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+    return true;
+  }
+  if (status === 403 && /rateLimitExceeded|userRateLimitExceeded|backendError/i.test(errText)) {
+    return true;
+  }
+  return false;
+}
+
+async function fetchWithDriveRetry(
+  url: string,
+  initFactory: () => RequestInit,
+  maxRetries = 2
+): Promise<Response> {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const res = await fetch(url, initFactory());
+      if (res.status === 401) {
+        disconnectShindokaGoogleDrive();
+        throw new DriveAuthExpiredError();
+      }
+      if (res.ok || attempt === maxRetries) {
+        return res;
+      }
+      const peekText = await res.clone().text().catch(() => '');
+      if (!isTransientDriveStatus(res.status, peekText)) {
+        return res;
+      }
+    } catch (err) {
+      if (isDriveAuthExpiredError(err) || attempt === maxRetries) {
+        throw err;
+      }
+      lastError = err;
+    }
+    const backoffMs = 550 * Math.pow(2, attempt);
+    await new Promise((resolve) => window.setTimeout(resolve, backoffMs));
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Gagal menghubungi Google Drive. Periksa koneksi internet Anda.');
+}
+
 /**
  * Mengunggah satu PDF ke Google Drive folder tujuan, lalu mengatur izin pembacaan publik ("anyone: reader").
  */
@@ -208,28 +270,24 @@ export async function uploadPdfToDriveAndSharePublic(params: {
     metadata.parents = [folderId];
   }
 
-  const { body, contentType } = buildMultipartRelatedPayload({
-    metadata,
-    blob: pdfBlob,
-    mimeType: 'application/pdf',
-  });
-
-  const uploadRes = await fetch(
+  const uploadRes = await fetchWithDriveRetry(
     'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink&supportsAllDrives=true',
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': contentType,
-      },
-      body,
+    () => {
+      const { body, contentType } = buildMultipartRelatedPayload({
+        metadata,
+        blob: pdfBlob,
+        mimeType: 'application/pdf',
+      });
+      return {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': contentType,
+        },
+        body,
+      };
     }
   );
-
-  if (uploadRes.status === 401) {
-    disconnectShindokaGoogleDrive();
-    throw new Error('Token Google Drive kedaluwarsa. Silakan hubungkan ulang Google Drive.');
-  }
 
   if (!uploadRes.ok) {
     let errText = `Upload Drive gagal (${uploadRes.status}).`;
@@ -249,9 +307,9 @@ export async function uploadPdfToDriveAndSharePublic(params: {
   };
 
   // Set izin publik: siapa saja yang memiliki tautan dapat melihat/mengunduh PDF ijazah
-  const permRes = await fetch(
+  const permRes = await fetchWithDriveRetry(
     `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(uploaded.id)}/permissions?supportsAllDrives=true`,
-    {
+    () => ({
       method: 'POST',
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -261,7 +319,7 @@ export async function uploadPdfToDriveAndSharePublic(params: {
         role: 'reader',
         type: 'anyone',
       }),
-    }
+    })
   );
 
   if (!permRes.ok) {

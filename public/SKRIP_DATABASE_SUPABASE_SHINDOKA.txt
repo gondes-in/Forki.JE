@@ -62,17 +62,17 @@ CREATE TRIGGER trg_ijazah_updated_at
 
 ALTER TABLE public.ijazah ENABLE ROW LEVEL SECURITY;
 
--- Berikan izin akses tabel eksplisit agar PostgREST/Supabase baru tidak menolak dengan error 42501
-GRANT SELECT ON public.ijazah TO anon, authenticated;
-GRANT INSERT, UPDATE, DELETE ON public.ijazah TO authenticated;
+-- Berikan izin tabel hanya untuk sesi terautentikasi; akses publik memakai RPC terparameter (forki_lookup_ijazah_by_code / forki_lookup_ijazah_by_name)
+REVOKE SELECT ON public.ijazah FROM anon;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.ijazah TO authenticated;
 
--- Siapa saja (halaman verifikasi publik ?no=...) dapat membaca data ijazah
+-- Pembacaan langsung tabel public.ijazah hanya diizinkan untuk user Supabase Auth; pengunjung umum memakai RPC pencarian
 DROP POLICY IF EXISTS "ijazah_public_select" ON public.ijazah;
 CREATE POLICY "ijazah_public_select"
   ON public.ijazah
   FOR SELECT
-  TO anon, authenticated
-  USING (true);
+  TO authenticated
+  USING (auth.uid() IS NOT NULL);
 
 -- Hanya Admin yang login via RPC (forki_ijazah_upsert_batch) atau Supabase Auth milik pemilik proyek yang boleh menulis/mengubah.
 -- Pengunjung publik (anon) hanya bisa membaca (SELECT).
@@ -1890,6 +1890,155 @@ END;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.forki_ijazah_upsert_batch(TEXT, JSONB) TO anon, authenticated;
+
+-- -----------------------------------------------------------------------------
+-- 9. RPC TATA LETAK IJAZAH SHINDOKA, PENCARIAN PUBLIK TERPROTEKSI, LIST & HAPUS ADMIN
+-- -----------------------------------------------------------------------------
+
+CREATE OR REPLACE FUNCTION public.forki_get_ijazah_layout()
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_val JSONB;
+BEGIN
+  SELECT value
+  INTO v_val
+  FROM public.forki_settings
+  WHERE key = 'shindoka_ijazah_layout';
+  RETURN v_val;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.forki_save_ijazah_layout(
+  p_token TEXT,
+  p_payload JSONB
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+BEGIN
+  PERFORM public._forki_require_admin(p_token);
+  INSERT INTO public.forki_settings (key, value, updated_at)
+  VALUES ('shindoka_ijazah_layout', coalesce(p_payload, '{}'::jsonb), NOW())
+  ON CONFLICT (key) DO UPDATE
+  SET value = EXCLUDED.value,
+      updated_at = NOW();
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.forki_lookup_ijazah_by_code(p_code TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_raw TEXT := trim(coalesce(p_code, ''));
+  v_key TEXT := public._forki_normalize_key(v_raw);
+  v_row public.ijazah;
+BEGIN
+  IF v_raw = '' AND v_key = '' THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT *
+  INTO v_row
+  FROM public.ijazah
+  WHERE qr_key = v_key
+     OR (v_raw <> '' AND lower(trim(nomor_ijazah)) = lower(v_raw))
+  LIMIT 1;
+
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  RETURN to_jsonb(v_row);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.forki_lookup_ijazah_by_name(
+  p_name TEXT,
+  p_pengcab TEXT DEFAULT ''
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_name TEXT := trim(coalesce(p_name, ''));
+  v_pengcab TEXT := trim(coalesce(p_pengcab, ''));
+  v_rows JSONB;
+BEGIN
+  IF char_length(v_name) < 3 THEN
+    RETURN '[]'::jsonb;
+  END IF;
+
+  SELECT coalesce(jsonb_agg(to_jsonb(sub)), '[]'::jsonb)
+  INTO v_rows
+  FROM (
+    SELECT *
+    FROM public.ijazah
+    WHERE strpos(lower(nama), lower(v_name)) > 0
+      AND (v_pengcab = '' OR strpos(lower(pengcab), lower(v_pengcab)) > 0)
+    ORDER BY updated_at DESC
+    LIMIT 25
+  ) sub;
+
+  RETURN v_rows;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.forki_ijazah_list_all(p_token TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_rows JSONB;
+BEGIN
+  PERFORM public._forki_require_admin(p_token);
+
+  SELECT coalesce(jsonb_agg(to_jsonb(sub)), '[]'::jsonb)
+  INTO v_rows
+  FROM (
+    SELECT *
+    FROM public.ijazah
+    ORDER BY updated_at DESC
+    LIMIT 2000
+  ) sub;
+
+  RETURN v_rows;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.forki_ijazah_delete_row(
+  p_token TEXT,
+  p_qr_key TEXT
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+BEGIN
+  PERFORM public._forki_require_admin(p_token);
+  DELETE FROM public.ijazah
+  WHERE qr_key = public._forki_normalize_key(p_qr_key);
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.forki_get_ijazah_layout() TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.forki_save_ijazah_layout(TEXT, JSONB) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.forki_lookup_ijazah_by_code(TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.forki_lookup_ijazah_by_name(TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.forki_ijazah_list_all(TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.forki_ijazah_delete_row(TEXT, TEXT) TO anon, authenticated;
 
 -- Segarkan cache skema Supabase agar fungsi RPC langsung terbaca oleh aplikasi
 NOTIFY pgrst, 'reload schema';

@@ -205,6 +205,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   const [previewPengcab, setPreviewPengcab] = useState('');
   const [previewRank, setPreviewRank] = useState('');
   const [previewTanggalUjian, setPreviewTanggalUjian] = useState('');
+  const [previewKotaUjian, setPreviewKotaUjian] = useState('');
   const [previewDikeluarkan, setPreviewDikeluarkan] = useState('');
   const [previewOrientation, setPreviewOrientation] = useState<CertificateOrientation>(() =>
     config.theme === 'ijazah' ? 'portrait' : 'landscape'
@@ -586,8 +587,9 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
       tanggalUjian: previewTanggalUjian.trim() || (baseSample as any).tanggalUjian || baseSample.eventName || PLACEHOLDER_PREVIEW.eventName,
       organizer: previewDikeluarkan.trim() || baseSample.organizer || (baseSample as any).dikeluarkan || PLACEHOLDER_PREVIEW.organizer,
       dikeluarkan: previewDikeluarkan.trim() || (baseSample as any).dikeluarkan || baseSample.organizer || PLACEHOLDER_PREVIEW.organizer,
+      examCityOverride: previewKotaUjian.trim() || undefined,
     }),
-    [baseSample, previewName, previewCertNumber, previewTtl, previewPengcab, previewRank, previewTanggalUjian, previewDikeluarkan]
+    [baseSample, previewName, previewCertNumber, previewTtl, previewPengcab, previewRank, previewTanggalUjian, previewKotaUjian, previewDikeluarkan]
   );
 
   useEffect(() => {
@@ -1723,7 +1725,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   Otomatis terisi dari menu <span className="font-semibold text-slate-700">Data Sertifikat</span> saat dicetak/diunduh. Isi di bawah untuk menguji tampilan di pratinjau.
                 </p>
               </div>
-              {(previewName || previewCertNumber || previewTtl || previewPengcab || previewRank || previewTanggalUjian || previewDikeluarkan) && (
+              {(previewName || previewCertNumber || previewTtl || previewPengcab || previewRank || previewTanggalUjian || previewKotaUjian || previewDikeluarkan) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1733,6 +1735,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                     setPreviewPengcab('');
                     setPreviewRank('');
                     setPreviewTanggalUjian('');
+                    setPreviewKotaUjian('');
                     setPreviewDikeluarkan('');
                   }}
                   className="shrink-0 text-[11px] font-semibold text-[#1E3A5F] hover:underline"
@@ -1814,7 +1817,19 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
                 />
               </div>
-              <div className="sm:col-span-2">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Kota Ujian (opsional)
+                </label>
+                <input
+                  type="text"
+                  value={previewKotaUjian}
+                  onChange={(e) => setPreviewKotaUjian(e.target.value)}
+                  placeholder="Otomatis dari Pengcab / Kota"
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none"
+                />
+              </div>
+              <div>
                 <label className="block text-xs font-medium text-slate-700">
                   Dikeluarkan di (Kota &amp; Tanggal Terbit)
                 </label>

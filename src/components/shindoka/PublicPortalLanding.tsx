@@ -6,6 +6,7 @@ import {
   ArrowRight,
   Camera,
   CameraOff,
+  CheckCircle2,
   Download,
   Eye,
   EyeOff,
@@ -287,15 +288,17 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
   };
 
   const isPortalNotFoundView = pageView === 'portal' && Boolean(notFoundInfo);
+  const isPortalMatchesView = pageView === 'portal' && nameMatches.length > 0;
+  const isPortalResultView = isPortalNotFoundView || isPortalMatchesView;
 
   return (
     <div
       className={`min-h-dvh w-full overflow-x-hidden text-neutral-950 ${
-        isPortalNotFoundView ? 'bg-[#F8F8F6]' : 'bg-white'
+        isPortalResultView ? 'bg-[#F8F8F6]' : 'bg-white'
       }`}
     >
       <div
-        className={`flex flex-col ${isPortalNotFoundView ? 'bg-[#F8F8F6]' : 'bg-white'} ${
+        className={`flex flex-col ${isPortalResultView ? 'bg-[#F8F8F6]' : 'bg-white'} ${
           minHeightPx ? '' : 'min-h-dvh'
         }`}
         style={
@@ -366,7 +369,7 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
               className="inline-flex h-9 items-center gap-1.5 rounded-md border border-neutral-200 bg-white px-3.5 text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-400 hover:text-neutral-950 whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              {isPortalNotFoundView ? 'Laman Umum' : 'Kembali'}
+              {isPortalResultView ? 'Laman Umum' : 'Kembali'}
             </button>
           )}
         </div>
@@ -554,6 +557,84 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
                     className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-[#0F1114] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#23272D]"
                   >
                     <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                    Kembali &amp; Cek Sertifikat Lain
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <p className="mt-4 text-center text-xs text-neutral-500">
+              Dokumen elektronik diverifikasi melalui basis data resmi SHINDOKA Indonesia.
+            </p>
+          </div>
+        ) : isPortalMatchesView ? (
+          <div
+            className={`mx-auto w-full px-4 py-6 ${
+              forceMobile ? '' : 'max-w-3xl sm:px-6 sm:py-9'
+            }`}
+          >
+            <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200 bg-emerald-50/75 px-5 py-3.5">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+                  <span className="text-xs font-bold tracking-wide text-emerald-900">
+                    DITEMUKAN {nameMatches.length} DATA IJAZAH
+                  </span>
+                </div>
+                <span className="max-w-[200px] truncate font-mono text-[11px] font-medium text-emerald-900">
+                  {namaInput.trim()}
+                </span>
+              </div>
+
+              <div className={`space-y-4 p-4 ${forceMobile ? '' : 'sm:p-6'}`}>
+                <p className="text-xs leading-relaxed text-neutral-600">
+                  Pilih peserta di bawah ini untuk membuka sertifikat ijazah lengkap beserta tombol unduh PDF.
+                </p>
+
+                <div
+                  className={`overflow-hidden rounded-xl border border-neutral-200 bg-neutral-100 p-2 ${
+                    forceMobile ? '' : 'sm:p-3'
+                  }`}
+                >
+                  <div className="max-h-[420px] divide-y divide-neutral-100 overflow-y-auto rounded-lg bg-white shadow-xs">
+                    {nameMatches.map((item) => (
+                      <button
+                        key={item.id || item.qrKey}
+                        type="button"
+                        onClick={() => onOpenVerifyByNo(item.nomorIjazah || item.qrKey)}
+                        className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-neutral-50"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-bold text-neutral-950">
+                            {item.nama}
+                          </p>
+                          <p className="mt-0.5 truncate font-mono text-[11px] font-semibold text-neutral-700">
+                            {item.nomorIjazah || item.qrKey}
+                          </p>
+                          <p className="mt-0.5 truncate text-xs text-neutral-500">
+                            {[item.tingkatSabuk, item.pengcab, item.dikeluarkan || item.alamat]
+                              .filter(Boolean)
+                              .join(' · ') || '-'}
+                          </p>
+                        </div>
+                        <span className="inline-flex h-8 shrink-0 items-center rounded-md bg-neutral-950 px-3 font-mono text-[11px] font-semibold text-white">
+                          Buka →
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNameMatches([]);
+                      setSearchError(null);
+                    }}
+                    className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50/70 px-4 text-xs font-semibold text-neutral-700 transition-colors hover:border-neutral-300 hover:bg-neutral-100 hover:text-neutral-950"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
                     Kembali &amp; Cek Sertifikat Lain
                   </button>
                 </div>
@@ -773,38 +854,6 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
                   Periksa Ijazah
                 </button>
               </form>
-
-              {nameMatches.length > 0 && (
-                <div className="mt-5 border-t border-neutral-200 pt-4">
-                  <p className="mb-2.5 text-xs font-semibold text-neutral-800 tabular-nums">
-                    Ditemukan {nameMatches.length} catatan ijazah
-                  </p>
-                  <div className="max-h-60 divide-y divide-neutral-100 overflow-y-auto rounded-md border border-neutral-200">
-                    {nameMatches.map((item) => (
-                      <button
-                        key={item.id || item.qrKey}
-                        type="button"
-                        onClick={() => onOpenVerifyByNo(item.nomorIjazah || item.qrKey)}
-                        className="flex w-full items-center justify-between gap-3 bg-white px-3.5 py-3 text-left hover:bg-neutral-50"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-neutral-950">
-                            {item.nama}
-                          </p>
-                          <p className="mt-0.5 truncate text-xs text-neutral-500">
-                            {[item.tingkatSabuk, item.pengcab, item.dikeluarkan || item.alamat]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </p>
-                        </div>
-                        <span className="shrink-0 font-mono text-xs font-semibold text-neutral-900">
-                          Buka →
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
           </div>
         ) : (

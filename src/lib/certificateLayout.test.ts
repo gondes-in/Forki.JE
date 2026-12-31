@@ -85,4 +85,54 @@ test('Ijazah helpers map participant biodata cleanly from Supabase & Excel certi
   assert.equal(fields.examCity, 'JEPARA');
   assert.equal(fields.rank, 'HIJAU Kyu / 6');
   assert.equal(fields.issuedAt, 'JEPARA, 8 Desember 2026');
+
+  const overriddenFields = buildIjazahFieldData(
+    {
+      barcode: '77 /071126-JPR/SHINDOKA-JTG/XII/26',
+      certificateNumber: '77 /071126-JPR/SHINDOKA-JTG/XII/26',
+      name: 'airin ramadhani',
+      ttl: 'Jepara, 12 Mei 2013',
+      institution: 'SHINDOKA JEPARA',
+      category: 'HIJAU',
+      award: 'Kyu 6',
+    },
+    {
+      eventName: 'Default Event',
+      cityAndDate: 'Jepara, 8 Desember 2026',
+    },
+    { examCity: 'SEMARANG' }
+  );
+  assert.equal(overriddenFields.examCity, 'SEMARANG');
 });
+
+test('mergeWithDefaultLayout preserves visible toggles and fontFamily defaults', async () => {
+  const { mergeWithDefaultLayout, SHINDOKA_DEFAULT_FONT_FAMILY } = await import('./shindokaPreset');
+  const merged = mergeWithDefaultLayout({
+    pas_foto: {
+      visible: false,
+      centerX: 50,
+      centerY: 42,
+      width: 14,
+      height: 13,
+      fit: 'cover',
+    },
+    nama: {
+      x: 40,
+      y: 58,
+      maxWidth: 48,
+      align: 'center',
+      fontSizePct: 2.2,
+      fontWeight: '700',
+      fontFamily: '"Noto Serif", Georgia, serif',
+      color: '#111111',
+      autoShrink: true,
+    },
+  });
+
+  assert.equal(merged.pas_foto.visible, false);
+  assert.equal(merged.nama.visible, true);
+  assert.equal(merged.nama.fontFamily, '"Noto Serif", Georgia, serif');
+  assert.equal(merged.ttl.fontFamily, SHINDOKA_DEFAULT_FONT_FAMILY);
+  assert.equal(merged.qr_code.visible, true);
+});
+

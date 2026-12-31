@@ -8,11 +8,15 @@ import {
   Eye,
   FileSpreadsheet,
   FolderOpen,
+  Plus,
   Search,
   Square,
+  Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import type { ShindokaParticipant } from '../../types/shindoka';
+import { formatTingkatSabuk, normalizeQrKey } from '../../lib/shindokaNormalizer';
 import {
   downloadSampleShindokaExcel,
   parseUploadedSpreadsheetFiles,
@@ -22,7 +26,9 @@ import { GoogleDriveTemplatePickerModal } from '../GoogleDriveTemplatePickerModa
 interface ParticipantDataTableProps {
   participants: ShindokaParticipant[];
   onReplaceParticipants: (rows: ShindokaParticipant[], sourceInfo: string) => void;
-  onUpdateParticipant: (id: string, patch: Partial<ShindokaParticipant>) => void;
+  onAddParticipant?: (participant: ShindokaParticipant) => void | Promise<void>;
+  onUpdateParticipant: (id: string, patch: Partial<ShindokaParticipant>) => void | Promise<void>;
+  onDeleteParticipant?: (participant: ShindokaParticipant) => void;
   onToggleSelect: (id: string) => void;
   onToggleSelectFiltered: (filteredIds: string[], selectAll: boolean) => void;
   onSyncToSupabase: (rowsToSync: ShindokaParticipant[]) => Promise<void>;
@@ -34,12 +40,48 @@ interface ParticipantDataTableProps {
   compactMode?: boolean;
 }
 
+interface ParticipantDraftForm {
+  id: string | null;
+  no: string;
+  nomorIjazah: string;
+  nama: string;
+  ttl: string;
+  alamat: string;
+  tanggalUjian: string;
+  pengcab: string;
+  sabuk: string;
+  kyu: string;
+  dikeluarkan: string;
+  padaTanggal: string;
+  fotoDriveUrl: string;
+  pdfDriveUrl: string;
+}
+
+const EMPTY_DRAFT: ParticipantDraftForm = {
+  id: null,
+  no: '',
+  nomorIjazah: '',
+  nama: '',
+  ttl: '',
+  alamat: '',
+  tanggalUjian: '',
+  pengcab: '',
+  sabuk: '',
+  kyu: '',
+  dikeluarkan: '',
+  padaTanggal: '',
+  fotoDriveUrl: '',
+  pdfDriveUrl: '',
+};
+
 const PAGE_SIZE = 25;
 
 export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
   participants,
   onReplaceParticipants,
+  onAddParticipant,
   onUpdateParticipant,
+  onDeleteParticipant,
   onToggleSelect,
   onToggleSelectFiltered,
   onSyncToSupabase,
@@ -54,9 +96,9 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
   const [pengcabFilter, setPengcabFilter] = useState('');
   const [sabukFilter, setSabukFilter] = useState('');
   const [page, setPage] = useState(1);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [draftFotoUrl, setDraftFotoUrl] = useState('');
-  const [draftPdfUrl, setDraftPdfUrl] = useState('');
+  const [formOpen, setFormOpen] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<ParticipantDraftForm>(EMPTY_DRAFT);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [driveImportOpen, setDriveImportOpen] = useState(false);
@@ -136,18 +178,99 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
     await processPickedFiles(Array.from(files));
   };
 
-  const openQuickEdit = (row: ShindokaParticipant) => {
-    setEditingId(row.id);
-    setDraftFotoUrl(row.fotoDriveUrl);
-    setDraftPdfUrl(row.pdfDriveUrl);
+  const openCreateModal = () => {
+    setFormError(null);
+    setDraft({
+      ...EMPTY_DRAFT,
+      no: String(participants.length + 1),
+    });
+    setFormOpen(true);
   };
 
-  const saveQuickEdit = (id: string) => {
-    onUpdateParticipant(id, {
-      fotoDriveUrl: draftFotoUrl.trim(),
-      pdfDriveUrl: draftPdfUrl.trim(),
+  const openEditModal = (row: ShindokaParticipant) => {
+    setFormError(null);
+    setDraft({
+      id: row.id,
+      no: row.no,
+      nomorIjazah: row.nomorIjazah,
+      nama: row.nama,
+      ttl: row.ttl,
+      alamat: row.alamat,
+      tanggalUjian: row.tanggalUjian,
+      pengcab: row.pengcab,
+      sabuk: row.sabuk,
+      kyu: row.kyu,
+      dikeluarkan: row.dikeluarkan,
+      padaTanggal: row.padaTanggal,
+      fotoDriveUrl: row.fotoDriveUrl,
+      pdfDriveUrl: row.pdfDriveUrl,
     });
-    setEditingId(null);
+    setFormOpen(true);
+  };
+
+  const handleSubmitForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanNama = draft.nama.trim();
+    const cleanNomor = draft.nomorIjazah.trim();
+    if (!cleanNama) {
+      setFormError('Nama Lengkap peserta wajib diisi.');
+      return;
+    }
+    if (!cleanNomor) {
+      setFormError('Nomor Ijazah wajib diisi agar QR Code dan verifikasi berjalan.');
+      return;
+    }
+
+    const cleanSabuk = draft.sabuk.trim();
+    const cleanKyu = draft.kyu.trim();
+    const tingkatSabuk = formatTingkatSabuk(cleanSabuk, cleanKyu);
+    const nextQrKey = normalizeQrKey(cleanNomor);
+
+    if (draft.id) {
+      void onUpdateParticipant(draft.id, {
+        no: draft.no.trim(),
+        nomorIjazah: cleanNomor,
+        qrKey: nextQrKey,
+        nama: cleanNama,
+        ttl: draft.ttl.trim(),
+        alamat: draft.alamat.trim(),
+        tanggalUjian: draft.tanggalUjian.trim(),
+        pengcab: draft.pengcab.trim(),
+        sabuk: cleanSabuk,
+        kyu: cleanKyu,
+        tingkatSabuk,
+        dikeluarkan: draft.dikeluarkan.trim(),
+        padaTanggal: draft.padaTanggal.trim(),
+        fotoDriveUrl: draft.fotoDriveUrl.trim(),
+        pdfDriveUrl: draft.pdfDriveUrl.trim(),
+      });
+      setFormOpen(false);
+      return;
+    }
+
+    const created: ShindokaParticipant = {
+      id: `shindoka_${nextQrKey}_${Date.now().toString(36)}`,
+      no: draft.no.trim() || String(participants.length + 1),
+      nomorIjazah: cleanNomor,
+      qrKey: nextQrKey,
+      nama: cleanNama,
+      ttl: draft.ttl.trim(),
+      alamat: draft.alamat.trim(),
+      tanggalUjian: draft.tanggalUjian.trim(),
+      pengcab: draft.pengcab.trim(),
+      sabuk: cleanSabuk,
+      kyu: cleanKyu,
+      tingkatSabuk,
+      dikeluarkan: draft.dikeluarkan.trim(),
+      padaTanggal: draft.padaTanggal.trim(),
+      fotoDriveUrl: draft.fotoDriveUrl.trim(),
+      pdfDriveUrl: draft.pdfDriveUrl.trim(),
+      extraColumns: {},
+      selected: false,
+    };
+    void onAddParticipant?.(created);
+    setFormOpen(false);
+    setPage(1);
   };
 
   return (
@@ -268,6 +391,16 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
           </div>
 
           <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
+            {onAddParticipant && (
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-900 bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap sm:h-10 sm:min-h-0"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Tambah Peserta
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void onLoadFromSupabase()}
@@ -347,131 +480,93 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
               Belum ada data peserta. Unggah file Excel (.xlsx/.xls) atau CSV untuk memulai.
             </div>
           ) : (
-            pageRows.map((row) => {
-              const isEditing = editingId === row.id;
-              return (
-                <div key={row.id} className="space-y-3 p-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-start gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => onToggleSelect(row.id)}
-                        aria-label={`Centang ${row.nama}`}
-                        className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white"
-                      >
-                        {row.selected ? (
-                          <CheckSquare className="h-4 w-4 text-red-800" />
-                        ) : (
-                          <Square className="h-4 w-4 text-slate-400" />
-                        )}
-                      </button>
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-slate-900">
-                          {row.nama}
-                        </p>
-                        <p className="mt-0.5 truncate font-mono text-[11px] font-semibold text-slate-700">
-                          {row.nomorIjazah || row.qrKey}
-                        </p>
-                        <p className="mt-0.5 text-xs text-slate-500">
-                          {[row.tingkatSabuk || row.sabuk, row.pengcab]
-                            .filter(Boolean)
-                            .join(' · ') || '-'}
-                        </p>
-                      </div>
-                    </div>
-                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-400">
-                      #{row.no}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-                    <span className={row.fotoDriveUrl ? 'font-medium text-emerald-800' : 'text-slate-400'}>
-                      Foto: {row.fotoDriveUrl ? 'Terpasang' : 'Kosong'}
-                    </span>
-                    <span aria-hidden="true" className="text-slate-300">·</span>
-                    <span className={row.pdfDriveUrl ? 'font-medium text-emerald-800' : 'text-slate-400'}>
-                      PDF:{' '}
-                      {row.pdfDriveUrl ? (
-                        <a
-                          href={row.pdfDriveUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="underline hover:text-emerald-950"
-                        >
-                          Terpasang
-                        </a>
+            pageRows.map((row) => (
+              <div key={row.id} className="space-y-3 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => onToggleSelect(row.id)}
+                      aria-label={`Centang ${row.nama}`}
+                      className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white"
+                    >
+                      {row.selected ? (
+                        <CheckSquare className="h-4 w-4 text-red-800" />
                       ) : (
-                        'Belum ada'
+                        <Square className="h-4 w-4 text-slate-400" />
                       )}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => (isEditing ? setEditingId(null) : openQuickEdit(row))}
-                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
-                    >
-                      <Edit3 className="h-3.5 w-3.5" />
-                      Link Drive
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onPreviewParticipant(row)}
-                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                      Preview
-                    </button>
-                  </div>
-
-                  {isEditing && (
-                    <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                      <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-slate-700">
-                          Link Foto Google Drive
-                        </label>
-                        <input
-                          type="url"
-                          value={draftFotoUrl}
-                          onChange={(e) => setDraftFotoUrl(e.target.value)}
-                          placeholder="https://drive.google.com/file/d/.../view"
-                          className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-950"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-slate-700">
-                          Link Sertifikat PDF Drive
-                        </label>
-                        <input
-                          type="url"
-                          value={draftPdfUrl}
-                          onChange={(e) => setDraftPdfUrl(e.target.value)}
-                          placeholder="https://drive.google.com/file/d/.../view"
-                          className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-950"
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setEditingId(null)}
-                          className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700"
-                        >
-                          Batal
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => saveQuickEdit(row.id)}
-                          className="min-h-[40px] rounded-lg bg-red-800 px-3 text-xs font-semibold text-white hover:bg-red-900"
-                        >
-                          Simpan Link
-                        </button>
-                      </div>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-slate-900">
+                        {row.nama}
+                      </p>
+                      <p className="mt-0.5 truncate font-mono text-[11px] font-semibold text-slate-700">
+                        {row.nomorIjazah || row.qrKey}
+                      </p>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {[row.tingkatSabuk || row.sabuk, row.pengcab]
+                          .filter(Boolean)
+                          .join(' · ') || '-'}
+                      </p>
                     </div>
+                  </div>
+                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-400">
+                    #{row.no}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                  <span className={row.fotoDriveUrl ? 'font-medium text-emerald-800' : 'text-slate-400'}>
+                    Foto: {row.fotoDriveUrl ? 'Terpasang' : 'Kosong'}
+                  </span>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  <span className={row.pdfDriveUrl ? 'font-medium text-emerald-800' : 'text-slate-400'}>
+                    PDF:{' '}
+                    {row.pdfDriveUrl ? (
+                      <a
+                        href={row.pdfDriveUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline hover:text-emerald-950"
+                      >
+                        Terpasang
+                      </a>
+                    ) : (
+                      'Belum ada'
+                    )}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openEditModal(row)}
+                    className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onPreviewParticipant(row)}
+                    className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    Preview
+                  </button>
+                  {onDeleteParticipant && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteParticipant(row)}
+                      aria-label={`Hapus ${row.nama}`}
+                      className="inline-flex min-h-[42px] w-11 shrink-0 items-center justify-center rounded-lg border border-red-200 bg-white text-red-700 hover:bg-red-50"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   )}
                 </div>
-              );
-            })
+              </div>
+            ))
           )}
         </div>
 
@@ -515,152 +610,107 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                   </td>
                 </tr>
               ) : (
-                pageRows.map((row) => {
-                  const isEditing = editingId === row.id;
-                  return (
-                    <React.Fragment key={row.id}>
-                      <tr className="hover:bg-slate-50/80">
-                        <td className="px-3 py-2.5 text-center">
+                pageRows.map((row) => (
+                  <tr key={row.id} className="hover:bg-slate-50/80">
+                    <td className="px-3 py-2.5 text-center">
+                      <button
+                        type="button"
+                        onClick={() => onToggleSelect(row.id)}
+                        aria-label={`Centang ${row.nama}`}
+                      >
+                        {row.selected ? (
+                          <CheckSquare className="h-4 w-4 text-red-800" />
+                        ) : (
+                          <Square className="h-4 w-4 text-slate-400" />
+                        )}
+                      </button>
+                    </td>
+                    <td className="px-3 py-2.5 font-mono tabular-nums text-slate-600">
+                      {row.no}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <div className="font-mono text-[11px] font-semibold text-slate-950">
+                        {row.nomorIjazah || '-'}
+                      </div>
+                      <div className="font-mono text-[10px] text-slate-500">
+                        {row.qrKey}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <div className="font-semibold text-slate-900">{row.nama}</div>
+                      <div className="text-[11px] text-slate-500">{row.ttl || '-'}</div>
+                    </td>
+                    <td className="px-3 py-2.5 text-slate-700">{row.pengcab || '-'}</td>
+                    <td className="px-3 py-2.5 font-semibold text-slate-900">
+                      {row.tingkatSabuk || row.sabuk || '-'}
+                    </td>
+                    <td className="px-3 py-2.5 text-[11px]">
+                      <div className="flex flex-col gap-0.5">
+                        <span
+                          className={
+                            row.fotoDriveUrl
+                              ? 'font-medium text-emerald-800'
+                              : 'text-slate-400'
+                          }
+                        >
+                          Foto: {row.fotoDriveUrl ? 'Terpasang' : 'Kosong'}
+                        </span>
+                        <span
+                          className={
+                            row.pdfDriveUrl
+                              ? 'font-medium text-emerald-800'
+                              : 'text-slate-400'
+                          }
+                        >
+                          PDF:{' '}
+                          {row.pdfDriveUrl ? (
+                            <a
+                              href={row.pdfDriveUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="underline hover:text-emerald-950"
+                            >
+                              Terpasang
+                            </a>
+                          ) : (
+                            'Belum ada'
+                          )}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="px-3 py-2.5 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(row)}
+                          className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                        >
+                          <Edit3 className="h-3 w-3" />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onPreviewParticipant(row)}
+                          className="inline-flex h-8 items-center gap-1 rounded-md bg-slate-900 px-3 text-[11px] font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
+                        >
+                          <Eye className="h-3 w-3" />
+                          Preview
+                        </button>
+                        {onDeleteParticipant && (
                           <button
                             type="button"
-                            onClick={() => onToggleSelect(row.id)}
-                            aria-label={`Centang ${row.nama}`}
+                            onClick={() => onDeleteParticipant(row)}
+                            aria-label={`Hapus ${row.nama}`}
+                            title="Hapus peserta"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-red-200 bg-white text-red-700 hover:bg-red-50"
                           >
-                            {row.selected ? (
-                              <CheckSquare className="h-4 w-4 text-red-800" />
-                            ) : (
-                              <Square className="h-4 w-4 text-slate-400" />
-                            )}
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
-                        </td>
-                        <td className="px-3 py-2.5 font-mono tabular-nums text-slate-600">
-                          {row.no}
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <div className="font-mono text-[11px] font-semibold text-slate-950">
-                            {row.nomorIjazah || '-'}
-                          </div>
-                          <div className="font-mono text-[10px] text-slate-500">
-                            {row.qrKey}
-                          </div>
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <div className="font-semibold text-slate-900">{row.nama}</div>
-                          <div className="text-[11px] text-slate-500">{row.ttl || '-'}</div>
-                        </td>
-                        <td className="px-3 py-2.5 text-slate-700">{row.pengcab || '-'}</td>
-                        <td className="px-3 py-2.5 font-semibold text-slate-900">
-                          {row.tingkatSabuk || row.sabuk || '-'}
-                        </td>
-                        <td className="px-3 py-2.5 text-[11px]">
-                          <div className="flex flex-col gap-0.5">
-                            <span
-                              className={
-                                row.fotoDriveUrl
-                                  ? 'font-medium text-emerald-800'
-                                  : 'text-slate-400'
-                              }
-                            >
-                              Foto: {row.fotoDriveUrl ? 'Terpasang' : 'Kosong'}
-                            </span>
-                            <span
-                              className={
-                                row.pdfDriveUrl
-                                  ? 'font-medium text-emerald-800'
-                                  : 'text-slate-400'
-                              }
-                            >
-                              PDF:{' '}
-                              {row.pdfDriveUrl ? (
-                                <a
-                                  href={row.pdfDriveUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="underline hover:text-emerald-950"
-                                >
-                                  Terpasang
-                                </a>
-                              ) : (
-                                'Belum ada'
-                              )}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="px-3 py-2.5 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                isEditing ? setEditingId(null) : openQuickEdit(row)
-                              }
-                              className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-                            >
-                              <Edit3 className="h-3 w-3" />
-                              Link
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onPreviewParticipant(row)}
-                              className="inline-flex h-8 items-center gap-1 rounded-md bg-slate-900 px-3 text-[11px] font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
-                            >
-                              <Eye className="h-3 w-3" />
-                              Preview
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-
-                      {isEditing && (
-                        <tr className="bg-slate-50/90">
-                          <td colSpan={8} className="px-4 py-3.5">
-                            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                              <div>
-                                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
-                                  Link Foto Google Drive (foto_drive_url)
-                                </label>
-                                <input
-                                  type="url"
-                                  value={draftFotoUrl}
-                                  onChange={(e) => setDraftFotoUrl(e.target.value)}
-                                  placeholder="https://drive.google.com/file/d/.../view"
-                                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-950 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
-                                />
-                              </div>
-                              <div>
-                                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
-                                  Link Sertifikat PDF Google Drive (pdf_drive_url)
-                                </label>
-                                <input
-                                  type="url"
-                                  value={draftPdfUrl}
-                                  onChange={(e) => setDraftPdfUrl(e.target.value)}
-                                  placeholder="https://drive.google.com/file/d/.../view"
-                                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-950 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
-                                />
-                              </div>
-                            </div>
-                            <div className="mt-3 flex justify-end gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setEditingId(null)}
-                                className="h-8 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                              >
-                                Batal
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => saveQuickEdit(row.id)}
-                                className="h-8 rounded-lg bg-red-800 px-3.5 text-xs font-semibold text-white hover:bg-red-900 whitespace-nowrap"
-                              >
-                                Simpan Link Baris
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      )}
-                    </React.Fragment>
-                  );
-                })
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))
               )}
             </tbody>
           </table>
@@ -693,6 +743,235 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
           </div>
         )}
       </div>
+      {formOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-xl sm:p-6">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 pb-3.5">
+              <div>
+                <h3 className="text-base font-bold text-slate-950">
+                  {draft.id ? 'Edit Data Peserta Ijazah' : 'Tambah Peserta Ijazah Manual'}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Perbarui biodata peserta dan tautan Google Drive foto/PDF untuk ijazah &amp; verifikasi QR.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFormOpen(false)}
+                aria-label="Tutup form peserta"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitForm} className="mt-4 space-y-3.5">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    No. Urut
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.no}
+                    onChange={(e) => setDraft((d) => ({ ...d, no: e.target.value }))}
+                    placeholder="1"
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-950"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    Nomor Ijazah <span className="text-red-700">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={draft.nomorIjazah}
+                    onChange={(e) => setDraft((d) => ({ ...d, nomorIjazah: e.target.value }))}
+                    placeholder="68 /071126-JPR/SHINDOKA-JTG/XII/26"
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-950"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    Nama Lengkap <span className="text-red-700">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={draft.nama}
+                    onChange={(e) => setDraft((d) => ({ ...d, nama: e.target.value }))}
+                    placeholder="MUHAMMAD RIZKY PRATAMA"
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    Tempat &amp; Tanggal Lahir
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.ttl}
+                    onChange={(e) => setDraft((d) => ({ ...d, ttl: e.target.value }))}
+                    placeholder="Jepara, 14 Mei 2010"
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-950"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    Pengcab / Perguruan
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.pengcab}
+                    onChange={(e) => setDraft((d) => ({ ...d, pengcab: e.target.value }))}
+                    placeholder="Kabupaten Jepara"
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    Alamat / Wilayah
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.alamat}
+                    onChange={(e) => setDraft((d) => ({ ...d, alamat: e.target.value }))}
+                    placeholder="Jl. Kartini No. 18, Jepara"
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-950"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    Sabuk
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.sabuk}
+                    onChange={(e) => setDraft((d) => ({ ...d, sabuk: e.target.value }))}
+                    placeholder="BIRU"
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    KYU / DAN
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.kyu}
+                    onChange={(e) => setDraft((d) => ({ ...d, kyu: e.target.value }))}
+                    placeholder="4"
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    Tanggal Ujian
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.tanggalUjian}
+                    onChange={(e) => setDraft((d) => ({ ...d, tanggalUjian: e.target.value }))}
+                    placeholder="20 Desember 2026"
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-950"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    Dikeluarkan di
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.dikeluarkan}
+                    onChange={(e) => setDraft((d) => ({ ...d, dikeluarkan: e.target.value }))}
+                    placeholder="Jepara"
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    Pada Tanggal
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.padaTanggal}
+                    onChange={(e) => setDraft((d) => ({ ...d, padaTanggal: e.target.value }))}
+                    placeholder="28 Desember 2026"
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-950"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    Link Foto Google Drive (opsional)
+                  </label>
+                  <input
+                    type="url"
+                    value={draft.fotoDriveUrl}
+                    onChange={(e) => setDraft((d) => ({ ...d, fotoDriveUrl: e.target.value }))}
+                    placeholder="https://drive.google.com/file/d/.../view"
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    Link PDF Google Drive (opsional)
+                  </label>
+                  <input
+                    type="url"
+                    value={draft.pdfDriveUrl}
+                    onChange={(e) => setDraft((d) => ({ ...d, pdfDriveUrl: e.target.value }))}
+                    placeholder="https://drive.google.com/file/d/.../view"
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-950"
+                  />
+                </div>
+              </div>
+
+              {formError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-900">
+                  {formError}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 border-t border-slate-200 pt-3.5">
+                <button
+                  type="button"
+                  onClick={() => setFormOpen(false)}
+                  className="h-9 rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="h-9 rounded-lg bg-red-800 px-4 text-xs font-semibold text-white hover:bg-red-900"
+                >
+                  {draft.id ? 'Simpan Perubahan' : 'Tambahkan Peserta'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {driveImportOpen && (
         <GoogleDriveTemplatePickerModal
           title="Ambil Spreadsheet / CSV Ijazah dari Google Drive"

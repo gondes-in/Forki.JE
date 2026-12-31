@@ -3,6 +3,58 @@ import type { ShindokaLayoutConfig } from '../types/shindoka';
 export const DEFAULT_SHINDOKA_TEMPLATE_URL =
   '/assets/aistudio/Ijazah_Karate_Shindoka_Jawa_Tengah_ed2b23cc.png';
 
+export const SHINDOKA_DEFAULT_FONT_FAMILY =
+  '"IBM Plex Sans", "Arimo", Arial, sans-serif';
+
+export interface ShindokaLayoutFontOption {
+  id: string;
+  label: string;
+  family: string;
+}
+
+export const SHINDOKA_LAYOUT_FONT_OPTIONS: ShindokaLayoutFontOption[] = [
+  {
+    id: 'ibm-plex-sans',
+    label: 'IBM Plex Sans (Bawaan SHINDOKA)',
+    family: '"IBM Plex Sans", "Arimo", Arial, sans-serif',
+  },
+  {
+    id: 'rockwell-slab',
+    label: 'Rockwell / Alfa Slab / Rokkitt (Tebal Resmi)',
+    family: '"Rockwell Extra Bold", "Alfa Slab One", "Rokkitt", Georgia, serif',
+  },
+  {
+    id: 'roboto-slab',
+    label: 'Roboto Slab (Serif Ijazah)',
+    family: '"Roboto Slab", "Noto Serif", Georgia, serif',
+  },
+  {
+    id: 'noto-serif',
+    label: 'Noto Serif (Klasik Formal)',
+    family: '"Noto Serif", Georgia, serif',
+  },
+  {
+    id: 'playfair',
+    label: 'Playfair Display (Elegan)',
+    family: '"Playfair Display", Georgia, serif',
+  },
+  {
+    id: 'calibri-carlito',
+    label: 'Calibri / Carlito (Sans Tegas)',
+    family: 'Calibri, "Carlito", "IBM Plex Sans", sans-serif',
+  },
+  {
+    id: 'arial-arimo',
+    label: 'Arial / Arimo (Sans Bersih)',
+    family: 'Arial, "Arimo", Helvetica, sans-serif',
+  },
+  {
+    id: 'jetbrains-mono',
+    label: 'JetBrains Mono (Nomor / Kode)',
+    family: '"JetBrains Mono", "IBM Plex Mono", monospace',
+  },
+];
+
 const STORAGE_LAYOUT_KEY = 'shindoka_layout_config_v2';
 const STORAGE_BASE_URL_KEY = 'shindoka_verify_base_url_v1';
 const STORAGE_DRIVE_FOLDER_KEY = 'shindoka_drive_folder_input_v1';
@@ -13,6 +65,7 @@ const IDB_TEMPLATE_KEY = 'active_template_dataurl';
 
 export const DEFAULT_SHINDOKA_LAYOUT: ShindokaLayoutConfig = {
   pas_foto: {
+    visible: true,
     centerX: 50.3,
     centerY: 42.6,
     width: 13.7,
@@ -27,39 +80,47 @@ export const DEFAULT_SHINDOKA_LAYOUT: ShindokaLayoutConfig = {
     align: 'center',
     fontSizePct: 1.15,
     fontWeight: '600',
+    fontFamily: SHINDOKA_DEFAULT_FONT_FAMILY,
     color: '#111111',
   },
   nama: {
+    visible: true,
     x: 39.2,
     y: 58.1,
     maxWidth: 48,
     align: 'left',
     fontSizePct: 2.0,
     fontWeight: '700',
+    fontFamily: SHINDOKA_DEFAULT_FONT_FAMILY,
     color: '#111111',
     autoShrink: true,
   },
   ttl: {
+    visible: true,
     x: 39.2,
     y: 61.2,
     maxWidth: 46,
     align: 'left',
     fontSizePct: 1.85,
     fontWeight: '500',
+    fontFamily: SHINDOKA_DEFAULT_FONT_FAMILY,
     color: '#111111',
     autoShrink: true,
   },
   pengcab: {
+    visible: true,
     x: 39.2,
     y: 64.4,
     maxWidth: 46,
     align: 'left',
     fontSizePct: 1.85,
     fontWeight: '600',
+    fontFamily: SHINDOKA_DEFAULT_FONT_FAMILY,
     color: '#111111',
     autoShrink: true,
   },
   ujian_info: {
+    visible: true,
     x: 45.3,
     y: 69.3,
     width: 41.0,
@@ -69,20 +130,24 @@ export const DEFAULT_SHINDOKA_LAYOUT: ShindokaLayoutConfig = {
     align: 'left',
     fontSizePct: 1.65,
     fontWeight: '700',
+    fontFamily: SHINDOKA_DEFAULT_FONT_FAMILY,
     color: '#111111',
     template: '{Tanggal Ujian} di {Dikeluarkan}',
   },
   tingkat_sabuk: {
+    visible: true,
     x: 46.5,
     y: 71.5,
     maxWidth: 38,
     align: 'left',
     fontSizePct: 1.8,
     fontWeight: '700',
+    fontFamily: SHINDOKA_DEFAULT_FONT_FAMILY,
     color: '#111111',
     autoShrink: true,
   },
   tanggal_terbit: {
+    visible: true,
     x: 43.0,
     y: 74.9,
     width: 43.0,
@@ -92,10 +157,12 @@ export const DEFAULT_SHINDOKA_LAYOUT: ShindokaLayoutConfig = {
     align: 'left',
     fontSizePct: 1.55,
     fontWeight: '700',
+    fontFamily: SHINDOKA_DEFAULT_FONT_FAMILY,
     color: '#111111',
     template: 'Dikeluarkan di {Dikeluarkan}, {Pada Tanggal}',
   },
   qr_code: {
+    visible: true,
     centerX: 52.4,
     centerY: 85.0,
     width: 11.5,

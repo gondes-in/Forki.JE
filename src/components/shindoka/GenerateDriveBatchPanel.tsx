@@ -11,6 +11,7 @@ import {
   FolderOpen,
   Image as ImageIcon,
   Link2,
+  RotateCcw,
   Unlink,
 } from 'lucide-react';
 import type {
@@ -34,6 +35,7 @@ import {
   connectShindokaGoogleDrive,
   disconnectShindokaGoogleDrive,
   getActiveDriveSession,
+  isDriveAuthExpiredError,
   isGisConfigured,
   resolveFolderIdFromInput,
   subscribeShindokaDriveSession,
@@ -220,36 +222,58 @@ export const GenerateDriveBatchPanel: React.FC<GenerateDriveBatchPanelProps> = (
     }
   };
 
-  const executeDriveBatchUpload = async () => {
+  const failedParticipants = useMemo(() => {
+    const failedKeys = new Set(
+      batchResults.filter((item) => item.status === 'error').map((item) => item.qrKey)
+    );
+    if (failedKeys.size === 0) return [];
+    return participants.filter((p) => failedKeys.has(p.qrKey));
+  }, [batchResults, participants]);
+
+  const executeDriveBatchUpload = async (rowsOverride?: ShindokaParticipant[]) => {
     setConfirmUploadModalOpen(false);
-    if (!driveSession?.accessToken || targetParticipants.length === 0) return;
+    const runRows = rowsOverride && rowsOverride.length > 0 ? rowsOverride : targetParticipants;
+    const isRetryRun = Boolean(rowsOverride && rowsOverride.length > 0);
+    if (!driveSession?.accessToken || runRows.length === 0) return;
 
     const latestParticipants = [...participants];
     const filenameMap = assignUniquePdfFilenames(latestParticipants);
-    const results: DriveBatchItemResult[] = [];
+    const baseResultsMap = new Map<string, DriveBatchItemResult>(
+      isRetryRun ? batchResults.map((r) => [r.qrKey, r]) : []
+    );
 
-    let uploadedCount = 0;
-    let skippedCount = 0;
+    const buildResultsList = () => Array.from(baseResultsMap.values());
+
+    let uploadedCount = isRetryRun
+      ? batchResults.filter((r) => r.status === 'uploaded').length
+      : 0;
+    let skippedCount = isRetryRun
+      ? batchResults.filter((r) => r.status === 'skipped').length
+      : 0;
     let errorCount = 0;
+    let authStoppedMessage: string | null = null;
 
-    setBatchResults([]);
+    if (!isRetryRun) {
+      setBatchResults([]);
+    }
     setActionMessage(null);
+    setDriveAuthError(null);
     setBatchProgress({
-      total: targetParticipants.length,
+      total: runRows.length,
       completed: 0,
-      uploadedCount: 0,
-      skippedCount: 0,
+      uploadedCount,
+      skippedCount,
       errorCount: 0,
-      currentName: targetParticipants[0]?.nama || '',
+      currentName: runRows[0]?.nama || '',
       running: true,
     });
 
-    for (let i = 0; i < targetParticipants.length; i++) {
-      const row = targetParticipants[i];
+    for (let i = 0; i < runRows.length; i++) {
+      const row = runRows[i];
       const pdfFilename = filenameMap.get(row.id) || `${row.nama}.pdf`;
 
       setBatchProgress({
-        total: targetParticipants.length,
+        total: runRows.length,
         completed: i,
         uploadedCount,
         skippedCount,
@@ -258,16 +282,16 @@ export const GenerateDriveBatchPanel: React.FC<GenerateDriveBatchPanelProps> = (
         running: true,
       });
 
-      if (skipExistingPdfLink && row.pdfDriveUrl) {
+      if (!isRetryRun && skipExistingPdfLink && row.pdfDriveUrl) {
         skippedCount += 1;
-        results.push({
+        baseResultsMap.set(row.qrKey, {
           qrKey: row.qrKey,
           nama: row.nama,
           pdfFilename,
           status: 'skipped',
           webViewLink: row.pdfDriveUrl,
         });
-        setBatchResults([...results]);
+        setBatchResults(buildResultsList());
         continue;
       }
 
@@ -304,7 +328,7 @@ export const GenerateDriveBatchPanel: React.FC<GenerateDriveBatchPanelProps> = (
         }
 
         uploadedCount += 1;
-        results.push({
+        baseResultsMap.set(row.qrKey, {
           qrKey: row.qrKey,
           nama: row.nama,
           pdfFilename,
@@ -312,35 +336,64 @@ export const GenerateDriveBatchPanel: React.FC<GenerateDriveBatchPanelProps> = (
           webViewLink: uploaded.webViewLink,
         });
       } catch (err) {
+        const errMsg = err instanceof Error ? err.message : 'Gagal unggah ke Drive.';
+        if (isDriveAuthExpiredError(err)) {
+          authStoppedMessage =
+            'Sesi Google Drive kedaluwarsa di tengah proses. Hubungkan ulang Google Drive lalu klik "Ulangi Yang Gagal".';
+          setDriveAuthError(authStoppedMessage);
+          for (let j = i; j < runRows.length; j++) {
+            const pendingRow = runRows[j];
+            const pendingFile = filenameMap.get(pendingRow.id) || `${pendingRow.nama}.pdf`;
+            errorCount += 1;
+            baseResultsMap.set(pendingRow.qrKey, {
+              qrKey: pendingRow.qrKey,
+              nama: pendingRow.nama,
+              pdfFilename: pendingFile,
+              status: 'error',
+              errorMessage: 'Token Drive kedaluwarsa — perlu hubungkan ulang & ulangi.',
+            });
+          }
+          setBatchResults(buildResultsList());
+          break;
+        }
+
         errorCount += 1;
-        results.push({
+        baseResultsMap.set(row.qrKey, {
           qrKey: row.qrKey,
           nama: row.nama,
           pdfFilename,
           status: 'error',
-          errorMessage: err instanceof Error ? err.message : 'Gagal unggah ke Drive.',
+          errorMessage: errMsg,
         });
       }
 
-      setBatchResults([...results]);
-      if (i < targetParticipants.length - 1) {
+      setBatchResults(buildResultsList());
+      if (i < runRows.length - 1) {
         await sleep(250);
       }
     }
 
+    const finalList = buildResultsList();
+    const totalErrorFinal = finalList.filter((r) => r.status === 'error').length;
+
     setBatchProgress({
-      total: targetParticipants.length,
-      completed: targetParticipants.length,
+      total: runRows.length,
+      completed: runRows.length,
       uploadedCount,
       skippedCount,
-      errorCount,
+      errorCount: totalErrorFinal,
       currentName: 'Selesai',
       running: false,
     });
 
+    if (authStoppedMessage) {
+      setActionMessage(authStoppedMessage);
+      return;
+    }
+
     const exportedFile = exportDaftarLinkXlsx(latestParticipants, verifyBaseUrl);
     setActionMessage(
-      `Proses selesai (${uploadedCount} terunggah, ${skippedCount} dilewati, ${errorCount} gagal). File ${exportedFile} otomatis diunduh.`
+      `Proses selesai (${uploadedCount} terunggah, ${skippedCount} dilewati, ${totalErrorFinal} gagal). File ${exportedFile} otomatis diunduh.`
     );
   };
 
@@ -618,16 +671,29 @@ export const GenerateDriveBatchPanel: React.FC<GenerateDriveBatchPanelProps> = (
                   }}
                 />
               </div>
-              <div className="mt-2.5 flex flex-wrap gap-3 text-[11px] font-semibold tabular-nums">
-                <span className="text-emerald-800">
-                  Terunggah: {batchProgress.uploadedCount}
-                </span>
-                <span className="text-neutral-600">
-                  Dilewati: {batchProgress.skippedCount}
-                </span>
-                <span className={batchProgress.errorCount > 0 ? 'text-red-800' : 'text-neutral-500'}>
-                  Gagal: {batchProgress.errorCount}
-                </span>
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold tabular-nums">
+                <div className="flex flex-wrap gap-3">
+                  <span className="text-emerald-800">
+                    Terunggah: {batchProgress.uploadedCount}
+                  </span>
+                  <span className="text-neutral-600">
+                    Dilewati: {batchProgress.skippedCount}
+                  </span>
+                  <span className={batchProgress.errorCount > 0 ? 'text-red-800' : 'text-neutral-500'}>
+                    Gagal: {batchProgress.errorCount}
+                  </span>
+                </div>
+                {!batchProgress.running && failedParticipants.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={!driveSession}
+                    onClick={() => void executeDriveBatchUpload(failedParticipants)}
+                    className="inline-flex h-7 items-center gap-1 rounded-md border border-red-300 bg-white px-2.5 text-[11px] font-semibold text-red-800 hover:bg-red-50 disabled:opacity-50"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Ulangi Yang Gagal ({failedParticipants.length})
+                  </button>
+                )}
               </div>
             </div>
           )}

@@ -36,19 +36,19 @@ export const CERT_FONT_OPTIONS: CertFontOption[] = [
   {
     id: 'rockwell-extrabold',
     label: 'Rockwell Extra Bold (Utama)',
-    family: '"Rockwell Extra Bold", "Alfa Slab One", "ChunkFive", Rockwell, Georgia, serif',
+    family: '"Rockwell Extra Bold", "Alfa Slab One", "Rokkitt", "ChunkFive", Rockwell, Georgia, serif',
     category: 'Serif Tebal',
   },
   {
     id: 'alfa-slab-one',
     label: 'Alfa Slab One (Alternative)',
-    family: '"Alfa Slab One", "Rockwell Extra Bold", serif',
+    family: '"Alfa Slab One", "Rokkitt", "Rockwell Extra Bold", serif',
     category: 'Serif Tebal',
   },
   {
     id: 'chunkfive',
-    label: 'ChunkFive (Alternative)',
-    family: '"ChunkFive", "Rockwell Extra Bold", serif',
+    label: 'ChunkFive / Rokkitt (Slab Tebal)',
+    family: '"ChunkFive", "Rokkitt", "Rockwell Extra Bold", serif',
     category: 'Serif Tebal',
   },
   {
@@ -71,14 +71,14 @@ export const CERT_FONT_OPTIONS: CertFontOption[] = [
   },
   {
     id: 'calibri-bold',
-    label: 'Calibri Bold (Tanggal Ujian/Terbit)',
-    family: '"Calibri", "Arial", sans-serif',
+    label: 'Calibri / Carlito (Tanggal Ujian/Terbit)',
+    family: 'Calibri, "Carlito", "IBM Plex Sans", Arial, sans-serif',
     category: 'Sans Tebal',
   },
   {
     id: 'arial',
-    label: 'Arial / Helvetica (Sabuk/Kyu)',
-    family: 'Arial, Helvetica, sans-serif',
+    label: 'Arial / Arimo (Sabuk/Kyu)',
+    family: 'Arial, "Arimo", Helvetica, sans-serif',
     category: 'Sans Standar',
   },
   {
@@ -583,7 +583,8 @@ export function buildIjazahFieldData(
     'barcode' | 'name' | 'ttl' | 'institution' | 'category' | 'award' | 'certificateNumber'
   > &
     Partial<Pick<Participant, 'eventName' | 'organizer'>>,
-  config: Pick<CertificateConfig, 'eventName' | 'cityAndDate'>
+  config: Pick<CertificateConfig, 'eventName' | 'cityAndDate'>,
+  overrides?: { examCity?: string }
 ): IjazahFieldData {
   const certificateNumber = (participant.certificateNumber || participant.barcode || '').trim();
   const name = (participant.name || '').trim().toUpperCase();
@@ -594,11 +595,14 @@ export function buildIjazahFieldData(
     participant.organizer,
     config.cityAndDate
   );
-  const examCity = extractIjazahExamCity(
-    participant.institution,
-    participant.organizer,
-    config.cityAndDate
-  );
+  const manualExamCity = (overrides?.examCity || '').trim();
+  const examCity = manualExamCity
+    ? manualExamCity.toUpperCase()
+    : extractIjazahExamCity(
+        participant.institution,
+        participant.organizer,
+        config.cityAndDate
+      );
   const rank = formatIjazahRank(participant.category, participant.award);
   const issuedAt = (participant.organizer || config.cityAndDate || '').trim();
 

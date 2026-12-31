@@ -1,5 +1,9 @@
 import { createClient, type Session, type SupabaseClient, type User } from '@supabase/supabase-js';
-import type { ShindokaParticipant, ShindokaSupabaseRow } from '../types/shindoka';
+import type {
+  ShindokaLayoutConfig,
+  ShindokaParticipant,
+  ShindokaSupabaseRow,
+} from '../types/shindoka';
 import {
   formatTingkatSabuk,
   normalizeCellText,
@@ -10,6 +14,7 @@ import {
   callSupabaseRpc,
   getSupabaseSessionToken,
   isSupabaseConfigured,
+  resolveSupabaseAdminToken,
   setExternalAuthTokenProvider,
   supabaseAdminLogin,
   type SupabaseAdminSessionUser,
@@ -166,10 +171,11 @@ export async function checkSupabaseDatabaseReady(): Promise<SupabaseSchemaStatus
     baseHeaders.Authorization = `Bearer ${cfg.anonKey}`;
   }
 
-  const [ijazahRes, settingsRes] = await Promise.all([
-    fetch(`${cfg.url}/rest/v1/ijazah?select=qr_key&limit=1`, {
-      method: 'GET',
+  const [rpcIjazahRes, settingsRes] = await Promise.all([
+    fetch(`${cfg.url}/rest/v1/rpc/forki_lookup_ijazah_by_code`, {
+      method: 'POST',
       headers: baseHeaders,
+      body: JSON.stringify({ p_code: '__SHINDOKA_READY_CHECK__' }),
     }).catch(() => null),
     fetch(`${cfg.url}/rest/v1/rpc/forki_get_certificate_settings`, {
       method: 'POST',
@@ -178,10 +184,20 @@ export async function checkSupabaseDatabaseReady(): Promise<SupabaseSchemaStatus
     }).catch(() => null),
   ]);
 
-  const ijazahReady = Boolean(ijazahRes && ijazahRes.ok);
-  const ijazahPermissionDenied = Boolean(
-    ijazahRes && (ijazahRes.status === 401 || ijazahRes.status === 403)
-  );
+  let ijazahReady = Boolean(rpcIjazahRes && rpcIjazahRes.ok);
+  let ijazahPermissionDenied = false;
+
+  if (!ijazahReady && (!rpcIjazahRes || rpcIjazahRes.status === 404)) {
+    const legacyIjazahRes = await fetch(`${cfg.url}/rest/v1/ijazah?select=qr_key&limit=1`, {
+      method: 'GET',
+      headers: baseHeaders,
+    }).catch(() => null);
+    ijazahReady = Boolean(legacyIjazahRes && legacyIjazahRes.ok);
+    ijazahPermissionDenied = Boolean(
+      legacyIjazahRes && (legacyIjazahRes.status === 401 || legacyIjazahRes.status === 403)
+    );
+  }
+
   const settingsReady = Boolean(settingsRes && settingsRes.ok);
   return {
     configured: true,
@@ -320,6 +336,16 @@ function forkiCertRowToShindokaParticipant(
   };
 }
 
+function isMissingRpcError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err || '').toLowerCase();
+  return (
+    msg.includes('could not find the function') ||
+    msg.includes('pgrst202') ||
+    msg.includes('http 404') ||
+    msg.includes('gagal (404)')
+  );
+}
+
 async function callPublicSupabaseRpc<T>(
   functionName: string,
   params: Record<string, unknown>
@@ -342,13 +368,150 @@ async function callPublicSupabaseRpc<T>(
     const errText = await res.text().catch(() => '');
     throw new Error(errText || `RPC ${functionName} gagal (HTTP ${res.status}).`);
   }
-  return (await res.json()) as T;
+  const text = await res.text();
+  if (!text) return undefined as T;
+  return JSON.parse(text) as T;
+}
+
+async function compressDataUrlForCloud(dataUrl: string, maxChars = 850_000): Promise<string> {
+  if (dataUrl.length <= maxChars) return dataUrl;
+  if (typeof document === 'undefined') {
+    throw new Error('Kompresi template hanya tersedia di browser.');
+  }
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Gagal memproses gambar template untuk sinkronisasi cloud.'));
+    el.src = dataUrl;
+  });
+
+  const canvas = document.createElement('canvas');
+  const srcW = Math.max(1, img.naturalWidth || img.width);
+  const srcH = Math.max(1, img.naturalHeight || img.height);
+
+  for (const maxWidth of [1800, 1414, 1131, 900]) {
+    const ratio = Math.min(1, maxWidth / srcW);
+    const w = Math.max(400, Math.round(srcW * ratio));
+    const h = Math.max(400, Math.round(srcH * ratio));
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) continue;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, w, h);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, w, h);
+
+    for (const q of [0.88, 0.78, 0.68, 0.56]) {
+      const encoded = canvas.toDataURL('image/jpeg', q);
+      if (encoded.length <= maxChars) {
+        return encoded;
+      }
+    }
+  }
+
+  throw new Error('Ukuran template terlalu besar untuk batas cloud Supabase (maks ~900 KB).');
+}
+
+export async function loadIjazahLayoutFromCloud(): Promise<{
+  layout?: Partial<ShindokaLayoutConfig>;
+  verifyBaseUrl?: string;
+} | null> {
+  const hasEnvConfig = Boolean(await resolveSupabaseEnvConfig()) || isSupabaseConfigured();
+  if (!hasEnvConfig) return null;
+
+  try {
+    const result = await callPublicSupabaseRpc<{
+      layout?: Partial<ShindokaLayoutConfig>;
+      verifyBaseUrl?: string;
+    } | null>('forki_get_ijazah_layout', {});
+    if (!result || typeof result !== 'object') return null;
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveIjazahLayoutToCloud(
+  layout: ShindokaLayoutConfig,
+  verifyBaseUrl: string
+): Promise<{ saved: boolean; needsSqlUpdate?: boolean }> {
+  const hasEnvConfig = Boolean(await resolveSupabaseEnvConfig()) || isSupabaseConfigured();
+  if (!hasEnvConfig) return { saved: false };
+
+  let token = '';
+  try {
+    token = await resolveSupabaseAdminToken();
+  } catch {
+    return { saved: false };
+  }
+
+  try {
+    await callPublicSupabaseRpc('forki_save_ijazah_layout', {
+      p_token: token,
+      p_payload: {
+        layout,
+        verifyBaseUrl: verifyBaseUrl.trim(),
+      },
+    });
+    return { saved: true };
+  } catch (err) {
+    if (isMissingRpcError(err)) {
+      return { saved: false, needsSqlUpdate: true };
+    }
+    throw err instanceof Error ? err : new Error('Gagal menyimpan tata letak ijazah ke Supabase.');
+  }
+}
+
+export async function loadIjazahTemplateFromCloud(): Promise<string | null> {
+  const hasEnvConfig = Boolean(await resolveSupabaseEnvConfig()) || isSupabaseConfigured();
+  if (!hasEnvConfig) return null;
+
+  try {
+    const dataUrl = await callPublicSupabaseRpc<string | null>('forki_get_template_asset', {
+      p_asset_id: 'ijazahTemplateBg',
+    });
+    return typeof dataUrl === 'string' && dataUrl.startsWith('data:image/') ? dataUrl : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveIjazahTemplateToCloud(dataUrl: string | null): Promise<boolean> {
+  const hasEnvConfig = Boolean(await resolveSupabaseEnvConfig()) || isSupabaseConfigured();
+  if (!hasEnvConfig) return false;
+
+  let token = '';
+  try {
+    token = await resolveSupabaseAdminToken();
+  } catch {
+    return false;
+  }
+
+  if (!dataUrl) {
+    await callPublicSupabaseRpc('forki_delete_template_asset', {
+      p_token: token,
+      p_asset_id: 'ijazahTemplateBg',
+    });
+    return true;
+  }
+
+  const compactUrl = await compressDataUrlForCloud(dataUrl, 850_000);
+  await callPublicSupabaseRpc('forki_save_template_asset', {
+    p_token: token,
+    p_asset_id: 'ijazahTemplateBg',
+    p_data_url: compactUrl,
+  });
+  return true;
 }
 
 /**
  * Mode Verifikasi Publik (?no=KODE):
- * Mencari di public.ijazah dan otomatis fallback ke RPC forki_lookup_certificate_by_code
- * (tabel public.forki_certificates) agar semua data sertifikat dari halaman Admin langsung ditemukan.
+ * Mencoba RPC terproteksi forki_lookup_ijazah_by_code terlebih dahulu,
+ * otomatis fallback ke query public.ijazah (untuk DB lama) dan
+ * ke RPC forki_lookup_certificate_by_code (tabel public.forki_certificates).
  */
 export async function fetchIjazahByQrKey(rawNoParam: string): Promise<ShindokaParticipant | null> {
   const cleanRaw = normalizeCellText(rawNoParam);
@@ -359,8 +522,27 @@ export async function fetchIjazahByQrKey(rawNoParam: string): Promise<ShindokaPa
   const hasEnvConfig = Boolean(await resolveSupabaseEnvConfig()) || isSupabaseConfigured();
   let ijazahError: Error | null = null;
   let rpcError: Error | null = null;
+  let handledByIjazahRpc = false;
 
-  if (client) {
+  if (hasEnvConfig) {
+    try {
+      const row = await callPublicSupabaseRpc<ShindokaSupabaseRow | null>(
+        'forki_lookup_ijazah_by_code',
+        { p_code: cleanRaw || normalizedKey }
+      );
+      handledByIjazahRpc = true;
+      if (row) {
+        return supabaseRowToParticipant(row);
+      }
+    } catch (err) {
+      if (!isMissingRpcError(err)) {
+        ijazahError =
+          err instanceof Error ? err : new Error('Gagal memeriksa database ijazah.');
+      }
+    }
+  }
+
+  if (!handledByIjazahRpc && client) {
     try {
       const { data, error } = await client
         .from('ijazah')
@@ -386,7 +568,7 @@ export async function fetchIjazahByQrKey(rawNoParam: string): Promise<ShindokaPa
       ijazahError =
         err instanceof Error ? err : new Error('Gagal memeriksa tabel ijazah.');
     }
-  } else {
+  } else if (!handledByIjazahRpc && !hasEnvConfig) {
     ijazahError = new Error(
       'Konfigurasi Supabase belum tersedia untuk verifikasi online. Periksa VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY.'
     );
@@ -447,6 +629,7 @@ export async function searchIjazahByName(
   const hasEnvConfig = Boolean(await resolveSupabaseEnvConfig()) || isSupabaseConfigured();
   let ijazahError: Error | null = null;
   let rpcError: Error | null = null;
+  let handledByIjazahRpc = false;
   const mergedMap = new Map<string, ShindokaParticipant>();
 
   const addRecord = (item: ShindokaParticipant) => {
@@ -459,7 +642,28 @@ export async function searchIjazahByName(
     }
   };
 
-  if (client) {
+  if (hasEnvConfig) {
+    try {
+      const ijazahRows = await callPublicSupabaseRpc<ShindokaSupabaseRow[]>(
+        'forki_lookup_ijazah_by_name',
+        {
+          p_name: clean,
+          p_pengcab: cleanPengcab,
+        }
+      );
+      handledByIjazahRpc = true;
+      for (const row of ijazahRows || []) {
+        addRecord(supabaseRowToParticipant(row));
+      }
+    } catch (err) {
+      if (!isMissingRpcError(err)) {
+        ijazahError =
+          err instanceof Error ? err : new Error('Gagal mencari data di database ijazah.');
+      }
+    }
+  }
+
+  if (!handledByIjazahRpc && client) {
     try {
       let query = client
         .from('ijazah')
@@ -483,7 +687,7 @@ export async function searchIjazahByName(
       ijazahError =
         err instanceof Error ? err : new Error('Gagal mencari data di tabel ijazah.');
     }
-  } else {
+  } else if (!handledByIjazahRpc && !hasEnvConfig) {
     ijazahError = new Error(
       'Konfigurasi Supabase belum tersedia untuk pencarian online. Periksa VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY.'
     );
@@ -524,6 +728,24 @@ export async function searchIjazahByName(
 }
 
 export async function fetchAllIjazahParticipants(): Promise<ShindokaParticipant[]> {
+  const hasEnvConfig = Boolean(await resolveSupabaseEnvConfig()) || isSupabaseConfigured();
+  if (hasEnvConfig) {
+    try {
+      const token = await resolveSupabaseAdminToken();
+      const rows = await callPublicSupabaseRpc<ShindokaSupabaseRow[]>('forki_ijazah_list_all', {
+        p_token: token,
+      });
+      return (rows || []).map(supabaseRowToParticipant);
+    } catch (err) {
+      if (!isMissingRpcError(err)) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg && !msg.includes('Silakan masuk sebagai Admin')) {
+          throw err instanceof Error ? err : new Error('Gagal memuat data ijazah dari Supabase.');
+        }
+      }
+    }
+  }
+
   const client = await getShindokaSupabaseClient();
   if (!client) {
     throw new Error('Konfigurasi Supabase belum tersedia.');
@@ -620,6 +842,38 @@ export async function updateSingleParticipantSupabase(
   });
   if (error) {
     throw new Error(error.message);
+  }
+  return true;
+}
+
+export async function deleteIjazahParticipantSupabase(qrKey: string): Promise<boolean> {
+  const normalizedKey = normalizeQrKey(qrKey);
+  if (!normalizedKey) return false;
+
+  const hasEnvConfig = Boolean(await resolveSupabaseEnvConfig()) || isSupabaseConfigured();
+  if (hasEnvConfig) {
+    try {
+      const token = await resolveSupabaseAdminToken();
+      await callPublicSupabaseRpc('forki_ijazah_delete_row', {
+        p_token: token,
+        p_qr_key: normalizedKey,
+      });
+      return true;
+    } catch (err) {
+      if (!isMissingRpcError(err)) {
+        throw err instanceof Error ? err : new Error('Gagal menghapus data ijazah dari Supabase.');
+      }
+    }
+  }
+
+  const client = await getShindokaSupabaseClient();
+  if (!client) return false;
+  const { data: sessionData } = await client.auth.getSession();
+  if (!sessionData.session) return false;
+
+  const { error } = await client.from('ijazah').delete().eq('qr_key', normalizedKey);
+  if (error) {
+    throw new Error(`Gagal menghapus baris dari Supabase: ${error.message}`);
   }
   return true;
 }

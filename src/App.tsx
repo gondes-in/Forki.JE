@@ -1,19 +1,26 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import type { ShindokaLayoutConfig, ShindokaParticipant } from './types/shindoka';
 import {
   loadShindokaLayout,
   loadTemplateDataUrl,
   loadVerifyBaseUrl,
+  mergeWithDefaultLayout,
   saveShindokaLayout,
   saveTemplateDataUrl,
   saveVerifyBaseUrl,
 } from './lib/shindokaPreset';
 import {
+  deleteIjazahParticipantSupabase,
   fetchAllIjazahParticipants,
+  loadIjazahLayoutFromCloud,
+  loadIjazahTemplateFromCloud,
   resolveSupabaseEnvConfig,
+  saveIjazahLayoutToCloud,
+  saveIjazahTemplateToCloud,
   signOutSupabaseAdmin,
   subscribeSupabaseAuth,
+  updateSingleParticipantSupabase,
   upsertIjazahParticipants,
 } from './lib/shindokaSupabase';
 import {
@@ -72,10 +79,18 @@ export function App() {
   const [rpcAdmin, setRpcAdmin] = useState<SupabaseAdminSessionUser | null>(null);
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [syncingSupabase, setSyncingSupabase] = useState(false);
+  const [cloudLayoutNotice, setCloudLayoutNotice] = useState<{
+    type: 'idle' | 'saving' | 'saved' | 'local' | 'error';
+    text?: string;
+  }>({ type: 'idle' });
   const [bannerMessage, setBannerMessage] = useState<{
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+
+  const layoutDirtyRef = useRef(false);
+  const templateDirtyRef = useRef(false);
+  const hasAutoLoadedIjazahRef = useRef(false);
 
   useEffect(() => {
     const onPopState = () => setQueryNo(readQueryNoParam());
@@ -84,9 +99,33 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    let active = true;
     void loadTemplateDataUrl().then((saved) => {
-      if (saved) setTemplateSrc(saved);
+      if (active && saved && !templateDirtyRef.current) {
+        setTemplateSrc(saved);
+      }
     });
+    void loadIjazahTemplateFromCloud().then((cloudTpl) => {
+      if (active && cloudTpl && !templateDirtyRef.current) {
+        setTemplateSrc(cloudTpl);
+        void saveTemplateDataUrl(cloudTpl);
+      }
+    });
+    void loadIjazahLayoutFromCloud().then((cloudData) => {
+      if (!active || !cloudData || layoutDirtyRef.current) return;
+      if (cloudData.layout) {
+        const merged = mergeWithDefaultLayout(cloudData.layout);
+        setLayout(merged);
+        saveShindokaLayout(merged);
+      }
+      if (cloudData.verifyBaseUrl) {
+        setVerifyBaseUrl(cloudData.verifyBaseUrl);
+        saveVerifyBaseUrl(cloudData.verifyBaseUrl);
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -120,17 +159,89 @@ export function App() {
   const activeAdminLabel =
     rpcAdmin?.displayName || rpcAdmin?.email || adminUser?.email || null;
 
+  useEffect(() => {
+    if (!hasStudioAccess) {
+      hasAutoLoadedIjazahRef.current = false;
+      return;
+    }
+    if (!supabaseConfigured || hasAutoLoadedIjazahRef.current) return;
+    hasAutoLoadedIjazahRef.current = true;
+    setSyncingSupabase(true);
+    void fetchAllIjazahParticipants()
+      .then((rows) => {
+        if (rows.length > 0) {
+          setParticipants((prev) => (prev.length > 0 ? prev : rows));
+          setPreviewParticipantId((prev) => prev || rows[0].id);
+        }
+      })
+      .catch(() => {
+        // Silent auto-load fallback; admin can trigger manual load if DB schema not ready yet
+      })
+      .finally(() => {
+        setSyncingSupabase(false);
+      });
+  }, [hasStudioAccess, supabaseConfigured]);
+
+  const handleSaveLayoutCloud = useCallback(
+    async (nextLayout = layout, nextBaseUrl = verifyBaseUrl) => {
+      if (!hasStudioAccess || !supabaseConfigured) {
+        setCloudLayoutNotice({
+          type: 'local',
+          text: 'Tersimpan di browser ini. Login Admin Supabase untuk sinkronisasi ke perangkat lain.',
+        });
+        return;
+      }
+      setCloudLayoutNotice({ type: 'saving', text: 'Menyimpan tata letak ijazah ke cloud...' });
+      try {
+        const res = await saveIjazahLayoutToCloud(nextLayout, nextBaseUrl);
+        if (res.saved) {
+          setCloudLayoutNotice({
+            type: 'saved',
+            text: 'Tata letak ijazah & tautan verifikasi tersimpan ke cloud.',
+          });
+        } else if (res.needsSqlUpdate) {
+          setCloudLayoutNotice({
+            type: 'local',
+            text: 'Tersimpan lokal. Jalankan SKRIP_DATABASE_SUPABASE_SHINDOKA.txt terbaru agar sinkron ke verifikasi publik.',
+          });
+        } else {
+          setCloudLayoutNotice({
+            type: 'local',
+            text: 'Tersimpan di browser ini.',
+          });
+        }
+      } catch (err) {
+        setCloudLayoutNotice({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Gagal menyimpan tata letak ke cloud.',
+        });
+      }
+    },
+    [hasStudioAccess, layout, supabaseConfigured, verifyBaseUrl]
+  );
+
+  useEffect(() => {
+    if (!layoutDirtyRef.current || !hasStudioAccess || !supabaseConfigured) return;
+    const timer = window.setTimeout(() => {
+      void handleSaveLayoutCloud(layout, verifyBaseUrl);
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [layout, verifyBaseUrl, hasStudioAccess, supabaseConfigured, handleSaveLayoutCloud]);
+
   const handleChangeLayout = (next: ShindokaLayoutConfig) => {
+    layoutDirtyRef.current = true;
     setLayout(next);
     saveShindokaLayout(next);
   };
 
   const handleChangeVerifyBaseUrl = (url: string) => {
+    layoutDirtyRef.current = true;
     setVerifyBaseUrl(url);
     saveVerifyBaseUrl(url);
   };
 
   const handleUploadTemplateFile = async (file: File) => {
+    templateDirtyRef.current = true;
     const dataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result || ''));
@@ -139,11 +250,35 @@ export function App() {
     });
     setTemplateSrc(dataUrl);
     await saveTemplateDataUrl(dataUrl);
+
+    if (hasStudioAccess && supabaseConfigured) {
+      try {
+        const savedCloud = await saveIjazahTemplateToCloud(dataUrl);
+        setBannerMessage({
+          type: 'success',
+          text: savedCloud
+            ? 'Template ijazah diperbarui & disinkronkan ke verifikasi publik.'
+            : 'Template ijazah tersimpan di browser ini.',
+        });
+      } catch (err) {
+        setBannerMessage({
+          type: 'error',
+          text:
+            err instanceof Error
+              ? `Template tersimpan lokal, namun gagal ke cloud: ${err.message}`
+              : 'Template tersimpan lokal, gagal sinkron cloud.',
+        });
+      }
+    }
   };
 
   const handleResetTemplateToDefault = async () => {
+    templateDirtyRef.current = true;
     setTemplateSrc(null);
     await saveTemplateDataUrl(null);
+    if (hasStudioAccess && supabaseConfigured) {
+      await saveIjazahTemplateToCloud(null).catch(() => undefined);
+    }
   };
 
   const handleReplaceParticipants = (rows: ShindokaParticipant[], sourceInfo: string) => {
@@ -154,8 +289,63 @@ export function App() {
     setBannerMessage({ type: 'success', text: sourceInfo });
   };
 
-  const handleUpdateParticipant = (id: string, patch: Partial<ShindokaParticipant>) => {
-    setParticipants((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  const handleAddParticipant = async (created: ShindokaParticipant) => {
+    setParticipants((prev) => [created, ...prev.filter((p) => p.qrKey !== created.qrKey)]);
+    setPreviewParticipantId(created.id);
+    if (hasStudioAccess && supabaseConfigured) {
+      try {
+        await updateSingleParticipantSupabase(created);
+        setBannerMessage({
+          type: 'success',
+          text: `Peserta "${created.nama}" ditambahkan dan disinkronkan ke Supabase.`,
+        });
+        return;
+      } catch (err) {
+        setBannerMessage({
+          type: 'error',
+          text:
+            err instanceof Error
+              ? `Peserta ditambahkan secara lokal, gagal sinkron ke Supabase: ${err.message}`
+              : 'Peserta ditambahkan secara lokal.',
+        });
+        return;
+      }
+    }
+    setBannerMessage({
+      type: 'success',
+      text: `Peserta "${created.nama}" ditambahkan ke daftar lokal.`,
+    });
+  };
+
+  const handleUpdateParticipant = async (id: string, patch: Partial<ShindokaParticipant>) => {
+    let updatedRow: ShindokaParticipant | null = null;
+    setParticipants((prev) =>
+      prev.map((p) => {
+        if (p.id !== id) return p;
+        updatedRow = { ...p, ...patch };
+        return updatedRow;
+      })
+    );
+    if (updatedRow && hasStudioAccess && supabaseConfigured) {
+      await updateSingleParticipantSupabase(updatedRow).catch(() => undefined);
+    }
+  };
+
+  const handleDeleteParticipant = async (target: ShindokaParticipant) => {
+    if (hasStudioAccess && supabaseConfigured) {
+      await deleteIjazahParticipantSupabase(target.qrKey).catch((err) => {
+        setBannerMessage({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Gagal menghapus data dari Supabase.',
+        });
+        throw err;
+      });
+    }
+    setParticipants((prev) => prev.filter((p) => p.id !== target.id));
+    setBannerMessage({
+      type: 'success',
+      text: `Data peserta "${target.nama}" dihapus.`,
+    });
   };
 
   const handleToggleSelect = (id: string) => {
@@ -304,7 +494,9 @@ export function App() {
         ijazahParticipants={participants}
         activePreviewIjazah={activePreviewParticipant}
         onReplaceIjazahParticipants={handleReplaceParticipants}
+        onAddIjazahParticipant={handleAddParticipant}
         onUpdateIjazahParticipant={handleUpdateParticipant}
+        onDeleteIjazahParticipant={handleDeleteParticipant}
         onToggleSelectIjazah={handleToggleSelect}
         onToggleSelectFilteredIjazah={handleToggleSelectFiltered}
         onSelectPreviewIjazahId={(id) => setPreviewParticipantId(id)}
@@ -313,6 +505,8 @@ export function App() {
         syncingIjazahSupabase={syncingSupabase}
         ijazahLayout={layout}
         onChangeIjazahLayout={handleChangeLayout}
+        onSaveIjazahLayoutCloud={() => handleSaveLayoutCloud(layout, verifyBaseUrl)}
+        ijazahLayoutCloudNotice={cloudLayoutNotice}
         ijazahTemplateSrc={templateSrc}
         onUploadIjazahTemplate={handleUploadTemplateFile}
         onResetIjazahTemplate={handleResetTemplateToDefault}

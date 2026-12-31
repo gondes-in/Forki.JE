@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Eye,
   ImagePlus,
+  Loader2,
   Move,
   RotateCcw,
+  Save,
   Sliders,
   Upload,
 } from 'lucide-react';
@@ -16,6 +18,8 @@ import type {
 } from '../../types/shindoka';
 import {
   DEFAULT_SHINDOKA_TEMPLATE_URL,
+  SHINDOKA_DEFAULT_FONT_FAMILY,
+  SHINDOKA_LAYOUT_FONT_OPTIONS,
   cloneDefaultShindokaLayout,
   getDefaultVerifyBaseUrl,
 } from '../../lib/shindokaPreset';
@@ -31,6 +35,11 @@ interface VisualLayoutEditorProps {
   verifyBaseUrl: string;
   onChangeVerifyBaseUrl: (url: string) => void;
   previewParticipant: ShindokaParticipant;
+  onSaveLayoutCloud?: () => Promise<void>;
+  cloudSyncNotice?: {
+    type: 'idle' | 'saving' | 'saved' | 'local' | 'error';
+    text?: string;
+  };
 }
 
 const ELEMENT_LABELS: Record<ShindokaElementKey, string> = {
@@ -86,6 +95,8 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
   verifyBaseUrl,
   onChangeVerifyBaseUrl,
   previewParticipant,
+  onSaveLayoutCloud,
+  cloudSyncNotice,
 }) => {
   const [selectedKey, setSelectedKey] = useState<ShindokaElementKey>('qr_code');
   const [viewMode, setViewMode] = useState<'editor' | 'live_canvas'>('editor');
@@ -93,6 +104,8 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
   const [renderingLive, setRenderingLive] = useState(false);
   const [aspectRatio, setAspectRatio] = useState<number>(0.707);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  const [templateActionMsg, setTemplateActionMsg] = useState<string | null>(null);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -312,6 +325,7 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
 
     if (key === 'pas_foto') {
       const cfg = layout.pas_foto;
+      if (cfg.visible === false && !isSelected) return null;
       return (
         <div
           key={key}
@@ -322,6 +336,7 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
             width: `${cfg.width}%`,
             height: `${cfg.height}%`,
             transform: 'translate(-50%, -50%)',
+            opacity: cfg.visible === false ? 0.35 : 1,
           }}
           className={`absolute cursor-move select-none rounded-[2px] ${ringClass}`}
         >
@@ -345,6 +360,7 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
 
     if (key === 'qr_code') {
       const cfg = layout.qr_code;
+      if (cfg.visible === false && !isSelected) return null;
       return (
         <div
           key={key}
@@ -356,6 +372,7 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
             aspectRatio: '1 / 1',
             transform: 'translate(-50%, -50%)',
             backgroundColor: isSelected ? 'rgba(220,38,38,0.12)' : cfg.bg,
+            opacity: cfg.visible === false ? 0.35 : 1,
           }}
           className={`absolute cursor-move select-none rounded ${ringClass}`}
         >
@@ -376,7 +393,7 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
 
     if (key === 'nomor_ijazah') {
       const cfg = layout.nomor_ijazah;
-      if (!cfg.visible) return null;
+      if (!cfg.visible && !isSelected) return null;
       return (
         <div
           key={key}
@@ -389,6 +406,8 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
             textAlign: cfg.align,
             color: cfg.color,
             fontWeight: Number(cfg.fontWeight),
+            fontFamily: cfg.fontFamily || SHINDOKA_DEFAULT_FONT_FAMILY,
+            opacity: cfg.visible ? 1 : 0.35,
           }}
           className={`absolute cursor-move select-none truncate px-1 py-0.5 text-[10px] leading-tight ${ringClass}`}
         >
@@ -407,6 +426,7 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
 
     if (key === 'ujian_info' || key === 'tanggal_terbit') {
       const cfg = layout[key];
+      if (cfg.visible === false && !isSelected) return null;
       const text = formatTemplateText(cfg.template, previewParticipant);
       return (
         <div
@@ -419,10 +439,11 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
             height: `${cfg.height}%`,
             transform: 'translateY(-50%)',
             backgroundColor: cfg.maskBg,
-            opacity: cfg.maskOpacity,
+            opacity: cfg.visible === false ? 0.35 : cfg.maskOpacity,
             textAlign: cfg.align,
             color: cfg.color,
             fontWeight: Number(cfg.fontWeight),
+            fontFamily: cfg.fontFamily || SHINDOKA_DEFAULT_FONT_FAMILY,
           }}
           className={`absolute flex cursor-move select-none items-center overflow-hidden px-1 text-[10px] leading-none ${ringClass}`}
         >
@@ -440,6 +461,7 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
     }
 
     const cfg = layout[key];
+    if (cfg.visible === false && !isSelected) return null;
     const displayValue =
       key === 'nama'
         ? previewParticipant.nama
@@ -461,6 +483,8 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
           textAlign: cfg.align,
           color: cfg.color,
           fontWeight: Number(cfg.fontWeight),
+          fontFamily: cfg.fontFamily || SHINDOKA_DEFAULT_FONT_FAMILY,
+          opacity: cfg.visible === false ? 0.35 : 1,
         }}
         className={`absolute cursor-move select-none truncate px-1 py-0.5 text-[10px] leading-tight ${ringClass}`}
       >
@@ -578,7 +602,18 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
             onChange={async (e) => {
               const file = e.target.files?.[0];
               if (file) {
-                await onUploadTemplateFile(file);
+                setSavingTemplate(true);
+                setTemplateActionMsg(null);
+                try {
+                  await onUploadTemplateFile(file);
+                  setTemplateActionMsg('Template berhasil diterapkan & disinkronkan.');
+                } catch (err) {
+                  setTemplateActionMsg(
+                    err instanceof Error ? err.message : 'Gagal mengunggah template.'
+                  );
+                } finally {
+                  setSavingTemplate(false);
+                }
               }
               e.target.value = '';
             }}
@@ -587,22 +622,41 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
+              disabled={savingTemplate}
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
+              className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap"
             >
-              <Upload className="h-3.5 w-3.5" />
+              {savingTemplate ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Upload className="h-3.5 w-3.5" />
+              )}
               Unggah Template (PNG/JPG)
             </button>
             {templateSrc && (
               <button
                 type="button"
-                onClick={() => void onResetTemplateToDefault()}
-                className="h-10 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+                disabled={savingTemplate}
+                onClick={async () => {
+                  setSavingTemplate(true);
+                  setTemplateActionMsg(null);
+                  try {
+                    await onResetTemplateToDefault();
+                    setTemplateActionMsg('Template dikembalikan ke desain default SHINDOKA.');
+                  } finally {
+                    setSavingTemplate(false);
+                  }
+                }}
+                className="h-10 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
               >
                 Pakai Default
               </button>
             )}
           </div>
+
+          {templateActionMsg && (
+            <p className="mt-2 text-[11px] font-medium text-emerald-700">{templateActionMsg}</p>
+          )}
 
           <div className="mt-4">
             <div className="mb-1.5 flex items-center justify-between">
@@ -628,6 +682,37 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
               QR mengarah ke <code className="font-mono">?no=KODE_QR_KEY</code>
             </p>
           </div>
+
+          {onSaveLayoutCloud && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+              <span
+                className={`text-[11px] font-medium ${
+                  cloudSyncNotice?.type === 'error'
+                    ? 'text-red-700'
+                    : cloudSyncNotice?.type === 'saved'
+                      ? 'text-emerald-700'
+                      : cloudSyncNotice?.type === 'local'
+                        ? 'text-amber-700'
+                        : 'text-slate-500'
+                }`}
+              >
+                {cloudSyncNotice?.text || 'Perubahan posisi disimpan otomatis ke perangkat & cloud.'}
+              </span>
+              <button
+                type="button"
+                onClick={() => void onSaveLayoutCloud()}
+                disabled={cloudSyncNotice?.type === 'saving'}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap"
+              >
+                {cloudSyncNotice?.type === 'saving' ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Save className="h-3 w-3" />
+                )}
+                Simpan ke Cloud
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Pemilih Elemen & Pengaturan Koordinat */}
@@ -667,6 +752,18 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
           {/* Editor Properti Dinamis */}
           {selectedKey === 'pas_foto' && (
             <div className="grid grid-cols-2 gap-3 text-xs">
+              <label className="col-span-2 flex items-center gap-2 font-semibold text-neutral-700">
+                <input
+                  type="checkbox"
+                  checked={layout.pas_foto.visible !== false}
+                  onChange={(e) =>
+                    updateSelected((d) => {
+                      d.pas_foto.visible = e.target.checked;
+                    })
+                  }
+                />
+                Tampilkan Pas Foto pada Ijazah
+              </label>
               <NumberField
                 label="Center X (%)"
                 value={layout.pas_foto.centerX}
@@ -709,6 +806,18 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
 
           {selectedKey === 'qr_code' && (
             <div className="grid grid-cols-2 gap-3 text-xs">
+              <label className="col-span-2 flex items-center gap-2 font-semibold text-neutral-700">
+                <input
+                  type="checkbox"
+                  checked={layout.qr_code.visible !== false}
+                  onChange={(e) =>
+                    updateSelected((d) => {
+                      d.qr_code.visible = e.target.checked;
+                    })
+                  }
+                />
+                Tampilkan QR Code Verifikasi
+              </label>
               <NumberField
                 label="Center X (%)"
                 value={layout.qr_code.centerX}
@@ -796,6 +905,7 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
               <AlignWeightColorFields
                 align={layout.nomor_ijazah.align}
                 fontWeight={layout.nomor_ijazah.fontWeight}
+                fontFamily={layout.nomor_ijazah.fontFamily}
                 color={layout.nomor_ijazah.color}
                 onChange={(patch) =>
                   updateSelected((d) => {
@@ -811,6 +921,18 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
             selectedKey === 'pengcab' ||
             selectedKey === 'tingkat_sabuk') && (
             <div className="grid grid-cols-2 gap-3 text-xs">
+              <label className="col-span-2 flex items-center gap-2 font-semibold text-neutral-700">
+                <input
+                  type="checkbox"
+                  checked={layout[selectedKey].visible !== false}
+                  onChange={(e) =>
+                    updateSelected((d) => {
+                      d[selectedKey].visible = e.target.checked;
+                    })
+                  }
+                />
+                Tampilkan {ELEMENT_LABELS[selectedKey]} pada Ijazah
+              </label>
               <NumberField
                 label="Posisi X (%)"
                 value={layout[selectedKey].x}
@@ -835,6 +957,7 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
               <AlignWeightColorFields
                 align={layout[selectedKey].align}
                 fontWeight={layout[selectedKey].fontWeight}
+                fontFamily={layout[selectedKey].fontFamily}
                 color={layout[selectedKey].color}
                 onChange={(patch) =>
                   updateSelected((d) => {
@@ -859,6 +982,18 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
 
           {(selectedKey === 'ujian_info' || selectedKey === 'tanggal_terbit') && (
             <div className="grid grid-cols-2 gap-3 text-xs">
+              <label className="col-span-2 flex items-center gap-2 font-semibold text-neutral-700">
+                <input
+                  type="checkbox"
+                  checked={layout[selectedKey].visible !== false}
+                  onChange={(e) =>
+                    updateSelected((d) => {
+                      d[selectedKey].visible = e.target.checked;
+                    })
+                  }
+                />
+                Tampilkan {ELEMENT_LABELS[selectedKey]} pada Ijazah
+              </label>
               <NumberField
                 label="Posisi X (%)"
                 value={layout[selectedKey].x}
@@ -913,6 +1048,7 @@ export const VisualLayoutEditor: React.FC<VisualLayoutEditorProps> = ({
               <AlignWeightColorFields
                 align={layout[selectedKey].align}
                 fontWeight={layout[selectedKey].fontWeight}
+                fontFamily={layout[selectedKey].fontFamily}
                 color={layout[selectedKey].color}
                 onChange={(patch) =>
                   updateSelected((d) => {
@@ -996,10 +1132,12 @@ const NumberField: React.FC<NumberFieldProps> = ({
 interface AlignWeightColorFieldsProps {
   align: TextAlignMode;
   fontWeight: FontWeightMode;
+  fontFamily?: string;
   color: string;
   onChange: (patch: {
     align?: TextAlignMode;
     fontWeight?: FontWeightMode;
+    fontFamily?: string;
     color?: string;
   }) => void;
 }
@@ -1007,10 +1145,26 @@ interface AlignWeightColorFieldsProps {
 const AlignWeightColorFields: React.FC<AlignWeightColorFieldsProps> = ({
   align,
   fontWeight,
+  fontFamily,
   color,
   onChange,
 }) => (
   <>
+    <div className="col-span-2">
+      <label className="mb-1 block text-[11px] font-semibold text-neutral-600">Jenis Font</label>
+      <select
+        value={fontFamily || SHINDOKA_DEFAULT_FONT_FAMILY}
+        onChange={(e) => onChange({ fontFamily: e.target.value })}
+        style={{ fontFamily: fontFamily || SHINDOKA_DEFAULT_FONT_FAMILY }}
+        className="h-9 w-full rounded-lg border border-neutral-300 bg-white px-2 text-xs text-neutral-950 focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
+      >
+        {SHINDOKA_LAYOUT_FONT_OPTIONS.map((opt) => (
+          <option key={opt.id} value={opt.family} style={{ fontFamily: opt.family }}>
+            {opt.label}
+          </option>
+        ))}
+      </select>
+    </div>
     <div>
       <label className="mb-1 block text-[11px] font-semibold text-neutral-600">Perataan</label>
       <select
