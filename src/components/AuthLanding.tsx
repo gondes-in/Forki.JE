@@ -190,6 +190,7 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
               onClick={() => {
                 setRoleTab((prev) => (prev === 'peserta' ? 'admin' : 'peserta'));
                 setLocalError(null);
+                setAdminPass('');
               }}
               className="inline-flex h-9 items-center gap-1.5 rounded-md border border-neutral-200 bg-white px-3.5 text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-400 hover:text-neutral-950 whitespace-nowrap shrink-0"
             >
@@ -290,6 +291,10 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
                   Masuk Dashboard
                 </button>
               </form>
+
+              <p className="mt-4 text-[11px] leading-relaxed text-neutral-500">
+                Demi keamanan, sesi login berakhir otomatis saat tab ditutup atau setelah 30 menit tanpa aktivitas.
+              </p>
 
               {!isSupabaseMode() && (
                 <div className="mt-6 border-t border-neutral-200 pt-4">

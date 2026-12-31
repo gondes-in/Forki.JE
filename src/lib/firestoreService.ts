@@ -89,7 +89,7 @@ export function sanitizeOfficerId(raw: string): string {
 export function isBootstrappedAdminEmail(email?: string | null): boolean {
   if (!email) return false;
   const lower = email.toLowerCase();
-  return lower === BOOTSTRAPPED_ADMIN_EMAIL || PASSWORD_ADMIN_EMAILS.includes(lower);
+  return lower === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() || PASSWORD_ADMIN_EMAILS.includes(lower);
 }
 
 function toDate(val: unknown): Date | null {

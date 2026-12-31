@@ -1,10 +1,12 @@
 import { deleteApp, initializeApp } from 'firebase/app';
 import {
+  browserSessionPersistence,
   createUserWithEmailAndPassword,
   EmailAuthProvider,
   getAuth,
   GoogleAuthProvider,
   reauthenticateWithCredential,
+  setPersistence,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -110,6 +112,8 @@ export function initFirebase(): Promise<void> {
       db = resolvedDbId ? getFirestore(app, resolvedDbId) : getFirestore(app);
     }
     auth = getAuth(app);
+    // Keep Firebase Admin sessions scoped to the active browser tab so closing the tab logs out automatically.
+    await setPersistence(auth, browserSessionPersistence).catch(() => undefined);
 
     void testConnection();
   })();
@@ -167,6 +171,7 @@ export async function signInWithGoogle(): Promise<User> {
   if (backendMode === 'supabase') {
     throw new Error('Pada mode Supabase, silakan masuk menggunakan Username & Password Admin.');
   }
+  await setPersistence(auth, browserSessionPersistence).catch(() => undefined);
   const result = await signInWithPopup(auth, googleProvider);
   return result.user;
 }
@@ -183,6 +188,7 @@ export async function signInWithAdminPassword(usernameOrEmail: string, password:
       providerData: [{ providerId: 'password', uid: admin.uid, email: admin.email, displayName: admin.displayName, phoneNumber: null, photoURL: null }],
     } as unknown as User;
   }
+  await setPersistence(auth, browserSessionPersistence).catch(() => undefined);
   const email = normalizeAdminLoginEmail(usernameOrEmail);
   const result = await signInWithEmailAndPassword(auth, email, password);
   return result.user;

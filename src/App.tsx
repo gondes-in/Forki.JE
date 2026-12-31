@@ -151,6 +151,15 @@ import {
   type SettingsSubTab,
   type TemplateSubTab,
 } from './lib/navState';
+import {
+  formatRemainingCountdown,
+  getRemainingSessionMs,
+  hasSessionTimedOut,
+  IDLE_CHECK_INTERVAL_MS,
+  IDLE_TIMEOUT_MS,
+  SESSION_IDLE_EXPIRED_MESSAGE,
+  shouldShowIdleWarning,
+} from './lib/sessionGuard';
 
 const STORAGE_LAST_EVENT = 'sertifikat_lomba_last_event';
 const STORAGE_SIDEBAR_PINNED = 'forki_admin_sidebar_pinned';
@@ -573,6 +582,8 @@ function MainApp() {
     null
   );
   const [printPayload, setPrintPayload] = useState<PrintPayload | null>(null);
+  const lastActivityRef = useRef<number>(Date.now());
+  const [idleWarningMs, setIdleWarningMs] = useState<number | null>(null);
 
   // Auto-dismiss transient banner
   useEffect(() => {
@@ -1303,7 +1314,6 @@ function MainApp() {
     setIsSigningIn(true);
     setAuthNotice(null);
     clearSavedNavState();
-    setActiveTab('members');
     try {
       await signInWithGoogle();
     } catch (err) {
@@ -1316,7 +1326,6 @@ function MainApp() {
   const handleLoginAdminPassword = async (username: string, password: string) => {
     setAuthNotice(null);
     clearSavedNavState();
-    setActiveTab('members');
     try {
       await signInWithAdminPassword(username, password);
     } catch (err) {
@@ -1326,7 +1335,7 @@ function MainApp() {
           : '';
       if (code === 'auth/operation-not-allowed') {
         throw new Error(
-          'Fitur login ID & Password belum diaktifkan di Firebase Console. Buka project gen-lang-client-0931584066 → Authentication → Sign-in method → aktifkan Email/Password.'
+          'Fitur login ID & Password belum diaktifkan di server autentikasi. Hubungi pengelola sistem.'
         );
       }
       if (
@@ -1334,9 +1343,7 @@ function MainApp() {
         code === 'auth/user-not-found' ||
         code === 'auth/wrong-password'
       ) {
-        throw new Error(
-          'ID Admin atau Password belum cocok. Pastikan akun pacegondes@sertifikat.in sudah dibuat di Firebase Console → Authentication → Users.'
-        );
+        throw new Error('ID Admin atau Password salah. Silakan periksa kembali.');
       }
       if (code === 'auth/too-many-requests') {
         throw new Error('Terlalu banyak percobaan login. Tunggu sebentar lalu coba lagi.');
@@ -1345,19 +1352,28 @@ function MainApp() {
     }
   };
 
-  const handleSignOut = async () => {
+  const handleSignOut = useCallback(async (options?: { notice?: string }) => {
     if (isSupabaseMode() || auth?.currentUser) {
-      await signOutUser();
+      await signOutUser().catch(() => undefined);
     }
     clearSavedNavState();
     supabaseLoggedInRef.current = false;
     supabaseTemplatesLoadedForRef.current = null;
+    seenQueueKeysRef.current = null;
+    memberTtlMapRef.current = new Map();
+    setIdleWarningMs(null);
+    setUser(null);
     setActiveTab('members');
     setTemplateSubTab('member');
     setSettingsSubTab('qr');
     setActiveEvent(null);
     setCurrentMember(null);
     setPendingMember(null);
+    setOwnedEvents([]);
+    setOfficers([]);
+    setQueueItems([]);
+    setQueueToasts([]);
+    setLastQueueSyncedAt(null);
     setTableItems([]);
     setAllCertificates([]);
     setAdminMembers([]);
@@ -1365,10 +1381,67 @@ function MainApp() {
     setRecentHistory([]);
     setCertConfig(DEFAULT_CERT_CONFIG);
     setMemberCardTemplates({ frontDataUrl: null, backDataUrl: null });
+    if (options?.notice) {
+      setAuthNotice(options.notice);
+    }
     if (isSupabaseMode()) {
       void syncSupabasePortalConfig();
     }
-  };
+  }, [syncSupabasePortalConfig]);
+
+  // Automatic idle session timeout (30 min) with 2-minute warning & sleep/tab-return check
+  useEffect(() => {
+    if (!user) {
+      setIdleWarningMs(null);
+      return;
+    }
+    lastActivityRef.current = Date.now();
+    let lastRecorded = lastActivityRef.current;
+
+    const markActive = () => {
+      const now = Date.now();
+      if (now - lastRecorded < 5000) return;
+      lastRecorded = now;
+      lastActivityRef.current = now;
+      setIdleWarningMs((prev) => (prev !== null ? null : prev));
+    };
+
+    const checkSession = () => {
+      const now = Date.now();
+      if (hasSessionTimedOut(lastActivityRef.current, now, IDLE_TIMEOUT_MS)) {
+        void handleSignOut({ notice: SESSION_IDLE_EXPIRED_MESSAGE });
+        return;
+      }
+      if (shouldShowIdleWarning(lastActivityRef.current, now, IDLE_TIMEOUT_MS)) {
+        setIdleWarningMs(getRemainingSessionMs(lastActivityRef.current, now, IDLE_TIMEOUT_MS));
+      } else {
+        setIdleWarningMs((prev) => (prev !== null ? null : prev));
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkSession();
+      }
+    };
+
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart', 'scroll'];
+    for (const evt of events) {
+      window.addEventListener(evt, markActive, { passive: true });
+    }
+    window.addEventListener('focus', checkSession);
+    document.addEventListener('visibilitychange', handleVisibility);
+    const timerId = window.setInterval(checkSession, IDLE_CHECK_INTERVAL_MS);
+
+    return () => {
+      for (const evt of events) {
+        window.removeEventListener(evt, markActive);
+      }
+      window.removeEventListener('focus', checkSession);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.clearInterval(timerId);
+    };
+  }, [user, handleSignOut]);
 
   // Event gate actions
   const handleCreateEvent = async (slug: string, title: string, officerId: string) => {
@@ -2051,6 +2124,27 @@ function MainApp() {
           </header>
 
           <main className="mx-auto w-full max-w-[1600px] flex-1 p-4 sm:p-6">
+            {idleWarningMs !== null && (
+              <div
+                role="alert"
+                className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950"
+              >
+                <span>
+                  Sesi login akan berakhir otomatis dalam{' '}
+                  <strong>{formatRemainingCountdown(idleWarningMs)}</strong> karena tidak ada aktivitas.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    lastActivityRef.current = Date.now();
+                    setIdleWarningMs(null);
+                  }}
+                  className="inline-flex h-7 items-center rounded-md bg-amber-700 px-3 text-[11px] font-semibold text-white hover:bg-amber-800"
+                >
+                  Tetap Masuk
+                </button>
+              </div>
+            )}
             <AnimatePresence>
             {statusBanner && (
               <motion.div
