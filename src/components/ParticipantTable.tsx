@@ -40,9 +40,11 @@ import {
 } from '../lib/certificateRenderer';
 import {
   buildCertificateSummary,
+  buildMemberLookupByName,
   EMPTY_EVENT_FOLDER_LABEL,
   mergeCustomEventFolders,
   normalizeCertificateEventLabel,
+  resolveCertificateMemberContext,
   type CertificateMemberContext,
 } from '../lib/certificateSummary';
 import {
@@ -200,8 +202,10 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   const [importPreviewOpen, setImportPreviewOpen] = useState(false);
   const [pendingImportRows, setPendingImportRows] = useState<CsvParticipantInput[]>([]);
   const [pendingImportFileName, setPendingImportFileName] = useState<string>('');
+  const [pendingImportFolder, setPendingImportFolder] = useState<string | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
   const selectAllHeaderRef = useRef<HTMLInputElement | null>(null);
+  const targetImportFolderRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const tableSectionRef = useRef<HTMLDivElement | null>(null);
 
@@ -258,6 +262,26 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
     () => buildCertificateSummary(recapSource, members),
     [recapSource, members]
   );
+
+  const memberLookupIndex = useMemo(
+    () => buildMemberLookupByName(members),
+    [members]
+  );
+
+  const liveEditGroupPreview = useMemo(() => {
+    if (!editModalOpen) return null;
+    return resolveCertificateMemberContext(
+      {
+        name: editForm.name,
+        nameLower: editForm.name.toLowerCase(),
+        ttl: editForm.ttl || '',
+        institution: editForm.institution,
+        organizer: editForm.organizer || '',
+        eventName: editForm.eventName || '',
+      },
+      memberLookupIndex
+    );
+  }, [editModalOpen, editForm, memberLookupIndex]);
 
   const folderDetails = useMemo(
     () => mergeCustomEventFolders(summary.eventDetails, customFolders),
@@ -736,6 +760,12 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
     }
   };
 
+  const triggerFolderImport = (folderLabel: string) => {
+    targetImportFolderRef.current =
+      folderLabel && folderLabel !== EMPTY_EVENT_FOLDER_LABEL ? folderLabel : null;
+    fileInputRef.current?.click();
+  };
+
   const importSpreadsheetFile = async (file: File) => {
     if (!onImportParticipants) return;
     setImportError(null);
@@ -751,10 +781,13 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
           'Tidak ada baris sertifikat valid. Mendukung Format 9 Kolom Sertifikat (Nomor Sertifikat / Ijazah, Nama Peserta, Tempat / Tanggal Lahir, Pengcab / Instansi, Sabuk / Kategori, Kyu / Predikat, Tanggal Ujian / Event, Dikeluarkan / Penyelenggara, Kode / Barcode) maupun Format Ijazah / UKT.'
         );
       }
+      const explicitFolder = targetImportFolderRef.current;
+      targetImportFolderRef.current = null;
       const targetActiveFolder =
-        selectedEvent !== 'ALL' && selectedEvent !== EMPTY_EVENT_FOLDER_LABEL
+        explicitFolder ||
+        (selectedEvent !== 'ALL' && selectedEvent !== EMPTY_EVENT_FOLDER_LABEL
           ? selectedEvent
-          : '';
+          : '');
       const preparedRows = targetActiveFolder
         ? mapped.map((row) => ({
             ...row,
@@ -762,10 +795,12 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
           }))
         : mapped;
 
+      setPendingImportFolder(targetActiveFolder || null);
       setPendingImportRows(preparedRows);
       setPendingImportFileName(file.name);
       setImportPreviewOpen(true);
     } catch (err) {
+      targetImportFolderRef.current = null;
       setImportError(err instanceof Error ? err.message : 'Gagal mengimpor file CSV / Excel.');
     } finally {
       setImporting(false);
@@ -775,6 +810,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
 
   const confirmAndExecuteImport = async () => {
     if (!onImportParticipants || !pendingImportRows.length) return;
+    const importedFolder = pendingImportFolder;
     setImportPreviewOpen(false);
     setImporting(true);
     try {
@@ -782,6 +818,10 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
       await onImportParticipants(pendingImportRows, (done, totalRows) => {
         setImportProgress({ done, total: totalRows });
       });
+      if (importedFolder) {
+        setSelectedEvent(importedFolder);
+        setCrossPage(1);
+      }
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'Gagal mengimpor data peserta.');
     } finally {
@@ -789,13 +829,17 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
       setImportProgress(null);
       setPendingImportRows([]);
       setPendingImportFileName('');
+      setPendingImportFolder(null);
     }
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    if (!file) {
+      targetImportFolderRef.current = null;
+      return;
+    }
     await importSpreadsheetFile(file);
   };
 
@@ -1267,8 +1311,8 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                           : `${ev.printed} cetak · ${ev.pending} belum · ${ev.withTtl} TTL`}
                       </p>
                     </button>
-                    {(canAddToFolder || canDeleteFolder) && (
-                      <div className="mt-2.5 flex items-center justify-end gap-1.5 border-t border-slate-200/80 pt-2">
+                    {(canAddToFolder || canDeleteFolder || (isAdmin && Boolean(onImportParticipants) && ev.label !== EMPTY_EVENT_FOLDER_LABEL)) && (
+                      <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-200/80 pt-2">
                         {canAddToFolder && (
                           <button
                             type="button"
@@ -1278,6 +1322,18 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                           >
                             <Plus className="h-3 w-3" aria-hidden="true" />
                             Tambah
+                          </button>
+                        )}
+                        {isAdmin && Boolean(onImportParticipants) && ev.label !== EMPTY_EVENT_FOLDER_LABEL && (
+                          <button
+                            type="button"
+                            onClick={() => triggerFolderImport(ev.label)}
+                            disabled={importing}
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-[#1E3A5F]/30 bg-white px-2.5 text-[11px] font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F]/10 disabled:opacity-50"
+                            aria-label={`Impor Excel atau CSV ke folder ${ev.label}`}
+                          >
+                            <Upload className="h-3 w-3" aria-hidden="true" />
+                            Impor
                           </button>
                         )}
                         {canDeleteFolder && (
@@ -1479,8 +1535,8 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                           : `${group.withTtl} TTL · ${perguruanText || `${pct}% dari total`}`}
                       </p>
                     </button>
-                    {(canAddToFolder || canDeleteFolder) && (
-                      <div className="mt-3 flex items-center justify-end gap-1.5 border-t border-slate-200/80 pt-2.5">
+                    {(canAddToFolder || canDeleteFolder || (isAdmin && Boolean(onImportParticipants) && group.label !== EMPTY_EVENT_FOLDER_LABEL)) && (
+                      <div className="mt-3 flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-200/80 pt-2.5">
                         {canAddToFolder && (
                           <button
                             type="button"
@@ -1490,6 +1546,18 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                           >
                             <Plus className="h-3 w-3" aria-hidden="true" />
                             Tambah
+                          </button>
+                        )}
+                        {isAdmin && Boolean(onImportParticipants) && group.label !== EMPTY_EVENT_FOLDER_LABEL && (
+                          <button
+                            type="button"
+                            onClick={() => triggerFolderImport(group.label)}
+                            disabled={importing}
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-[#1E3A5F]/30 bg-white px-2.5 text-[11px] font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F]/10 disabled:opacity-50"
+                            aria-label={`Impor Excel atau CSV ke folder ${group.label}`}
+                          >
+                            <Upload className="h-3 w-3" aria-hidden="true" />
+                            Impor
                           </button>
                         )}
                         {canDeleteFolder && (
@@ -2681,6 +2749,25 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                 </div>
               </div>
 
+              {liveEditGroupPreview && (
+                <div className="rounded-lg border border-[#1E3A5F]/20 bg-[#1E3A5F]/5 px-3 py-2.5 text-[11px] text-slate-700">
+                  <p className="font-semibold text-[#1E3A5F]">
+                    Pelacakan Kelompok Otomatis:
+                  </p>
+                  <p className="mt-1 leading-relaxed">
+                    Folder Event: <strong>{liveEditGroupPreview.eventLabel}</strong> · Perguruan:{' '}
+                    <strong>{liveEditGroupPreview.perguruan}</strong> · Daerah:{' '}
+                    <strong>{liveEditGroupPreview.regionLabel}</strong>
+                    {liveEditGroupPreview.matchedMember && (
+                      <>
+                        {' '}
+                        · <span className="font-semibold text-emerald-700">Cocok Anggota FORKI</span>
+                      </>
+                    )}
+                  </p>
+                </div>
+              )}
+
               <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-3">
                 <button
                   type="button"
@@ -2800,12 +2887,24 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                   Pratinjau Impor Berkas ({pendingImportFileName})
                 </h3>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Ditemukan <strong className="font-mono text-slate-900">{pendingImportRows.length}</strong> baris sertifikat valid. Periksa sampel data di bawah sebelum menyimpan.
+                  Ditemukan <strong className="font-mono text-slate-900">{pendingImportRows.length}</strong> baris sertifikat valid
+                  {pendingImportFolder ? (
+                    <>
+                      {' '}
+                      untuk masuk ke folder <strong className="text-[#1E3A5F]">{pendingImportFolder}</strong>
+                    </>
+                  ) : (
+                    ' (folder event mengikuti isi kolom Event di berkas)'
+                  )}
+                  . Periksa sampel data di bawah sebelum menyimpan.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setImportPreviewOpen(false)}
+                onClick={() => {
+                  setImportPreviewOpen(false);
+                  setPendingImportFolder(null);
+                }}
                 aria-label="Tutup pratinjau impor"
                 className="rounded-md p-1 text-slate-500 hover:bg-slate-100"
               >

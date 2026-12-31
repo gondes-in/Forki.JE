@@ -2433,8 +2433,16 @@ function MainApp() {
                             activeSearchQuery
                           );
                           setTableItems(refreshed);
+                          setAllCertificates((prev) => [
+                            saved,
+                            ...prev.filter((item) => item.barcodeKey !== saved.barcodeKey),
+                          ]);
                           void refreshAllCertificatesSummary(activeEvent.eventId);
                         } else {
+                          setAllCertificates((prev) => [
+                            saved,
+                            ...prev.filter((item) => item.barcodeKey !== saved.barcodeKey),
+                          ]);
                           void loadPage(activeEvent.eventId, tableFilter, null, 1, tablePageSize);
                           void refreshAllCertificatesSummary(activeEvent.eventId);
                         }
