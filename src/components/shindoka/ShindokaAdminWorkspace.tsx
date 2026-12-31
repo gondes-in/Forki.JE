@@ -103,7 +103,6 @@ import { FirebaseDatabasePanel } from '../FirebaseDatabasePanel';
 import { AdminAccountsPanel } from '../AdminAccountsPanel';
 import { ConfirmModal } from '../ConfirmModal';
 import { BarcodeCardModal, PrintableCardsSheet } from '../BarcodeCardModal';
-import { usePhoneViewportMetrics } from '../../lib/phoneLayout';
 import { ShindokaLogo } from './ShindokaLogo';
 import { ParticipantDataTable } from './ParticipantDataTable';
 import { VisualLayoutEditor } from './VisualLayoutEditor';
@@ -182,7 +181,6 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
   onChangeVerifyBaseUrl,
 }) => {
   const [activeTab, setActiveTab] = useState<ShindokaUnifiedTab>('ijazah-data');
-  const { forceMobile, zoom, minHeightPx } = usePhoneViewportMetrics();
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1280
   );
@@ -216,9 +214,8 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
     };
   }, []);
 
-  const isCompactLayout = forceMobile || viewportWidth < 768;
-  const isTouchDevice = forceMobile || isCoarsePointer || viewportWidth < 1024;
-  const isDesktopWide = !forceMobile && viewportWidth >= 1024 && !isCoarsePointer;
+  const isTouchDevice = isCoarsePointer || viewportWidth < 1024;
+  const isDesktopWide = viewportWidth >= 1024 && !isCoarsePointer;
   const canHoverSidebar = !isTouchDevice && viewportWidth >= 1024;
   const effectivePinned = sidebarPinned && isDesktopWide;
 
@@ -759,21 +756,10 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
 
   return (
     <div className="min-h-dvh bg-[#F8FAFC] text-slate-900">
-      <div
-        className={`no-print flex flex-col ${minHeightPx ? '' : 'min-h-dvh'}`}
-        style={
-          zoom > 1
-            ? { zoom, minHeight: minHeightPx ? `${minHeightPx}px` : undefined }
-            : undefined
-        }
-      >
+      <div className="no-print flex min-h-dvh flex-col">
         {/* Top Bar Admin — 3-zona profesional adaptif semua ukuran layar */}
         <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur-sm">
-          <div
-            className={`flex items-center justify-between gap-3 px-3 sm:gap-6 sm:px-6 ${
-              isCompactLayout ? 'h-14' : 'h-16'
-            }`}
-          >
+          <div className="flex h-16 items-center justify-between gap-3 px-3 sm:gap-6 sm:px-6">
             {/* Zona 1: Toggle Menu + Brand & Contextual Breadcrumb */}
             <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
               <button
@@ -792,11 +778,11 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                 aria-label="Buka atau tutup menu admin"
               >
                 <Menu className="h-4 w-4" />
-                {!isCompactLayout && <span className="hidden sm:inline">Menu</span>}
+                <span className="hidden sm:inline">Menu</span>
               </button>
 
               <div className="flex min-w-0 items-center gap-2.5">
-                <ShindokaLogo size={isCompactLayout ? 28 : 30} className="shrink-0" />
+                <ShindokaLogo size={30} className="shrink-0" />
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="font-[family-name:var(--font-brand)] text-sm font-extrabold tracking-[0.04em] text-slate-950 whitespace-nowrap sm:text-[15px]">
                     SHINDOKA
@@ -810,11 +796,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                   <span className="hidden text-slate-300 lg:inline" aria-hidden="true">
                     /
                   </span>
-                  <span
-                    className={`truncate text-xs font-semibold text-slate-700 ${
-                      isCompactLayout ? 'max-w-[130px] text-[11px]' : 'hidden max-w-[220px] sm:inline'
-                    }`}
-                  >
+                  <span className="hidden max-w-[220px] truncate text-xs font-semibold text-slate-700 sm:inline">
                     {activeNavTitle}
                   </span>
                 </div>
@@ -838,19 +820,17 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                 aria-label="Segarkan Data"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                {!isCompactLayout && <span className="hidden lg:inline">Segarkan</span>}
+                <span className="hidden lg:inline">Segarkan</span>
               </button>
 
-              {!isCompactLayout && (
-                <button
-                  type="button"
-                  onClick={() => onOpenVerifyRoute(activePreviewIjazah.qrKey)}
-                  className="hidden h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 whitespace-nowrap xl:inline-flex"
-                >
-                  <QrCode className="h-3.5 w-3.5" />
-                  Cek QR
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => onOpenVerifyRoute(activePreviewIjazah.qrKey)}
+                className="hidden h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 whitespace-nowrap xl:inline-flex"
+              >
+                <QrCode className="h-3.5 w-3.5" />
+                Cek QR
+              </button>
 
               <button
                 type="button"
@@ -867,20 +847,16 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                 {hasCloudAdmin ? (
                   <>
                     <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
-                    {!isCompactLayout && (
-                      <span className="hidden max-w-[140px] truncate sm:inline">
-                        {activeAccountLabel}
-                      </span>
-                    )}
+                    <span className="hidden max-w-[140px] truncate sm:inline">
+                      {activeAccountLabel}
+                    </span>
                   </>
                 ) : (
                   <>
                     <KeyRound className="h-3.5 w-3.5 shrink-0 text-slate-700" />
-                    {!isCompactLayout && (
-                      <span className="hidden max-w-[130px] truncate sm:inline">
-                        {activeAccountLabel}
-                      </span>
-                    )}
+                    <span className="hidden max-w-[130px] truncate sm:inline">
+                      {activeAccountLabel}
+                    </span>
                   </>
                 )}
               </button>
@@ -925,11 +901,9 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
             className={`${
               effectivePinned
                 ? 'sticky top-16 h-[calc(100dvh-4rem)] w-[264px] shrink-0 border-r border-slate-200/90 bg-white'
-                : `fixed left-0 z-40 w-[min(290px,86vw)] border-r border-slate-200 bg-white shadow-xl transition-transform duration-200 ${
-                    isCompactLayout
-                      ? 'top-14 h-[calc(100dvh-3.5rem)] pb-[env(safe-area-inset-bottom)]'
-                      : 'top-16 h-[calc(100dvh-4rem)]'
-                  } ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`
+                : `fixed top-16 left-0 z-40 h-[calc(100dvh-4rem)] w-[min(290px,86vw)] border-r border-slate-200 bg-white shadow-xl transition-transform duration-200 ${
+                    sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+                  }`
             } flex flex-col justify-between overflow-y-auto px-3.5 py-4`}
           >
             <div>
@@ -1026,13 +1000,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
           </aside>
 
           {/* Konten Utama */}
-          <main
-            className={`min-w-0 flex-1 ${
-              isCompactLayout
-                ? 'px-3 py-4 pb-24'
-                : 'px-4 py-5 sm:px-6 lg:px-8 lg:py-7'
-            }`}
-          >
+          <main className="min-w-0 flex-1 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
             <div className="mx-auto max-w-[1400px] space-y-6">
               {/* Header Halaman Kontekstual untuk panel tanpa <h1> internal */}
               {(activeTab === 'members' ||
@@ -1228,7 +1196,6 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                   isAdminLoggedIn={hasCloudAdmin}
                   onOpenAdminLogin={onOpenSupabaseLoginModal}
                   syncingSupabase={syncingIjazahSupabase}
-                  compactMode={isCompactLayout}
                 />
               )}
 
@@ -1720,50 +1687,6 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
             </div>
           </main>
         </div>
-
-        {/* Navigasi Cepat Bawah untuk layar HP / Mode HP */}
-        {isCompactLayout && (
-          <nav
-            aria-label="Navigasi cepat admin"
-            className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md"
-          >
-            <div className="grid h-14 grid-cols-5 items-stretch">
-              {(
-                [
-                  { id: 'ijazah-data', label: 'Ijazah', icon: <FileSpreadsheet className="h-[18px] w-[18px]" /> },
-                  { id: 'ijazah-editor', label: 'Editor', icon: <Layers className="h-[18px] w-[18px]" /> },
-                  { id: 'ijazah-drive', label: 'Cetak', icon: <CloudUpload className="h-[18px] w-[18px]" /> },
-                  { id: 'members', label: 'Anggota', icon: <Users className="h-[18px] w-[18px]" /> },
-                ] as const
-              ).map((item) => {
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleSelectMenu(item.id)}
-                    className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
-                      active ? 'text-slate-950' : 'text-slate-400 hover:text-slate-900'
-                    }`}
-                  >
-                    {item.icon}
-                    <span className="truncate">{item.label}</span>
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => setSidebarOpen((v) => !v)}
-                className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
-                  sidebarOpen ? 'text-slate-950' : 'text-slate-400 hover:text-slate-900'
-                }`}
-              >
-                <Menu className="h-[18px] w-[18px]" />
-                <span>Menu</span>
-              </button>
-            </div>
-          </nav>
-        )}
       </div>
 
       {/* Print Surface tersembunyi untuk cetak sertifikat / kartu barcode */}
