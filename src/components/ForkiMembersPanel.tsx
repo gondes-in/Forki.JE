@@ -176,6 +176,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
   const [extendTarget, setExtendTarget] = useState<{
     label: string;
     members: ForkiMember[];
+    clearSelection?: boolean;
   } | null>(null);
   const [extendIsoDate, setExtendIsoDate] = useState<string>(
     () => toIsoDateFromForkiValidUntil(DEFAULT_FORKI_VALID_UNTIL) || '2028-12-30'
@@ -694,7 +695,19 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     }
   };
 
-  const openExtendModal = (label: string, targets: ForkiMember[]) => {
+  const getTodayIsoDate = () => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+
+  const openExtendModal = (
+    label: string,
+    targets: ForkiMember[],
+    options?: { clearSelection?: boolean }
+  ) => {
     if (targets.length === 0) return;
     const firstIso = toIsoDateFromForkiValidUntil(targets[0]?.validUntil);
     const defaultIso = toIsoDateFromForkiValidUntil(DEFAULT_FORKI_VALID_UNTIL) || '2028-12-30';
@@ -702,7 +715,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     setExtendReactivate(true);
     setExtendError(null);
     setExtendProgress(null);
-    setExtendTarget({ label, members: targets });
+    setExtendTarget({ label, members: targets, clearSelection: options?.clearSelection });
   };
 
   const handleExtendValiditySubmit = async (e: React.FormEvent) => {
@@ -713,6 +726,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
       setExtendError('Pilih tanggal, bulan, dan tahun yang valid terlebih dahulu.');
       return;
     }
+    const singleMember = extendTarget.members.length === 1 ? extendTarget.members[0] : null;
     setExtending(true);
     setExtendError(null);
     setExtendProgress({ done: 0, total: extendTarget.members.length });
@@ -725,17 +739,26 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
       );
       onAuditEvent?.({
         action: 'member_update',
-        targetLabel: extendTarget.label,
-        targetId: `${res.updated}_kta`,
-        summary: `Memperpanjang masa aktif KTA (${extendTarget.label}) menjadi ${formatted} untuk ${res.updated} anggota${res.failed > 0 ? `, gagal ${res.failed}` : ''}`,
+        targetLabel: singleMember ? singleMember.name : extendTarget.label,
+        targetId: singleMember ? singleMember.memberId : `${res.updated}_kta`,
+        summary: singleMember
+          ? `Memperpanjang masa aktif KTA ${singleMember.name} (${singleMember.memberId}) menjadi ${formatted}`
+          : `Memperpanjang masa aktif KTA (${extendTarget.label}) menjadi ${formatted} untuk ${res.updated} anggota${res.failed > 0 ? `, gagal ${res.failed}` : ''}`,
       });
       onStatusMessage(
-        res.failed > 0
-          ? `Masa aktif KTA diperpanjang ke ${formatted} (${res.updated} berhasil, ${res.failed} gagal).`
-          : `Masa aktif KTA (${extendTarget.label}) berhasil diperpanjang hingga ${formatted} (${res.updated.toLocaleString('id-ID')} anggota).`
+        singleMember
+          ? res.failed > 0
+            ? `Gagal memperpanjang masa aktif KTA ${singleMember.name}.`
+            : `Masa aktif KTA ${singleMember.name} (${singleMember.memberId}) berhasil diperpanjang hingga ${formatted}.`
+          : res.failed > 0
+            ? `Masa aktif KTA diperpanjang ke ${formatted} (${res.updated} berhasil, ${res.failed} gagal).`
+            : `Masa aktif KTA (${extendTarget.label}) berhasil diperpanjang hingga ${formatted} (${res.updated.toLocaleString('id-ID')} anggota).`
       );
+      const shouldClearSelection = Boolean(extendTarget.clearSelection);
       setExtendTarget(null);
-      setSelectedMemberKeys(new Set());
+      if (shouldClearSelection) {
+        setSelectedMemberKeys(new Set());
+      }
       await reloadMembers();
     } catch (err) {
       setExtendError(err instanceof Error ? err.message : 'Gagal memperpanjang masa aktif KTA.');
@@ -877,7 +900,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-700/30 bg-white px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-700 hover:text-white disabled:opacity-60 whitespace-nowrap"
           >
             <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
-            {selectedPerguruan !== 'ALL' ? `Perpanjang (${selectedPerguruan})` : 'Perpanjang KTA'}
+            {selectedPerguruan !== 'ALL' ? `Perpanjang (${selectedPerguruan})` : 'Perpanjang Semua'}
           </button>
 
           <button
@@ -1000,7 +1023,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                       aria-label={`Perpanjang masa aktif KTA perguruan ${p.label}`}
                     >
                       <CalendarPlus className="h-3 w-3" aria-hidden="true" />
-                      Perpanjang
+                      Perpanjang Grup
                     </button>
                   </div>
                 </div>
@@ -1142,7 +1165,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                     aria-label={`Perpanjang masa aktif KTA perguruan ${group.label}`}
                   >
                     <CalendarPlus className="h-3 w-3" aria-hidden="true" />
-                    Perpanjang
+                    Perpanjang Grup
                   </button>
                 </div>
               </div>
@@ -1426,14 +1449,15 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                     onClick={() =>
                       openExtendModal(
                         `${selectedMemberKeys.size} anggota terpilih`,
-                        allMembers.filter((m) => selectedMemberKeys.has(m.memberKey))
+                        allMembers.filter((m) => selectedMemberKeys.has(m.memberKey)),
+                        { clearSelection: true }
                       )
                     }
                     disabled={deletingBatch || extending}
                     className="inline-flex h-8 items-center gap-1.5 rounded-md bg-emerald-700 px-3 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
                   >
                     <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                    Perpanjang KTA ({selectedMemberKeys.size})
+                    Perpanjang Terpilih ({selectedMemberKeys.size})
                   </button>
                   {onConfirmDeleteBatch && (
                     <button
@@ -1586,6 +1610,16 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                     </button>
                     <button
                       type="button"
+                      onClick={() => openExtendModal(m.name, [m])}
+                      title={`Perpanjang KTA ${m.name}`}
+                      aria-label={`Perpanjang KTA ${m.name}`}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-700 hover:text-white"
+                    >
+                      <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                      Perpanjang
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => void openEditModal(m)}
                       title={`Edit ${m.name}`}
                       aria-label={`Edit ${m.name}`}
@@ -1653,11 +1687,11 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                       </th>
                     )}
                     <th className="w-12 px-2.5 py-3 text-center">No.</th>
-                    <th className="w-[29%] px-3 py-3">Foto &amp; Atlet</th>
-                    <th className="w-[26%] px-3 py-3">Alamat &amp; Kecamatan</th>
+                    <th className="w-[27%] px-3 py-3">Foto &amp; Atlet</th>
+                    <th className="w-[25%] px-3 py-3">Alamat &amp; Kecamatan</th>
                     <th className="w-[13%] px-3 py-3">Perguruan</th>
                     <th className="w-[16%] px-3 py-3">Status &amp; Berlaku</th>
-                    <th className="w-[128px] px-3 py-3 text-right">Aksi</th>
+                    <th className="w-[164px] px-3 py-3 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
@@ -1753,6 +1787,15 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                             className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 hover:border-[#7D0606] hover:bg-red-50 hover:text-[#7D0606]"
                           >
                             <Eye className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openExtendModal(m.name, [m])}
+                            title={`Perpanjang KTA ${m.name}`}
+                            aria-label={`Perpanjang KTA ${m.name}`}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-700 hover:text-white"
+                          >
+                            <CalendarPlus className="h-3.5 w-3.5" />
                           </button>
                           <button
                             type="button"
@@ -2320,11 +2363,32 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                 </div>
               )}
 
-              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-700">
-                Sasaran: <strong>{extendTarget.label}</strong> (
-                <strong className="font-mono">{extendTarget.members.length.toLocaleString('id-ID')}</strong>{' '}
-                anggota)
-              </div>
+              {extendTarget.members.length === 1 ? (() => {
+                const m = extendTarget.members[0];
+                const info = getForkiStatusInfo(m);
+                return (
+                  <div className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-700">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <strong className="text-slate-900">{m.name}</strong>
+                      <span className="font-mono text-[11px] font-semibold text-[#7D0606]">
+                        {m.memberId}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600">
+                      Perguruan: <strong>{m.perguruan || '-'}</strong> · Berlaku saat ini:{' '}
+                      <strong className={info.isExpired ? 'text-red-700' : 'text-slate-900'}>
+                        {m.validUntil || '-'}
+                      </strong>
+                    </p>
+                  </div>
+                );
+              })() : (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-700">
+                  Sasaran: <strong>{extendTarget.label}</strong> (
+                  <strong className="font-mono">{extendTarget.members.length.toLocaleString('id-ID')}</strong>{' '}
+                  anggota)
+                </div>
+              )}
 
               <div>
                 <label
@@ -2346,12 +2410,22 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                   className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none disabled:opacity-60"
                 />
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={extending}
+                    onClick={() => setExtendIsoDate(getTodayIsoDate())}
+                    className="inline-flex h-7 items-center rounded-md border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    Hari Ini
+                  </button>
                   {[1, 2, 3].map((yr) => (
                     <button
                       key={yr}
                       type="button"
                       disabled={extending}
-                      onClick={() => setExtendIsoDate((prev) => addYearsToIsoDate(prev, yr))}
+                      onClick={() =>
+                        setExtendIsoDate((prev) => addYearsToIsoDate(prev || getTodayIsoDate(), yr))
+                      }
                       className="inline-flex h-7 items-center rounded-md border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-700 hover:text-white disabled:opacity-50"
                     >
                       +{yr} Tahun
@@ -2376,7 +2450,11 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                   onChange={(e) => setExtendReactivate(e.target.checked)}
                   className="h-4 w-4 rounded border-slate-300 accent-emerald-700"
                 />
-                <span>Aktifkan kembali anggota yang sebelumnya berstatus nonaktif</span>
+                <span>
+                  {extendTarget.members.length === 1
+                    ? 'Aktifkan kembali status anggota ini jika sebelumnya nonaktif'
+                    : 'Aktifkan kembali anggota yang sebelumnya berstatus nonaktif'}
+                </span>
               </label>
 
               <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-3">
