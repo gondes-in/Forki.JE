@@ -44,6 +44,7 @@ export const BarcodeScannerPanel: React.FC<BarcodeScannerPanelProps> = ({
 
   const usbInputRef = useRef<HTMLInputElement | null>(null);
   const qrScannerRef = useRef<Html5Qrcode | null>(null);
+  const cameraSessionRef = useRef(0);
   const lastScanRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
   const onScanCodeRef = useRef(onScanCode);
   onScanCodeRef.current = onScanCode;
@@ -56,11 +57,11 @@ export const BarcodeScannerPanel: React.FC<BarcodeScannerPanelProps> = ({
   }, [mode, disabled]);
 
   const stopCamera = useCallback(async () => {
+    cameraSessionRef.current += 1;
+    setCameraActive(false);
     const instance = qrScannerRef.current;
-    if (!instance) {
-      setCameraActive(false);
-      return;
-    }
+    qrScannerRef.current = null;
+    if (!instance) return;
     try {
       if (instance.isScanning) {
         await instance.stop();
@@ -69,8 +70,6 @@ export const BarcodeScannerPanel: React.FC<BarcodeScannerPanelProps> = ({
     } catch {
       // ignore stop race
     }
-    qrScannerRef.current = null;
-    setCameraActive(false);
   }, []);
 
   useEffect(() => {
@@ -86,9 +85,11 @@ export const BarcodeScannerPanel: React.FC<BarcodeScannerPanelProps> = ({
     async (preferredId?: string) => {
       setCameraError(null);
       await stopCamera();
+      const sessionId = ++cameraSessionRef.current;
 
       try {
         const available = await Html5Qrcode.getCameras();
+        if (cameraSessionRef.current !== sessionId) return;
         if (!available || available.length === 0) {
           setCameraError('Tidak ada kamera terdeteksi pada perangkat ini.');
           return;
@@ -112,8 +113,11 @@ export const BarcodeScannerPanel: React.FC<BarcodeScannerPanelProps> = ({
           cameraIdToUse,
           {
             fps: 10,
-            qrbox: { width: 250, height: 170 },
-            aspectRatio: 1.4,
+            aspectRatio: 4 / 3,
+            qrbox: (vw, vh) => ({
+              width: Math.max(180, Math.round(vw * 0.72)),
+              height: Math.max(120, Math.round(vh * 0.6)),
+            }),
           },
           (decodedText) => {
             const cleaned = decodedText.trim();
@@ -130,8 +134,20 @@ export const BarcodeScannerPanel: React.FC<BarcodeScannerPanelProps> = ({
           }
         );
 
+        if (cameraSessionRef.current !== sessionId) {
+          try {
+            if (scanner.isScanning) await scanner.stop();
+            scanner.clear();
+          } catch {
+            // ignore race
+          }
+          if (qrScannerRef.current === scanner) qrScannerRef.current = null;
+          return;
+        }
+
         setCameraActive(true);
       } catch (err) {
+        if (cameraSessionRef.current !== sessionId) return;
         const msg =
           err instanceof Error && /permission|denied|notallowed/i.test(err.message)
             ? 'Izin kamera ditolak browser. Aktifkan izin kamera pada bilah alamat, lalu coba lagi.'
@@ -257,11 +273,8 @@ export const BarcodeScannerPanel: React.FC<BarcodeScannerPanelProps> = ({
 
       {mode === 'camera' && (
         <div className="mt-4 space-y-3">
-          <div className="relative overflow-hidden rounded-lg border border-slate-200 bg-slate-900/5">
-            <div
-              id="qr-camera-region"
-              className={`w-full ${cameraActive ? 'min-h-[240px]' : 'h-[168px] flex items-center justify-center'}`}
-            />
+          <div className="relative h-[240px] overflow-hidden rounded-lg border border-slate-200 bg-slate-900/5">
+            <div id="qr-camera-region" className="h-full w-full" />
             {!cameraActive && (
               <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-50 px-4 text-center">
                 <Camera className="h-7 w-7 text-slate-400" aria-hidden="true" />

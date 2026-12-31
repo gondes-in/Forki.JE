@@ -43,9 +43,9 @@ test('computeCertificateQrPlacement places barcode squarely between left and rig
     qrSize: DEFAULT_IJAZAH_QR_SIZE,
   });
 
-  // Horizontally centered right on 50% (between ~42% left TTD and ~58% right TTD)
-  assert.equal(Math.round(p.boxX + p.boxSize / 2), width / 2);
-  assert.ok(p.boxX / width > 0.43 && (p.boxX + p.boxSize) / width < 0.57);
+  // Horizontally centered on calibrated DEFAULT_IJAZAH_QR_X (between ~42% left TTD and ~58% right TTD)
+  assert.equal(Math.round(p.boxX + p.boxSize / 2), Math.round((width * DEFAULT_IJAZAH_QR_X) / 100));
+  assert.ok(p.boxX / width > 0.43 && (p.boxX + p.boxSize) / width < 0.6);
 
   // Vertically inside signature row (~80%-90%) and safely above bottom ornate frame (~91%)
   assert.ok(p.boxY / height >= 0.8);

@@ -123,13 +123,21 @@
 }
 
 /* Override html5-qrcode default clunky styling */
-#qr-camera-region video {
-  border-radius: 8px !important;
-  object-fit: cover !important;
+#qr-camera-region,
+#shindoka-public-qr-region,
+#portal-qr-region {
+  border: none !important;
+  width: 100% !important;
+  height: 100% !important;
 }
 
-#qr-camera-region {
-  border: none !important;
+#qr-camera-region video,
+#shindoka-public-qr-region video,
+#portal-qr-region video {
+  border-radius: 8px !important;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
 }
 
 /* Print surface rules: isolate printed certificate or QR cards cleanly */

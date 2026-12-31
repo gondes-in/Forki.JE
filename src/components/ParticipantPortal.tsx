@@ -421,6 +421,7 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
   const startCamera = useCallback(async () => {
     setCameraError(null);
     setCameraOpen(true);
+    let handled = false;
     setTimeout(async () => {
       try {
         const available = await Html5Qrcode.getCameras();
@@ -438,11 +439,26 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
         qrRef.current = scanner;
         await scanner.start(
           cameraId,
-          { fps: 10, qrbox: { width: 220, height: 180 } },
+          {
+            fps: 10,
+            aspectRatio: 4 / 3,
+            qrbox: (vw, vh) => {
+              const side = Math.max(140, Math.round(Math.min(vw, vh) * 0.7));
+              return { width: side, height: side };
+            },
+          },
           (decoded) => {
+            if (handled) return;
             const val = decoded.trim();
             if (!val) return;
+            handled = true;
             setCodeInput(val);
+            try {
+              if (scanner.isScanning) void scanner.stop();
+            } catch {
+              // ignore
+            }
+            setCameraOpen(false);
             void handleLookup(val);
           },
           () => {}
@@ -972,7 +988,9 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
 
                 {cameraOpen && certSearchMode === 'code' && (
                   <div className="overflow-hidden rounded-lg border border-neutral-200 bg-neutral-50 p-2">
-                    <div id="portal-qr-region" className="mx-auto w-full max-w-[320px]" />
+                    <div className="mx-auto aspect-[4/3] w-full max-w-[320px] overflow-hidden rounded-lg bg-neutral-900">
+                      <div id="portal-qr-region" className="h-full w-full" />
+                    </div>
                     <p className="mt-2 text-center text-xs text-neutral-600">
                       Arahkan kamera ke barcode atau QR Code kartu peserta Anda.
                     </p>

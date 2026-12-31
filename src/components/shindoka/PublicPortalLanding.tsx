@@ -31,7 +31,15 @@ interface PublicPortalLandingProps {
   onEnterAdminDashboard: () => void;
 }
 
-const SUPPORTED_QR_FORMATS = [Html5QrcodeSupportedFormats.QR_CODE];
+const SUPPORTED_QR_FORMATS = [
+  Html5QrcodeSupportedFormats.QR_CODE,
+  Html5QrcodeSupportedFormats.CODE_128,
+  Html5QrcodeSupportedFormats.CODE_39,
+  Html5QrcodeSupportedFormats.EAN_13,
+  Html5QrcodeSupportedFormats.EAN_8,
+  Html5QrcodeSupportedFormats.UPC_A,
+  Html5QrcodeSupportedFormats.ITF,
+];
 
 const SHINDOKA_QR_SEAL_DATA_URL = `data:image/svg+xml;utf8,${encodeURIComponent(
   `<svg width="200" height="200" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -63,8 +71,11 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
   const [nameMatches, setNameMatches] = useState<ShindokaParticipant[]>([]);
 
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const qrScannerRef = useRef<Html5Qrcode | null>(null);
+  const cameraSessionRef = useRef(0);
+  const scanLockRef = useRef(false);
 
   const [portalQrUrl, setPortalQrUrl] = useState('');
   const [qrFullscreen, setQrFullscreen] = useState(false);
@@ -100,19 +111,19 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
   }, [portalRootUrl]);
 
   const stopCamera = useCallback(async () => {
+    cameraSessionRef.current += 1;
+    scanLockRef.current = false;
+    setCameraReady(false);
+    setCameraOpen(false);
     const inst = qrScannerRef.current;
-    if (!inst) {
-      setCameraOpen(false);
-      return;
-    }
+    qrScannerRef.current = null;
+    if (!inst) return;
     try {
       if (inst.isScanning) await inst.stop();
       inst.clear();
     } catch {
       // ignore stop errors
     }
-    qrScannerRef.current = null;
-    setCameraOpen(false);
   }, []);
 
   useEffect(() => {
@@ -123,8 +134,10 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
 
   const handleDecodedQr = useCallback(
     (decodedText: string) => {
+      if (scanLockRef.current) return;
       const raw = decodedText.trim();
       if (!raw) return;
+      scanLockRef.current = true;
 
       try {
         if (/^https?:\/\//i.test(raw)) {
@@ -147,11 +160,18 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
   );
 
   const startCamera = useCallback(async () => {
+    await stopCamera();
+    const sessionId = ++cameraSessionRef.current;
+    scanLockRef.current = false;
     setCameraError(null);
+    setCameraReady(false);
     setCameraOpen(true);
+
     window.setTimeout(async () => {
+      if (cameraSessionRef.current !== sessionId) return;
       try {
         const cameras = await Html5Qrcode.getCameras();
+        if (cameraSessionRef.current !== sessionId) return;
         if (!cameras.length) {
           setCameraError('Kamera tidak terdeteksi di perangkat ini.');
           setCameraOpen(false);
@@ -166,18 +186,38 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
         qrScannerRef.current = scanner;
         await scanner.start(
           cameraId,
-          { fps: 10, qrbox: { width: 220, height: 220 } },
+          {
+            fps: 10,
+            aspectRatio: 4 / 3,
+            qrbox: (vw, vh) => {
+              const side = Math.max(140, Math.round(Math.min(vw, vh) * 0.72));
+              return { width: side, height: side };
+            },
+          },
           (decoded) => handleDecodedQr(decoded),
           () => undefined
         );
+        if (cameraSessionRef.current !== sessionId) {
+          try {
+            if (scanner.isScanning) await scanner.stop();
+            scanner.clear();
+          } catch {
+            // ignore race cleanup
+          }
+          if (qrScannerRef.current === scanner) qrScannerRef.current = null;
+          return;
+        }
+        setCameraReady(true);
       } catch {
+        if (cameraSessionRef.current !== sessionId) return;
         setCameraError(
           'Izin kamera ditolak atau tidak tersedia. Masukkan Nomor Ijazah secara manual.'
         );
+        setCameraReady(false);
         setCameraOpen(false);
       }
-    }, 120);
-  }, [handleDecodedQr]);
+    }, 80);
+  }, [handleDecodedQr, stopCamera]);
 
   const handlePublicSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -320,7 +360,11 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
       </header>
 
       {/* Main Content */}
-      <main className="flex flex-1 items-center">
+      <main
+        className={`flex flex-1 ${
+          pageView === 'portal' ? 'items-start' : 'items-center'
+        }`}
+      >
         {pageView === 'admin_login' ? (
           <div
             className={`mx-auto flex w-full justify-center ${
@@ -602,12 +646,17 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
 
                 {cameraOpen && searchMode === 'nomor' && (
                   <div className="overflow-hidden rounded-lg border border-neutral-200 bg-neutral-50 p-3">
-                    <div
-                      id="shindoka-public-qr-region"
-                      className="mx-auto w-full max-w-[300px]"
-                    />
+                    <div className="relative mx-auto aspect-[4/3] w-full max-w-[300px] overflow-hidden rounded-lg bg-neutral-900">
+                      <div id="shindoka-public-qr-region" className="h-full w-full" />
+                      {!cameraReady && (
+                        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-neutral-900/90 text-xs text-white">
+                          <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                          <span>Menyalakan kamera…</span>
+                        </div>
+                      )}
+                    </div>
                     <p className="mt-2 text-center text-xs text-neutral-600">
-                      Arahkan kamera ke kode QR pada lembar ijazah.
+                      Arahkan kamera ke kode QR atau barcode pada lembar ijazah.
                     </p>
                   </div>
                 )}
