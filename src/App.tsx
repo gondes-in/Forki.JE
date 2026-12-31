@@ -59,6 +59,7 @@ function readQueryNoParam(): string | null {
 export function App() {
   const [queryNo, setQueryNo] = useState<string | null>(() => readQueryNoParam());
   const [surfaceMode, setSurfaceMode] = useState<'umum' | 'admin'>('umum');
+  const [landingInitialView, setLandingInitialView] = useState<'umum' | 'portal'>('umum');
 
   const [participants, setParticipants] = useState<ShindokaParticipant[]>([]);
   const [previewParticipantId, setPreviewParticipantId] = useState<string>('');
@@ -228,7 +229,8 @@ export function App() {
     setQueryNo(normalized);
   };
 
-  const closeVerifyRoute = () => {
+  const closeVerifyRoute = (targetView: 'umum' | 'portal' = 'umum') => {
+    setLandingInitialView(targetView);
     window.history.pushState({}, '', window.location.pathname);
     setQueryNo(null);
   };
@@ -245,7 +247,12 @@ export function App() {
     return (
       <PublicVerificationView
         rawQueryNo={queryNo}
-        onBackToGenerator={closeVerifyRoute}
+        onBackToGenerator={() => closeVerifyRoute('umum')}
+        onRetrySearch={
+          hasStudioAccess && surfaceMode === 'admin'
+            ? () => closeVerifyRoute('umum')
+            : () => closeVerifyRoute('portal')
+        }
         backLabel={hasStudioAccess && surfaceMode === 'admin' ? 'Dashboard Admin' : 'Laman Umum'}
       />
     );
@@ -255,6 +262,7 @@ export function App() {
   if (!hasStudioAccess || surfaceMode === 'umum') {
     return (
       <PublicPortalLanding
+        initialView={landingInitialView}
         supabaseConfigured={supabaseConfigured}
         isAdminLoggedIn={hasStudioAccess}
         adminLabel={activeAdminLabel}

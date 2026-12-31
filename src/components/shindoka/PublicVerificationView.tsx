@@ -6,7 +6,11 @@ import {
   Download,
   ExternalLink,
   FileText,
+  FileX2,
+  Home,
   Loader2,
+  RefreshCw,
+  SearchX,
 } from 'lucide-react';
 import type { CertificateConfig, Participant, TemplateAssetId } from '../../types';
 import type { ShindokaParticipant } from '../../types/shindoka';
@@ -30,6 +34,7 @@ import { ShindokaLogo } from './ShindokaLogo';
 interface PublicVerificationViewProps {
   rawQueryNo: string;
   onBackToGenerator?: () => void;
+  onRetrySearch?: () => void;
   backLabel?: string;
 }
 
@@ -97,6 +102,7 @@ function shindokaToCertificateParticipant(record: ShindokaParticipant): Particip
 export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
   rawQueryNo,
   onBackToGenerator,
+  onRetrySearch,
   backLabel = 'Laman Umum',
 }) => {
   const normalizedKey = normalizeQrKey(rawQueryNo);
@@ -110,6 +116,7 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
   const [isDownloading, setIsDownloading] = useState(false);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const { forceMobile, zoom, minHeightPx } = usePhoneViewportMetrics();
 
   useEffect(() => {
@@ -166,7 +173,7 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [rawQueryNo]);
+  }, [rawQueryNo, reloadNonce]);
 
   const certParticipant = useMemo(
     () => (record ? shindokaToCertificateParticipant(record) : null),
@@ -276,32 +283,130 @@ export const PublicVerificationView: React.FC<PublicVerificationViewProps> = ({
               </p>
             </div>
           ) : errorMsg && !record ? (
-            <div className="px-6 py-10 text-center">
-              <AlertTriangle className="mx-auto h-9 w-9 text-amber-600" />
-              <h1 className="mt-3 font-[family-name:var(--font-display)] text-lg font-bold text-neutral-950">
-                Koneksi Verifikasi Bermasalah
-              </h1>
-              <p className="mt-1.5 text-sm leading-relaxed text-neutral-600">{errorMsg}</p>
+            <div>
+              <div className="flex items-center justify-between gap-2 border-b border-amber-200/80 bg-gradient-to-r from-amber-50 via-amber-50/70 to-white px-5 py-3.5">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
+                  <span className="text-xs font-bold tracking-wide text-amber-900">
+                    KONEKSI VERIFIKASI BERMASALAH
+                  </span>
+                </div>
+              </div>
+              <div className={`px-5 py-9 text-center ${forceMobile ? '' : 'sm:px-8 sm:py-11'}`}>
+                <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-amber-200 bg-amber-50 text-amber-700 shadow-xs">
+                  <AlertTriangle className="h-7 w-7" aria-hidden="true" />
+                </div>
+                <h1 className="mt-4 font-[family-name:var(--font-display)] text-xl font-bold tracking-[-0.015em] text-neutral-950">
+                  Gagal Memuat Data Sertifikat
+                </h1>
+                <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-neutral-600">
+                  {errorMsg}
+                </p>
+                <div
+                  className={`mt-7 flex flex-col gap-2.5 ${
+                    forceMobile ? '' : 'sm:flex-row sm:justify-center'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setReloadNonce((n) => n + 1)}
+                    className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-neutral-950 px-5 text-sm font-semibold text-white transition-colors hover:bg-neutral-800 whitespace-nowrap"
+                  >
+                    <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                    Coba Lagi
+                  </button>
+                  {(onRetrySearch || onBackToGenerator) && (
+                    <button
+                      type="button"
+                      onClick={onRetrySearch || onBackToGenerator}
+                      className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-neutral-300 bg-white px-5 text-sm font-semibold text-neutral-800 transition-colors hover:border-neutral-400 hover:bg-neutral-50 whitespace-nowrap"
+                    >
+                      <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                      Kembali
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           ) : !record ? (
             <div>
-              <div className="flex items-center gap-2.5 border-b border-red-200 bg-red-50/80 px-5 py-3.5">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-red-700" />
-                <span className="text-xs font-bold tracking-wide text-red-900">
-                  DATA TIDAK DITEMUKAN
+              <div className="flex items-center justify-between gap-2 border-b border-red-200/80 bg-gradient-to-r from-red-50 via-red-50/70 to-white px-5 py-3.5">
+                <div className="flex items-center gap-2">
+                  <FileX2 className="h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+                  <span className="text-xs font-bold tracking-wide text-red-900">
+                    SERTIFIKAT TIDAK DITEMUKAN
+                  </span>
+                </div>
+                <span className="font-mono text-[11px] font-medium text-red-800/80">
+                  Belum Terdaftar
                 </span>
               </div>
-              <div className="px-6 py-9 text-center">
-                <h1 className="font-[family-name:var(--font-display)] text-xl font-bold text-neutral-950">
-                  Nomor Ijazah Tidak Terdaftar
+
+              <div className={`px-5 py-9 text-center ${forceMobile ? '' : 'sm:px-8 sm:py-11'}`}>
+                <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-red-200/90 bg-red-50 text-red-700 shadow-xs">
+                  <SearchX className="h-7 w-7" aria-hidden="true" />
+                </div>
+
+                <h1 className="mt-4 font-[family-name:var(--font-display)] text-xl font-bold tracking-[-0.015em] text-neutral-950">
+                  Ijazah / Sertifikat Tidak Tersedia
                 </h1>
-                <p className="mt-2 text-sm leading-relaxed text-neutral-600">
-                  Kode verifikasi{' '}
-                  <span className="font-mono font-semibold text-neutral-950">
-                    {normalizedKey || '-'}
-                  </span>{' '}
-                  belum tersedia pada database ijazah resmi SHINDOKA.
+
+                <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-neutral-600">
+                  Data sertifikat dengan kode atau nomor berikut belum ditemukan pada basis data resmi SHINDOKA:
                 </p>
+
+                <div className="mx-auto mt-3 inline-flex max-w-full items-center rounded-lg border border-neutral-200 bg-neutral-50 px-3.5 py-2">
+                  <span className="truncate font-mono text-xs font-semibold text-neutral-900">
+                    {normalizedKey || rawQueryNo || '-'}
+                  </span>
+                </div>
+
+                <div className="mx-auto mt-6 max-w-md rounded-xl border border-neutral-200/90 bg-neutral-50/70 p-4 text-left">
+                  <p className="text-xs font-semibold text-neutral-900">
+                    Hal yang dapat diperiksa:
+                  </p>
+                  <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-neutral-600">
+                    <li className="flex items-start gap-2">
+                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-red-700/70" />
+                      <span>Pastikan penulisan nomor ijazah atau hasil pindai QR Code sudah benar.</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-red-700/70" />
+                      <span>Coba kembali dan cari menggunakan <strong>Nama Lengkap</strong> peserta.</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-red-700/70" />
+                      <span>Hubungi pengurus Pengcab atau panitia jika sertifikat baru saja diterbitkan.</span>
+                    </li>
+                  </ul>
+                </div>
+
+                <div
+                  className={`mt-7 flex flex-col gap-2.5 ${
+                    forceMobile ? '' : 'sm:flex-row sm:justify-center'
+                  }`}
+                >
+                  {(onRetrySearch || onBackToGenerator) && (
+                    <button
+                      type="button"
+                      onClick={onRetrySearch || onBackToGenerator}
+                      className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-neutral-950 px-6 text-sm font-semibold text-white transition-colors hover:bg-neutral-800 whitespace-nowrap"
+                    >
+                      <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                      Kembali &amp; Cek Ulang
+                    </button>
+                  )}
+                  {onBackToGenerator && onRetrySearch && (
+                    <button
+                      type="button"
+                      onClick={onBackToGenerator}
+                      className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-neutral-300 bg-white px-5 text-sm font-semibold text-neutral-800 transition-colors hover:border-neutral-400 hover:bg-neutral-50 whitespace-nowrap"
+                    >
+                      <Home className="h-4 w-4" aria-hidden="true" />
+                      {backLabel}
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           ) : (

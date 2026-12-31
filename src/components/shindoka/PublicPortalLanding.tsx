@@ -11,7 +11,9 @@ import {
   EyeOff,
   Loader2,
   Maximize2,
+  RotateCcw,
   Search,
+  SearchX,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -24,6 +26,7 @@ import { usePhoneViewportMetrics } from '../../lib/phoneLayout';
 import { ShindokaLogo } from './ShindokaLogo';
 
 interface PublicPortalLandingProps {
+  initialView?: 'umum' | 'portal' | 'admin_login';
   supabaseConfigured: boolean;
   isAdminLoggedIn: boolean;
   adminLabel?: string | null;
@@ -53,13 +56,14 @@ const SHINDOKA_QR_SEAL_DATA_URL = `data:image/svg+xml;utf8,${encodeURIComponent(
 )}`;
 
 export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
+  initialView = 'umum',
   supabaseConfigured,
   isAdminLoggedIn,
   adminLabel,
   onOpenVerifyByNo,
   onEnterAdminDashboard,
 }) => {
-  const [pageView, setPageView] = useState<'umum' | 'portal' | 'admin_login'>('umum');
+  const [pageView, setPageView] = useState<'umum' | 'portal' | 'admin_login'>(initialView);
   const [searchMode, setSearchMode] = useState<'nomor' | 'nama'>('nomor');
 
   const [nomorInput, setNomorInput] = useState('');
@@ -68,6 +72,7 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
   const [wilayahInput, setWilayahInput] = useState('');
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [notFoundInfo, setNotFoundInfo] = useState<{ name: string; filter: string } | null>(null);
   const [nameMatches, setNameMatches] = useState<ShindokaParticipant[]>([]);
 
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -222,6 +227,7 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
   const handlePublicSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSearchError(null);
+    setNotFoundInfo(null);
     setNameMatches([]);
 
     if (searchMode === 'nomor') {
@@ -251,11 +257,7 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
         const filterSummary = [pengcabInput.trim(), wilayahInput.trim()]
           .filter(Boolean)
           .join(', ');
-        setSearchError(
-          filterSummary
-            ? `Ijazah atas nama "${cleanName}" (${filterSummary}) tidak ditemukan di database SHINDOKA.`
-            : `Ijazah atas nama "${cleanName}" tidak ditemukan di database SHINDOKA.`
-        );
+        setNotFoundInfo({ name: cleanName, filter: filterSummary });
         return;
       }
       if (rows.length === 1) {
@@ -512,6 +514,7 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
                   onClick={() => {
                     setSearchMode('nomor');
                     setSearchError(null);
+                    setNotFoundInfo(null);
                     setNameMatches([]);
                   }}
                   className={`flex-1 rounded px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
@@ -529,6 +532,7 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
                   onClick={() => {
                     setSearchMode('nama');
                     setSearchError(null);
+                    setNotFoundInfo(null);
                     setNameMatches([]);
                     void stopCamera();
                   }}
@@ -672,6 +676,59 @@ export const PublicPortalLanding: React.FC<PublicPortalLandingProps> = ({
                   >
                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
                     <span>{searchError}</span>
+                  </div>
+                )}
+
+                {notFoundInfo && (
+                  <div className="overflow-hidden rounded-xl border border-red-200/90 bg-white shadow-xs">
+                    <div className="flex items-center gap-2 border-b border-red-200/80 bg-gradient-to-r from-red-50 via-red-50/70 to-white px-4 py-2.5">
+                      <SearchX className="h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+                      <span className="text-[11px] font-bold tracking-wide text-red-900">
+                        SERTIFIKAT TIDAK DITEMUKAN
+                      </span>
+                    </div>
+                    <div className={`p-4 text-center ${forceMobile ? '' : 'sm:p-5'}`}>
+                      <p className="text-sm font-semibold text-neutral-950">
+                        Data atas nama &ldquo;{notFoundInfo.name}&rdquo; belum tersedia
+                      </p>
+                      <p className="mt-1 text-xs leading-relaxed text-neutral-600">
+                        {notFoundInfo.filter
+                          ? `Pencarian pada filter (${notFoundInfo.filter}) tidak menemukan ijazah yang cocok. Coba kosongkan kolom filter opsional atau periksa ejaan nama.`
+                          : 'Pastikan ejaan nama lengkap sesuai dengan yang tertera pada ijazah, atau coba periksa menggunakan Nomor Ijazah.'}
+                      </p>
+                      <div
+                        className={`mt-4 flex flex-col gap-2 ${
+                          forceMobile ? '' : 'sm:flex-row sm:justify-center'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNotFoundInfo(null);
+                            setNamaInput('');
+                            setPengcabInput('');
+                            setWilayahInput('');
+                          }}
+                          className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-neutral-950 px-4 text-xs font-semibold text-white transition-colors hover:bg-neutral-800 whitespace-nowrap"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                          Cari Ulang
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void stopCamera();
+                            setNotFoundInfo(null);
+                            setSearchError(null);
+                            setPageView('umum');
+                          }}
+                          className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-4 text-xs font-semibold text-neutral-800 transition-colors hover:border-neutral-400 hover:bg-neutral-50 whitespace-nowrap"
+                        >
+                          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                          Kembali ke Beranda
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 )}
 
