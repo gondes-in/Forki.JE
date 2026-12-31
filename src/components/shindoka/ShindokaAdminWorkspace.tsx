@@ -124,8 +124,25 @@ interface ShindokaAdminWorkspaceProps {
   onLogout: () => void;
   // State untuk 3 menu baru Ijazah SHINDOKA
   ijazahParticipants: ShindokaParticipant[];
+  ijazahEventFolders?: string[];
+  activeIjazahEventFolder?: string;
+  onChangeActiveIjazahEventFolder?: (folder: string) => void;
+  onCreateIjazahEventFolder?: (name: string) => { ok: boolean; error?: string };
+  onRenameIjazahEventFolder?: (
+    oldName: string,
+    newName: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteIjazahEventFolder?: (
+    folderName: string,
+    mode: 'unassign' | 'delete-participants'
+  ) => Promise<void>;
+  onMoveIjazahParticipantsToFolder?: (ids: string[], folderName: string) => Promise<void>;
   activePreviewIjazah: ShindokaParticipant;
-  onReplaceIjazahParticipants: (rows: ShindokaParticipant[], info: string) => void;
+  onReplaceIjazahParticipants: (
+    rows: ShindokaParticipant[],
+    info: string,
+    options?: { targetFolder?: string; append?: boolean }
+  ) => void;
   onAddIjazahParticipant?: (row: ShindokaParticipant) => void | Promise<void>;
   onUpdateIjazahParticipant: (id: string, patch: Partial<ShindokaParticipant>) => void | Promise<void>;
   onDeleteIjazahParticipant?: (row: ShindokaParticipant) => void | Promise<void>;
@@ -159,6 +176,13 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
   onOpenVerifyRoute,
   onLogout,
   ijazahParticipants,
+  ijazahEventFolders = [],
+  activeIjazahEventFolder,
+  onChangeActiveIjazahEventFolder,
+  onCreateIjazahEventFolder,
+  onRenameIjazahEventFolder,
+  onDeleteIjazahEventFolder,
+  onMoveIjazahParticipantsToFolder,
   activePreviewIjazah,
   onReplaceIjazahParticipants,
   onAddIjazahParticipant,
@@ -1196,6 +1220,13 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                   isAdminLoggedIn={hasCloudAdmin}
                   onOpenAdminLogin={onOpenSupabaseLoginModal}
                   syncingSupabase={syncingIjazahSupabase}
+                  eventFolders={ijazahEventFolders}
+                  activeEventFolder={activeIjazahEventFolder}
+                  onChangeActiveEventFolder={onChangeActiveIjazahEventFolder}
+                  onCreateEventFolder={onCreateIjazahEventFolder}
+                  onRenameEventFolder={onRenameIjazahEventFolder}
+                  onDeleteEventFolder={onDeleteIjazahEventFolder}
+                  onMoveParticipantsToFolder={onMoveIjazahParticipantsToFolder}
                 />
               )}
 
@@ -1223,6 +1254,7 @@ export const ShindokaAdminWorkspace: React.FC<ShindokaAdminWorkspaceProps> = ({
                       ? ijazahParticipants
                       : [activePreviewIjazah]
                   }
+                  eventFolders={ijazahEventFolders}
                   selectedPreviewParticipant={activePreviewIjazah}
                   onSelectPreviewParticipant={onSelectPreviewIjazahId}
                   layout={ijazahLayout}

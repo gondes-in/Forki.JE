@@ -25,6 +25,12 @@ import {
   buildVerificationUrl,
 } from '../../lib/shindokaNormalizer';
 import {
+  ALL_EVENT_FOLDERS_ID,
+  UNGROUPED_EVENT_FOLDER_ID,
+  deriveEventFolderSummaries,
+  matchesEventFolderFilter,
+} from '../../lib/shindokaEventFolders';
+import {
   downloadBulkIjazahZipPdf,
   downloadSingleIjazahPdf,
   downloadSingleIjazahPng,
@@ -48,6 +54,7 @@ import { loadDriveFolderInput, saveDriveFolderInput } from '../../lib/shindokaPr
 
 interface GenerateDriveBatchPanelProps {
   participants: ShindokaParticipant[];
+  eventFolders?: string[];
   selectedPreviewParticipant: ShindokaParticipant;
   onSelectPreviewParticipant: (id: string) => void;
   layout: ShindokaLayoutConfig;
@@ -64,6 +71,7 @@ function sleep(ms: number): Promise<void> {
 
 export const GenerateDriveBatchPanel: React.FC<GenerateDriveBatchPanelProps> = ({
   participants,
+  eventFolders = [],
   selectedPreviewParticipant,
   onSelectPreviewParticipant,
   layout,
@@ -73,6 +81,7 @@ export const GenerateDriveBatchPanel: React.FC<GenerateDriveBatchPanelProps> = (
   onOpenVerifyRoutePreview,
   isAdminLoggedIn,
 }) => {
+  const [selectedEventFolder, setSelectedEventFolder] = useState<string>(ALL_EVENT_FOLDERS_ID);
   const [previewDataUrl, setPreviewDataUrl] = useState<string>('');
   const [renderingPreview, setRenderingPreview] = useState(false);
   const [singleLoading, setSingleLoading] = useState<'png' | 'pdf' | null>(null);
@@ -142,10 +151,20 @@ export const GenerateDriveBatchPanel: React.FC<GenerateDriveBatchPanelProps> = (
     };
   }, [selectedPreviewParticipant, layout, templateSrc, verifyBaseUrl]);
 
+  const folderSummary = useMemo(
+    () => deriveEventFolderSummaries(participants, eventFolders),
+    [participants, eventFolders]
+  );
+
+  const folderScopedParticipants = useMemo(
+    () => participants.filter((p) => matchesEventFolderFilter(p, selectedEventFolder)),
+    [participants, selectedEventFolder]
+  );
+
   const targetParticipants = useMemo(() => {
-    const checked = participants.filter((p) => p.selected);
-    return checked.length > 0 ? checked : participants;
-  }, [participants]);
+    const checked = folderScopedParticipants.filter((p) => p.selected);
+    return checked.length > 0 ? checked : folderScopedParticipants;
+  }, [folderScopedParticipants]);
 
   const resolvedFolderId = useMemo(
     () => resolveFolderIdFromInput(folderInput),
@@ -489,6 +508,37 @@ export const GenerateDriveBatchPanel: React.FC<GenerateDriveBatchPanelProps> = (
           <p className="mt-1 text-xs leading-relaxed text-slate-600">
             Semua file dirender langsung menjadi PDF melalui HTML5 Canvas di browser dengan nama <code className="font-mono">{'{Nama}'}.pdf</code> (otomatis memakai <code className="font-mono">{'{Nama} - {No}'}.pdf</code> bila ada nama ganda).
           </p>
+
+          {(folderSummary.folders.length > 0 || folderSummary.ungroupedCount > 0) && (
+            <div className="mt-3.5 flex flex-wrap items-center gap-2">
+              <label
+                htmlFor="batch-event-folder-filter"
+                className="text-[11px] font-semibold text-slate-700"
+              >
+                Filter Folder Event:
+              </label>
+              <select
+                id="batch-event-folder-filter"
+                value={selectedEventFolder}
+                onChange={(e) => setSelectedEventFolder(e.target.value)}
+                className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
+              >
+                <option value={ALL_EVENT_FOLDERS_ID}>
+                  Semua Event ({participants.length})
+                </option>
+                {folderSummary.folders.map((folder) => (
+                  <option key={folder.name} value={folder.name}>
+                    {folder.name} ({folder.count})
+                  </option>
+                ))}
+                {folderSummary.ungroupedCount > 0 && (
+                  <option value={UNGROUPED_EVENT_FOLDER_ID}>
+                    Tanpa Folder ({folderSummary.ungroupedCount})
+                  </option>
+                )}
+              </select>
+            </div>
+          )}
 
           <div className="mt-4 flex flex-wrap items-center gap-2.5">
             <button

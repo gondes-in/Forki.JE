@@ -94,6 +94,7 @@ export interface ShindokaParticipant {
   fotoDriveUrl: string;
   pdfDriveUrl: string;
   extraColumns: Record<string, string>;
+  eventFolder?: string;
   sourceSheet?: string;
   selected?: boolean;
 }

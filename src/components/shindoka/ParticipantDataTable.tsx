@@ -7,7 +7,11 @@ import {
   Edit3,
   Eye,
   FileSpreadsheet,
+  Folder,
+  FolderInput,
   FolderOpen,
+  FolderPlus,
+  Pencil,
   Plus,
   Search,
   Square,
@@ -18,6 +22,16 @@ import {
 import type { ShindokaParticipant } from '../../types/shindoka';
 import { formatTingkatSabuk, normalizeQrKey } from '../../lib/shindokaNormalizer';
 import {
+  ALL_EVENT_FOLDERS_ID,
+  UNGROUPED_EVENT_FOLDER_ID,
+  deriveEventFolderSummaries,
+  getParticipantEventFolder,
+  matchesEventFolderFilter,
+  mergeEventFolderNames,
+  normalizeEventFolderName,
+  withParticipantEventFolder,
+} from '../../lib/shindokaEventFolders';
+import {
   downloadSampleShindokaExcel,
   parseUploadedSpreadsheetFiles,
 } from '../../lib/shindokaSpreadsheet';
@@ -25,7 +39,11 @@ import { GoogleDriveTemplatePickerModal } from '../GoogleDriveTemplatePickerModa
 
 interface ParticipantDataTableProps {
   participants: ShindokaParticipant[];
-  onReplaceParticipants: (rows: ShindokaParticipant[], sourceInfo: string) => void;
+  onReplaceParticipants: (
+    rows: ShindokaParticipant[],
+    sourceInfo: string,
+    options?: { targetFolder?: string; append?: boolean }
+  ) => void;
   onAddParticipant?: (participant: ShindokaParticipant) => void | Promise<void>;
   onUpdateParticipant: (id: string, patch: Partial<ShindokaParticipant>) => void | Promise<void>;
   onDeleteParticipant?: (participant: ShindokaParticipant) => void;
@@ -38,6 +56,19 @@ interface ParticipantDataTableProps {
   onOpenAdminLogin: () => void;
   syncingSupabase: boolean;
   compactMode?: boolean;
+  eventFolders?: string[];
+  activeEventFolder?: string;
+  onChangeActiveEventFolder?: (folder: string) => void;
+  onCreateEventFolder?: (name: string) => { ok: boolean; error?: string };
+  onRenameEventFolder?: (
+    oldName: string,
+    newName: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteEventFolder?: (
+    folderName: string,
+    mode: 'unassign' | 'delete-participants'
+  ) => Promise<void>;
+  onMoveParticipantsToFolder?: (ids: string[], folderName: string) => Promise<void>;
 }
 
 interface ParticipantDraftForm {
@@ -53,6 +84,7 @@ interface ParticipantDraftForm {
   kyu: string;
   dikeluarkan: string;
   padaTanggal: string;
+  eventFolder: string;
   fotoDriveUrl: string;
   pdfDriveUrl: string;
 }
@@ -70,6 +102,7 @@ const EMPTY_DRAFT: ParticipantDraftForm = {
   kyu: '',
   dikeluarkan: '',
   padaTanggal: '',
+  eventFolder: '',
   fotoDriveUrl: '',
   pdfDriveUrl: '',
 };
@@ -91,7 +124,25 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
   onOpenAdminLogin,
   syncingSupabase,
   compactMode = false,
+  eventFolders = [],
+  activeEventFolder = ALL_EVENT_FOLDERS_ID,
+  onChangeActiveEventFolder,
+  onCreateEventFolder,
+  onRenameEventFolder,
+  onDeleteEventFolder,
+  onMoveParticipantsToFolder,
 }) => {
+  const [internalActiveFolder, setInternalActiveFolder] = useState<string>(ALL_EVENT_FOLDERS_ID);
+  const currentActiveFolder = onChangeActiveEventFolder ? activeEventFolder : internalActiveFolder;
+  const setCurrentActiveFolder = (next: string) => {
+    if (onChangeActiveEventFolder) {
+      onChangeActiveEventFolder(next);
+    } else {
+      setInternalActiveFolder(next);
+    }
+    setPage(1);
+  };
+
   const [search, setSearch] = useState('');
   const [pengcabFilter, setPengcabFilter] = useState('');
   const [sabukFilter, setSabukFilter] = useState('');
@@ -103,28 +154,61 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [driveImportOpen, setDriveImportOpen] = useState(false);
 
+  const [importTargetFolder, setImportTargetFolder] = useState<string>('__active__');
+  const [appendOnImport, setAppendOnImport] = useState<boolean>(true);
+  const [moveTargetFolder, setMoveTargetFolder] = useState<string>('');
+
+  const [folderModal, setFolderModal] = useState<{
+    mode: 'create' | 'rename';
+    oldName?: string;
+    name: string;
+    error: string | null;
+    submitting: boolean;
+  } | null>(null);
+
+  const [deleteFolderModal, setDeleteFolderModal] = useState<{
+    folderName: string;
+    count: number;
+    submitting: boolean;
+  } | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const folderSummary = useMemo(
+    () => deriveEventFolderSummaries(participants, eventFolders),
+    [participants, eventFolders]
+  );
+
+  const allFolderNames = useMemo(
+    () => mergeEventFolderNames(eventFolders, participants),
+    [eventFolders, participants]
+  );
+
+  const folderScopedParticipants = useMemo(
+    () => participants.filter((p) => matchesEventFolderFilter(p, currentActiveFolder)),
+    [participants, currentActiveFolder]
+  );
 
   const pengcabOptions = useMemo(() => {
     const set = new Set<string>();
-    participants.forEach((p) => {
+    folderScopedParticipants.forEach((p) => {
       if (p.pengcab) set.add(p.pengcab);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [participants]);
+  }, [folderScopedParticipants]);
 
   const sabukOptions = useMemo(() => {
     const set = new Set<string>();
-    participants.forEach((p) => {
+    folderScopedParticipants.forEach((p) => {
       if (p.tingkatSabuk) set.add(p.tingkatSabuk);
       else if (p.sabuk) set.add(p.sabuk);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [participants]);
+  }, [folderScopedParticipants]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return participants.filter((p) => {
+    return folderScopedParticipants.filter((p) => {
       if (pengcabFilter && p.pengcab !== pengcabFilter) return false;
       const sabukLabel = p.tingkatSabuk || p.sabuk;
       if (sabukFilter && sabukLabel !== sabukFilter) return false;
@@ -132,10 +216,11 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
       return (
         p.nama.toLowerCase().includes(q) ||
         p.nomorIjazah.toLowerCase().includes(q) ||
-        p.qrKey.toLowerCase().includes(q)
+        p.qrKey.toLowerCase().includes(q) ||
+        getParticipantEventFolder(p).toLowerCase().includes(q)
       );
     });
-  }, [participants, search, pengcabFilter, sabukFilter]);
+  }, [folderScopedParticipants, search, pengcabFilter, sabukFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -145,8 +230,8 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
   }, [filtered, safePage]);
 
   const selectedParticipants = useMemo(
-    () => participants.filter((p) => p.selected),
-    [participants]
+    () => folderScopedParticipants.filter((p) => p.selected),
+    [folderScopedParticipants]
   );
 
   const allFilteredSelected =
@@ -163,9 +248,31 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
         setUploadStatus(null);
         return;
       }
+
+      let resolvedTargetFolder: string | undefined;
+      if (importTargetFolder === '__active__') {
+        if (
+          currentActiveFolder !== ALL_EVENT_FOLDERS_ID &&
+          currentActiveFolder !== UNGROUPED_EVENT_FOLDER_ID
+        ) {
+          resolvedTargetFolder = currentActiveFolder;
+        }
+      } else if (importTargetFolder === UNGROUPED_EVENT_FOLDER_ID) {
+        resolvedTargetFolder = '';
+      } else if (importTargetFolder) {
+        resolvedTargetFolder = importTargetFolder;
+      }
+
       const summary = `${result.participants.length} peserta dimuat dari ${result.sheetNames.length} sheet/file (${result.sheetNames.join(', ')})`;
-      onReplaceParticipants(result.participants, summary);
-      setUploadStatus(summary);
+      onReplaceParticipants(result.participants, summary, {
+        targetFolder: resolvedTargetFolder,
+        append: participants.length > 0 ? appendOnImport : false,
+      });
+      setUploadStatus(
+        resolvedTargetFolder
+          ? `${summary} ke folder "${resolvedTargetFolder}".`
+          : summary
+      );
       setPage(1);
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Gagal membaca file Excel/CSV.');
@@ -180,9 +287,15 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
 
   const openCreateModal = () => {
     setFormError(null);
+    const defaultFolder =
+      currentActiveFolder !== ALL_EVENT_FOLDERS_ID &&
+      currentActiveFolder !== UNGROUPED_EVENT_FOLDER_ID
+        ? currentActiveFolder
+        : '';
     setDraft({
       ...EMPTY_DRAFT,
-      no: String(participants.length + 1),
+      no: String(folderScopedParticipants.length + 1),
+      eventFolder: defaultFolder,
     });
     setFormOpen(true);
   };
@@ -202,6 +315,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
       kyu: row.kyu,
       dikeluarkan: row.dikeluarkan,
       padaTanggal: row.padaTanggal,
+      eventFolder: getParticipantEventFolder(row),
       fotoDriveUrl: row.fotoDriveUrl,
       pdfDriveUrl: row.pdfDriveUrl,
     });
@@ -223,6 +337,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
 
     const cleanSabuk = draft.sabuk.trim();
     const cleanKyu = draft.kyu.trim();
+    const cleanFolder = normalizeEventFolderName(draft.eventFolder);
     const tingkatSabuk = formatTingkatSabuk(cleanSabuk, cleanKyu);
     const nextQrKey = normalizeQrKey(cleanNomor);
 
@@ -241,6 +356,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
         tingkatSabuk,
         dikeluarkan: draft.dikeluarkan.trim(),
         padaTanggal: draft.padaTanggal.trim(),
+        eventFolder: cleanFolder || undefined,
         fotoDriveUrl: draft.fotoDriveUrl.trim(),
         pdfDriveUrl: draft.pdfDriveUrl.trim(),
       });
@@ -248,7 +364,7 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
       return;
     }
 
-    const created: ShindokaParticipant = {
+    const baseCreated: ShindokaParticipant = {
       id: `shindoka_${nextQrKey}_${Date.now().toString(36)}`,
       no: draft.no.trim() || String(participants.length + 1),
       nomorIjazah: cleanNomor,
@@ -268,9 +384,51 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
       extraColumns: {},
       selected: false,
     };
+    const created = withParticipantEventFolder(baseCreated, cleanFolder);
     void onAddParticipant?.(created);
     setFormOpen(false);
     setPage(1);
+  };
+
+  const handleSubmitFolderModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!folderModal) return;
+    const clean = normalizeEventFolderName(folderModal.name);
+    if (!clean) {
+      setFolderModal((prev) => (prev ? { ...prev, error: 'Nama folder event wajib diisi.' } : prev));
+      return;
+    }
+
+    if (folderModal.mode === 'create') {
+      const res = onCreateEventFolder?.(clean);
+      if (res && !res.ok) {
+        setFolderModal((prev) => (prev ? { ...prev, error: res.error || 'Gagal membuat folder.' } : prev));
+        return;
+      }
+      setFolderModal(null);
+      return;
+    }
+
+    if (!folderModal.oldName || !onRenameEventFolder) {
+      setFolderModal(null);
+      return;
+    }
+    setFolderModal((prev) => (prev ? { ...prev, submitting: true, error: null } : prev));
+    const res = await onRenameEventFolder(folderModal.oldName, clean);
+    if (!res.ok) {
+      setFolderModal((prev) =>
+        prev ? { ...prev, submitting: false, error: res.error || 'Gagal mengubah nama folder.' } : prev
+      );
+      return;
+    }
+    setFolderModal(null);
+  };
+
+  const handleConfirmDeleteFolder = async (mode: 'unassign' | 'delete-participants') => {
+    if (!deleteFolderModal || !onDeleteEventFolder) return;
+    setDeleteFolderModal((prev) => (prev ? { ...prev, submitting: true } : prev));
+    await onDeleteEventFolder(deleteFolderModal.folderName, mode);
+    setDeleteFolderModal(null);
   };
 
   return (
@@ -337,7 +495,234 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
             {uploadError}
           </div>
         )}
+
+        {/* Opsi Tujuan Folder saat Impor */}
+        <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-slate-100 pt-3.5 text-xs text-slate-600">
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="import-target-folder" className="font-medium text-slate-700">
+              Folder tujuan impor:
+            </label>
+            <select
+              id="import-target-folder"
+              value={importTargetFolder}
+              onChange={(e) => setImportTargetFolder(e.target.value)}
+              className="h-8 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-900"
+            >
+              <option value="__active__">
+                {currentActiveFolder === ALL_EVENT_FOLDERS_ID ||
+                currentActiveFolder === UNGROUPED_EVENT_FOLDER_ID
+                  ? 'Ikuti Tanpa Folder'
+                  : `Folder Aktif (${currentActiveFolder})`}
+              </option>
+              <option value={UNGROUPED_EVENT_FOLDER_ID}>Tanpa Folder</option>
+              {allFolderNames.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </div>
+          {participants.length > 0 && (
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={appendOnImport}
+                onChange={(e) => setAppendOnImport(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-slate-300 accent-slate-900"
+              />
+              Gabungkan dengan data event lain (tidak menghapus daftar lama)
+            </label>
+          )}
+        </div>
       </div>
+
+      {/* Pengelompokan Folder Event */}
+      {(onCreateEventFolder || folderSummary.folders.length > 0 || folderSummary.ungroupedCount > 0) && (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-950">
+                <Folder className="h-4 w-4 text-slate-700" />
+                Folder Event / Angkatan
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Pilih folder untuk melihat data per event, ubah nama folder, atau hapus folder beserta opsinya.
+              </p>
+            </div>
+            {onCreateEventFolder && (
+              <button
+                type="button"
+                onClick={() =>
+                  setFolderModal({
+                    mode: 'create',
+                    name: '',
+                    error: null,
+                    submitting: false,
+                  })
+                }
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:border-slate-400 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+                Folder Baru
+              </button>
+            )}
+          </div>
+
+          <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {/* Semua Event */}
+            <button
+              type="button"
+              onClick={() => setCurrentActiveFolder(ALL_EVENT_FOLDERS_ID)}
+              className={`flex items-center gap-3 rounded-lg border px-3.5 py-3 text-left transition-colors ${
+                currentActiveFolder === ALL_EVENT_FOLDERS_ID
+                  ? 'border-slate-900 bg-slate-900 text-white'
+                  : 'border-slate-200 bg-slate-50/70 text-slate-800 hover:border-slate-300 hover:bg-white'
+              }`}
+            >
+              <FolderOpen
+                className={`h-4 w-4 shrink-0 ${
+                  currentActiveFolder === ALL_EVENT_FOLDERS_ID ? 'text-white' : 'text-slate-500'
+                }`}
+              />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-semibold">Semua Event</p>
+                <p
+                  className={`text-[11px] tabular-nums ${
+                    currentActiveFolder === ALL_EVENT_FOLDERS_ID
+                      ? 'text-slate-300'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {participants.length} peserta
+                </p>
+              </div>
+            </button>
+
+            {/* Folder Per Event */}
+            {folderSummary.folders.map((folder) => {
+              const isActive =
+                currentActiveFolder.toLowerCase() === folder.name.toLowerCase();
+              return (
+                <div
+                  key={folder.name}
+                  className={`flex items-center gap-2 rounded-lg border px-3.5 py-2.5 transition-colors ${
+                    isActive
+                      ? 'border-slate-900 bg-slate-900 text-white'
+                      : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50/70'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setCurrentActiveFolder(folder.name)}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                  >
+                    <Folder
+                      className={`h-4 w-4 shrink-0 ${
+                        isActive ? 'text-amber-300' : 'text-amber-600'
+                      }`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-semibold">{folder.name}</p>
+                      <p
+                        className={`truncate text-[11px] tabular-nums ${
+                          isActive ? 'text-slate-300' : 'text-slate-500'
+                        }`}
+                      >
+                        {folder.count} peserta
+                        {folder.withPdfCount > 0 ? ` · ${folder.withPdfCount} PDF` : ''}
+                      </p>
+                    </div>
+                  </button>
+
+                  {(onRenameEventFolder || onDeleteEventFolder) && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      {onRenameEventFolder && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setFolderModal({
+                              mode: 'rename',
+                              oldName: folder.name,
+                              name: folder.name,
+                              error: null,
+                              submitting: false,
+                            });
+                          }}
+                          title={`Ubah nama folder ${folder.name}`}
+                          aria-label={`Ubah nama folder ${folder.name}`}
+                          className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+                            isActive
+                              ? 'text-slate-300 hover:bg-white/15 hover:text-white'
+                              : 'text-slate-400 hover:bg-slate-200/70 hover:text-slate-900'
+                          }`}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      {onDeleteEventFolder && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeleteFolderModal({
+                              folderName: folder.name,
+                              count: folder.count,
+                              submitting: false,
+                            });
+                          }}
+                          title={`Hapus folder ${folder.name}`}
+                          aria-label={`Hapus folder ${folder.name}`}
+                          className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+                            isActive
+                              ? 'text-red-300 hover:bg-red-500/25 hover:text-white'
+                              : 'text-slate-400 hover:bg-red-50 hover:text-red-700'
+                          }`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* Tanpa Folder */}
+            {folderSummary.ungroupedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setCurrentActiveFolder(UNGROUPED_EVENT_FOLDER_ID)}
+                className={`flex items-center gap-3 rounded-lg border border-dashed px-3.5 py-3 text-left transition-colors ${
+                  currentActiveFolder === UNGROUPED_EVENT_FOLDER_ID
+                    ? 'border-slate-900 bg-slate-900 text-white'
+                    : 'border-slate-300 bg-slate-50/50 text-slate-700 hover:border-slate-400 hover:bg-white'
+                }`}
+              >
+                <Folder
+                  className={`h-4 w-4 shrink-0 ${
+                    currentActiveFolder === UNGROUPED_EVENT_FOLDER_ID
+                      ? 'text-slate-300'
+                      : 'text-slate-400'
+                  }`}
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-semibold">Tanpa Folder</p>
+                  <p
+                    className={`text-[11px] tabular-nums ${
+                      currentActiveFolder === UNGROUPED_EVENT_FOLDER_ID
+                        ? 'text-slate-300'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    {folderSummary.ungroupedCount} peserta
+                  </p>
+                </div>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Filter, Sinkronisasi Supabase & Tabel */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
@@ -442,11 +827,11 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
           </div>
         </div>
 
-        {/* Ringkasan Hitungan */}
+        {/* Ringkasan Hitungan & Aksi Pindah Folder */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-100 bg-neutral-50/70 px-5 py-2.5 text-xs text-neutral-600">
           <div className="flex flex-wrap items-center gap-2.5 tabular-nums">
             <span>
-              Total: <strong className="font-semibold text-neutral-950">{participants.length}</strong>
+              Total: <strong className="font-semibold text-neutral-950">{folderScopedParticipants.length}</strong>
             </span>
             <span aria-hidden="true">·</span>
             <span>
@@ -457,20 +842,54 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
               Dicentang: <strong className="font-semibold text-red-800">{selectedParticipants.length}</strong>
             </span>
           </div>
-          {filtered.length > 0 && (
-            <button
-              type="button"
-              onClick={() =>
-                onToggleSelectFiltered(
-                  filtered.map((r) => r.id),
-                  !allFilteredSelected
-                )
-              }
-              className="text-xs font-semibold text-neutral-700 hover:text-neutral-950"
-            >
-              {allFilteredSelected ? 'Batal Centang Semua' : `Centang Semua (${filtered.length})`}
-            </button>
-          )}
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {onMoveParticipantsToFolder && selectedParticipants.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <FolderInput className="h-3.5 w-3.5 text-slate-500" />
+                <select
+                  value={moveTargetFolder}
+                  onChange={(e) => setMoveTargetFolder(e.target.value)}
+                  aria-label="Pilih folder tujuan pemindahan"
+                  className="h-7 rounded-md border border-slate-300 bg-white px-2 text-[11px] font-medium text-slate-800"
+                >
+                  <option value="">Keluarkan (Tanpa Folder)</option>
+                  {allFolderNames.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onMoveParticipantsToFolder(
+                      selectedParticipants.map((p) => p.id),
+                      moveTargetFolder
+                    )
+                  }
+                  className="inline-flex h-7 items-center rounded-md bg-slate-900 px-2.5 text-[11px] font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
+                >
+                  Pindahkan ({selectedParticipants.length})
+                </button>
+              </div>
+            )}
+
+            {filtered.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  onToggleSelectFiltered(
+                    filtered.map((r) => r.id),
+                    !allFilteredSelected
+                  )
+                }
+                className="text-xs font-semibold text-neutral-700 hover:text-neutral-950 whitespace-nowrap"
+              >
+                {allFilteredSelected ? 'Batal Centang Semua' : `Centang Semua (${filtered.length})`}
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Tampilan Kartu Ringkas khusus HP */}
@@ -504,7 +923,11 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                         {row.nomorIjazah || row.qrKey}
                       </p>
                       <p className="mt-0.5 text-xs text-slate-500">
-                        {[row.tingkatSabuk || row.sabuk, row.pengcab]
+                        {[
+                          row.tingkatSabuk || row.sabuk,
+                          row.pengcab,
+                          getParticipantEventFolder(row),
+                        ]
                           .filter(Boolean)
                           .join(' · ') || '-'}
                       </p>
@@ -638,7 +1061,14 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                     </td>
                     <td className="px-3 py-2.5">
                       <div className="font-semibold text-slate-900">{row.nama}</div>
-                      <div className="text-[11px] text-slate-500">{row.ttl || '-'}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {row.ttl || '-'}
+                        {getParticipantEventFolder(row) && (
+                          <span className="ml-1.5 font-medium text-amber-800">
+                            · {getParticipantEventFolder(row)}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-3 py-2.5 text-slate-700">{row.pengcab || '-'}</td>
                     <td className="px-3 py-2.5 font-semibold text-slate-900">
@@ -919,6 +1349,25 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                 </div>
               </div>
 
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  Folder Event / Angkatan (opsional)
+                </label>
+                <input
+                  type="text"
+                  list="shindoka-event-folders-datalist"
+                  value={draft.eventFolder}
+                  onChange={(e) => setDraft((d) => ({ ...d, eventFolder: e.target.value }))}
+                  placeholder="Contoh: UKT Jepara Desember 2026"
+                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-950"
+                />
+                <datalist id="shindoka-event-folders-datalist">
+                  {allFolderNames.map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
+              </div>
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-[11px] font-semibold text-slate-700">
@@ -968,6 +1417,163 @@ export const ParticipantDataTable: React.FC<ParticipantDataTableProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {folderModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 pb-3">
+              <h3 className="text-base font-bold text-slate-950">
+                {folderModal.mode === 'create' ? 'Buat Folder Event Baru' : 'Ubah Nama Folder Event'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setFolderModal(null)}
+                aria-label="Tutup modal folder"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleSubmitFolderModal(e)} className="mt-4 space-y-3.5">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Nama Event / Angkatan
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  required
+                  value={folderModal.name}
+                  onChange={(e) =>
+                    setFolderModal((prev) =>
+                      prev ? { ...prev, name: e.target.value, error: null } : prev
+                    )
+                  }
+                  placeholder="Contoh: UKT Jepara Desember 2026"
+                  className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-950 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
+                />
+                {folderModal.mode === 'rename' && (
+                  <p className="mt-1.5 text-[11px] text-slate-500">
+                    Seluruh peserta di dalam folder &ldquo;{folderModal.oldName}&rdquo; akan ikut berpindah ke nama folder baru.
+                  </p>
+                )}
+              </div>
+              {folderModal.error && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-900">
+                  {folderModal.error}
+                </div>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={folderModal.submitting}
+                  onClick={() => setFolderModal(null)}
+                  className="h-9 rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={folderModal.submitting}
+                  className="h-9 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {folderModal.submitting
+                    ? 'Menyimpan...'
+                    : folderModal.mode === 'create'
+                      ? 'Buat Folder'
+                      : 'Simpan Nama'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {deleteFolderModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 pb-3">
+              <h3 className="text-base font-bold text-slate-950">Hapus Folder Event</h3>
+              <button
+                type="button"
+                disabled={deleteFolderModal.submitting}
+                onClick={() => setDeleteFolderModal(null)}
+                aria-label="Tutup modal hapus folder"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-4 space-y-3 text-xs leading-relaxed text-slate-600">
+              <p>
+                Anda akan menghapus folder{' '}
+                <strong className="font-semibold text-slate-950">
+                  &ldquo;{deleteFolderModal.folderName}&rdquo;
+                </strong>
+                .
+              </p>
+              {deleteFolderModal.count > 0 ? (
+                <p>
+                  Folder ini berisi{' '}
+                  <strong className="font-semibold text-slate-950">
+                    {deleteFolderModal.count} peserta
+                  </strong>
+                  . Pilih tindakan yang diinginkan:
+                </p>
+              ) : (
+                <p>Folder ini sedang kosong dan tidak berisi data peserta.</p>
+              )}
+            </div>
+            <div className="mt-5 flex flex-col gap-2">
+              {deleteFolderModal.count > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={deleteFolderModal.submitting}
+                    onClick={() => void handleConfirmDeleteFolder('unassign')}
+                    className="h-10 w-full rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    Hapus Folder Saja (Peserta Aman di Tanpa Folder)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deleteFolderModal.submitting}
+                    onClick={() => void handleConfirmDeleteFolder('delete-participants')}
+                    className="h-10 w-full rounded-lg border border-red-300 bg-red-50 px-4 text-xs font-semibold text-red-800 hover:bg-red-100 disabled:opacity-50"
+                  >
+                    Hapus Folder &amp; Seluruh Peserta ({deleteFolderModal.count})
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={deleteFolderModal.submitting}
+                  onClick={() => void handleConfirmDeleteFolder('unassign')}
+                  className="h-10 w-full rounded-lg bg-red-800 px-4 text-xs font-semibold text-white hover:bg-red-900 disabled:opacity-50"
+                >
+                  {deleteFolderModal.submitting ? 'Menghapus...' : 'Hapus Folder'}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={deleteFolderModal.submitting}
+                onClick={() => setDeleteFolderModal(null)}
+                className="h-9 w-full rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+            </div>
           </div>
         </div>
       )}

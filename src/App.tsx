@@ -2,14 +2,25 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { User } from '@supabase/supabase-js';
 import type { ShindokaLayoutConfig, ShindokaParticipant } from './types/shindoka';
 import {
+  loadEventFolders,
   loadShindokaLayout,
   loadTemplateDataUrl,
   loadVerifyBaseUrl,
   mergeWithDefaultLayout,
+  saveEventFolders,
   saveShindokaLayout,
   saveTemplateDataUrl,
   saveVerifyBaseUrl,
 } from './lib/shindokaPreset';
+import {
+  ALL_EVENT_FOLDERS_ID,
+  UNGROUPED_EVENT_FOLDER_ID,
+  getParticipantEventFolder,
+  mergeEventFolderNames,
+  normalizeEventFolderName,
+  renameEventFolderInParticipants,
+  withParticipantEventFolder,
+} from './lib/shindokaEventFolders';
 import {
   deleteIjazahParticipantSupabase,
   fetchAllIjazahParticipants,
@@ -69,6 +80,8 @@ export function App() {
   const [landingInitialView, setLandingInitialView] = useState<'umum' | 'portal'>('umum');
 
   const [participants, setParticipants] = useState<ShindokaParticipant[]>([]);
+  const [eventFolders, setEventFolders] = useState<string[]>(() => loadEventFolders());
+  const [activeEventFolder, setActiveEventFolder] = useState<string>(ALL_EVENT_FOLDERS_ID);
   const [previewParticipantId, setPreviewParticipantId] = useState<string>('');
   const [layout, setLayout] = useState<ShindokaLayoutConfig>(() => loadShindokaLayout());
   const [templateSrc, setTemplateSrc] = useState<string | null>(null);
@@ -171,6 +184,11 @@ export function App() {
       .then((rows) => {
         if (rows.length > 0) {
           setParticipants((prev) => (prev.length > 0 ? prev : rows));
+          setEventFolders((prev) => {
+            const next = mergeEventFolderNames(prev, rows);
+            saveEventFolders(next);
+            return next;
+          });
           setPreviewParticipantId((prev) => prev || rows[0].id);
         }
       })
@@ -281,23 +299,60 @@ export function App() {
     }
   };
 
-  const handleReplaceParticipants = (rows: ShindokaParticipant[], sourceInfo: string) => {
-    setParticipants(rows);
-    if (rows.length > 0) {
-      setPreviewParticipantId(rows[0].id);
+  const persistEventFolders = useCallback((next: string[]) => {
+    setEventFolders(next);
+    saveEventFolders(next);
+  }, []);
+
+  const handleReplaceParticipants = (
+    rows: ShindokaParticipant[],
+    sourceInfo: string,
+    options?: { targetFolder?: string; append?: boolean }
+  ) => {
+    const cleanTargetFolder = normalizeEventFolderName(options?.targetFolder);
+    const taggedRows =
+      options?.targetFolder !== undefined
+        ? rows.map((row) => withParticipantEventFolder(row, cleanTargetFolder))
+        : rows;
+
+    let mergedRows = taggedRows;
+    if (options?.append) {
+      const byKey = new Map<string, ShindokaParticipant>();
+      participants.forEach((p) => byKey.set(p.qrKey || p.id, p));
+      taggedRows.forEach((p) => byKey.set(p.qrKey || p.id, p));
+      mergedRows = Array.from(byKey.values());
     }
-    setBannerMessage({ type: 'success', text: sourceInfo });
+
+    setParticipants(mergedRows);
+    const nextFolders = mergeEventFolderNames(eventFolders, mergedRows);
+    persistEventFolders(nextFolders);
+
+    if (taggedRows.length > 0) {
+      setPreviewParticipantId(taggedRows[0].id);
+    }
+    setBannerMessage({
+      type: 'success',
+      text: cleanTargetFolder
+        ? `${sourceInfo} → Folder "${cleanTargetFolder}".`
+        : sourceInfo,
+    });
   };
 
   const handleAddParticipant = async (created: ShindokaParticipant) => {
-    setParticipants((prev) => [created, ...prev.filter((p) => p.qrKey !== created.qrKey)]);
-    setPreviewParticipantId(created.id);
+    const normalizedFolder = getParticipantEventFolder(created);
+    const finalRow = withParticipantEventFolder(created, normalizedFolder);
+
+    setParticipants((prev) => [finalRow, ...prev.filter((p) => p.qrKey !== finalRow.qrKey)]);
+    if (normalizedFolder) {
+      persistEventFolders(mergeEventFolderNames([...eventFolders, normalizedFolder], [finalRow]));
+    }
+    setPreviewParticipantId(finalRow.id);
     if (hasStudioAccess && supabaseConfigured) {
       try {
-        await updateSingleParticipantSupabase(created);
+        await updateSingleParticipantSupabase(finalRow);
         setBannerMessage({
           type: 'success',
-          text: `Peserta "${created.nama}" ditambahkan dan disinkronkan ke Supabase.`,
+          text: `Peserta "${finalRow.nama}" ditambahkan dan disinkronkan ke Supabase.`,
         });
         return;
       } catch (err) {
@@ -313,7 +368,7 @@ export function App() {
     }
     setBannerMessage({
       type: 'success',
-      text: `Peserta "${created.nama}" ditambahkan ke daftar lokal.`,
+      text: `Peserta "${finalRow.nama}" ditambahkan ke daftar lokal.`,
     });
   };
 
@@ -322,12 +377,22 @@ export function App() {
     setParticipants((prev) =>
       prev.map((p) => {
         if (p.id !== id) return p;
-        updatedRow = { ...p, ...patch };
+        const merged = { ...p, ...patch };
+        updatedRow =
+          'eventFolder' in patch
+            ? withParticipantEventFolder(merged, patch.eventFolder || '')
+            : merged;
         return updatedRow;
       })
     );
-    if (updatedRow && hasStudioAccess && supabaseConfigured) {
-      await updateSingleParticipantSupabase(updatedRow).catch(() => undefined);
+    if (updatedRow) {
+      const nextFolder = getParticipantEventFolder(updatedRow);
+      if (nextFolder) {
+        persistEventFolders(mergeEventFolderNames([...eventFolders, nextFolder], [updatedRow]));
+      }
+      if (hasStudioAccess && supabaseConfigured) {
+        await updateSingleParticipantSupabase(updatedRow).catch(() => undefined);
+      }
     }
   };
 
@@ -345,6 +410,213 @@ export function App() {
     setBannerMessage({
       type: 'success',
       text: `Data peserta "${target.nama}" dihapus.`,
+    });
+  };
+
+  const handleCreateEventFolder = (rawName: string): { ok: boolean; error?: string } => {
+    const clean = normalizeEventFolderName(rawName);
+    if (!clean) return { ok: false, error: 'Nama folder event wajib diisi.' };
+    const existing = mergeEventFolderNames(eventFolders, participants);
+    if (existing.some((name) => name.toLowerCase() === clean.toLowerCase())) {
+      return { ok: false, error: `Folder "${clean}" sudah ada.` };
+    }
+    persistEventFolders(mergeEventFolderNames([...existing, clean], []));
+    setActiveEventFolder(clean);
+    setBannerMessage({ type: 'success', text: `Folder event "${clean}" berhasil dibuat.` });
+    return { ok: true };
+  };
+
+  const handleRenameEventFolder = async (
+    oldName: string,
+    rawNewName: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const cleanOld = normalizeEventFolderName(oldName);
+    const cleanNew = normalizeEventFolderName(rawNewName);
+    if (!cleanNew) return { ok: false, error: 'Nama folder baru wajib diisi.' };
+
+    const existing = mergeEventFolderNames(eventFolders, participants);
+    if (
+      cleanOld.toLowerCase() !== cleanNew.toLowerCase() &&
+      existing.some((name) => name.toLowerCase() === cleanNew.toLowerCase())
+    ) {
+      return { ok: false, error: `Folder "${cleanNew}" sudah digunakan.` };
+    }
+
+    const { nextParticipants, changedParticipants } = renameEventFolderInParticipants(
+      participants,
+      cleanOld,
+      cleanNew
+    );
+
+    const nextFolderList = mergeEventFolderNames(
+      existing.map((name) => (name.toLowerCase() === cleanOld.toLowerCase() ? cleanNew : name)),
+      nextParticipants
+    );
+
+    setParticipants(nextParticipants);
+    persistEventFolders(nextFolderList);
+    if (activeEventFolder.toLowerCase() === cleanOld.toLowerCase()) {
+      setActiveEventFolder(cleanNew);
+    }
+
+    if (changedParticipants.length > 0 && hasStudioAccess && supabaseConfigured) {
+      setSyncingSupabase(true);
+      try {
+        await upsertIjazahParticipants(changedParticipants);
+        setBannerMessage({
+          type: 'success',
+          text: `Folder "${cleanOld}" diubah menjadi "${cleanNew}" (${changedParticipants.length} peserta disinkronkan).`,
+        });
+      } catch (err) {
+        setBannerMessage({
+          type: 'error',
+          text:
+            err instanceof Error
+              ? `Folder diubah lokal, namun gagal sinkron ke Supabase: ${err.message}`
+              : 'Folder diubah lokal, gagal sinkron ke Supabase.',
+        });
+      } finally {
+        setSyncingSupabase(false);
+      }
+      return { ok: true };
+    }
+
+    setBannerMessage({
+      type: 'success',
+      text: `Folder "${cleanOld}" diubah menjadi "${cleanNew}".`,
+    });
+    return { ok: true };
+  };
+
+  const handleDeleteEventFolder = async (
+    folderName: string,
+    mode: 'unassign' | 'delete-participants'
+  ) => {
+    const cleanTarget = normalizeEventFolderName(folderName);
+    const targetLower = cleanTarget.toLowerCase();
+    const affected = participants.filter(
+      (p) => getParticipantEventFolder(p).toLowerCase() === targetLower
+    );
+    const nextFolderList = eventFolders.filter((name) => name.toLowerCase() !== targetLower);
+
+    if (mode === 'delete-participants') {
+      setSyncingSupabase(true);
+      try {
+        if (affected.length > 0 && hasStudioAccess && supabaseConfigured) {
+          for (const row of affected) {
+            await deleteIjazahParticipantSupabase(row.qrKey);
+          }
+        }
+        setParticipants((prev) =>
+          prev.filter((p) => getParticipantEventFolder(p).toLowerCase() !== targetLower)
+        );
+        persistEventFolders(nextFolderList);
+        if (activeEventFolder.toLowerCase() === targetLower) {
+          setActiveEventFolder(ALL_EVENT_FOLDERS_ID);
+        }
+        setBannerMessage({
+          type: 'success',
+          text: `Folder "${cleanTarget}" dan ${affected.length} peserta di dalamnya berhasil dihapus.`,
+        });
+      } catch (err) {
+        setBannerMessage({
+          type: 'error',
+          text:
+            err instanceof Error
+              ? `Gagal menghapus isi folder dari Supabase: ${err.message}`
+              : 'Gagal menghapus isi folder dari Supabase.',
+        });
+      } finally {
+        setSyncingSupabase(false);
+      }
+      return;
+    }
+
+    const { nextParticipants, changedParticipants } = renameEventFolderInParticipants(
+      participants,
+      cleanTarget,
+      ''
+    );
+    setParticipants(nextParticipants);
+    persistEventFolders(nextFolderList);
+    if (activeEventFolder.toLowerCase() === targetLower) {
+      setActiveEventFolder(
+        changedParticipants.length > 0 ? UNGROUPED_EVENT_FOLDER_ID : ALL_EVENT_FOLDERS_ID
+      );
+    }
+
+    if (changedParticipants.length > 0 && hasStudioAccess && supabaseConfigured) {
+      setSyncingSupabase(true);
+      try {
+        await upsertIjazahParticipants(changedParticipants);
+        setBannerMessage({
+          type: 'success',
+          text: `Folder "${cleanTarget}" dihapus. ${changedParticipants.length} peserta dipindahkan ke Tanpa Folder.`,
+        });
+      } catch (err) {
+        setBannerMessage({
+          type: 'error',
+          text:
+            err instanceof Error
+              ? `Folder dihapus lokal, gagal sinkron peserta ke Supabase: ${err.message}`
+              : 'Folder dihapus lokal, gagal sinkron ke Supabase.',
+        });
+      } finally {
+        setSyncingSupabase(false);
+      }
+      return;
+    }
+
+    setBannerMessage({
+      type: 'success',
+      text:
+        changedParticipants.length > 0
+          ? `Folder "${cleanTarget}" dihapus. ${changedParticipants.length} peserta dipindahkan ke Tanpa Folder.`
+          : `Folder "${cleanTarget}" dihapus.`,
+    });
+  };
+
+  const handleMoveParticipantsToFolder = async (ids: string[], rawFolderName: string) => {
+    const idSet = new Set(ids);
+    const cleanFolder = normalizeEventFolderName(rawFolderName);
+    const changed: ShindokaParticipant[] = [];
+    const nextParticipants = participants.map((p) => {
+      if (!idSet.has(p.id)) return p;
+      const updated = withParticipantEventFolder(p, cleanFolder);
+      changed.push(updated);
+      return updated;
+    });
+    if (changed.length === 0) return;
+
+    setParticipants(nextParticipants);
+    if (cleanFolder) {
+      persistEventFolders(mergeEventFolderNames([...eventFolders, cleanFolder], nextParticipants));
+    }
+
+    if (hasStudioAccess && supabaseConfigured) {
+      setSyncingSupabase(true);
+      try {
+        await upsertIjazahParticipants(changed);
+      } catch (err) {
+        setBannerMessage({
+          type: 'error',
+          text:
+            err instanceof Error
+              ? `Dipindahkan lokal, gagal sinkron ke Supabase: ${err.message}`
+              : 'Dipindahkan lokal, gagal sinkron ke Supabase.',
+        });
+        setSyncingSupabase(false);
+        return;
+      } finally {
+        setSyncingSupabase(false);
+      }
+    }
+
+    setBannerMessage({
+      type: 'success',
+      text: cleanFolder
+        ? `${changed.length} peserta dipindahkan ke folder "${cleanFolder}".`
+        : `${changed.length} peserta dikeluarkan ke Tanpa Folder.`,
     });
   };
 
@@ -386,6 +658,7 @@ export function App() {
     try {
       const rows = await fetchAllIjazahParticipants();
       setParticipants(rows);
+      persistEventFolders(mergeEventFolderNames(eventFolders, rows));
       if (rows.length > 0) {
         setPreviewParticipantId(rows[0].id);
       }
@@ -492,6 +765,13 @@ export function App() {
         onOpenVerifyRoute={openVerifyRoute}
         onLogout={handleFullAdminLogout}
         ijazahParticipants={participants}
+        ijazahEventFolders={eventFolders}
+        activeIjazahEventFolder={activeEventFolder}
+        onChangeActiveIjazahEventFolder={setActiveEventFolder}
+        onCreateIjazahEventFolder={handleCreateEventFolder}
+        onRenameIjazahEventFolder={handleRenameEventFolder}
+        onDeleteIjazahEventFolder={handleDeleteEventFolder}
+        onMoveIjazahParticipantsToFolder={handleMoveParticipantsToFolder}
         activePreviewIjazah={activePreviewParticipant}
         onReplaceIjazahParticipants={handleReplaceParticipants}
         onAddIjazahParticipant={handleAddParticipant}

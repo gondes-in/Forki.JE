@@ -10,6 +10,11 @@ import {
   normalizeQrKey,
 } from './shindokaNormalizer';
 import {
+  EVENT_FOLDER_EXTRA_KEY,
+  getParticipantEventFolder,
+  normalizeEventFolderName,
+} from './shindokaEventFolders';
+import {
   buildSupabaseRpcHeaders,
   callSupabaseRpc,
   getSupabaseSessionToken,
@@ -81,6 +86,13 @@ export async function getShindokaSupabaseClient(): Promise<SupabaseClient | null
 
 export function participantToSupabaseRow(p: ShindokaParticipant): ShindokaSupabaseRow {
   const qrKey = normalizeQrKey(p.qrKey || p.nomorIjazah || `${p.no}-${p.nama}`);
+  const cleanFolder = getParticipantEventFolder(p);
+  const nextExtra: Record<string, string> = { ...(p.extraColumns || {}) };
+  if (cleanFolder) {
+    nextExtra[EVENT_FOLDER_EXTRA_KEY] = cleanFolder;
+  } else {
+    delete nextExtra[EVENT_FOLDER_EXTRA_KEY];
+  }
   return {
     qr_key: qrKey,
     no: normalizeCellText(p.no),
@@ -97,12 +109,15 @@ export function participantToSupabaseRow(p: ShindokaParticipant): ShindokaSupaba
     pada_tanggal: normalizeCellText(p.padaTanggal),
     foto_drive_url: normalizeCellText(p.fotoDriveUrl),
     pdf_drive_url: normalizeCellText(p.pdfDriveUrl),
-    extra_columns: p.extraColumns || {},
+    extra_columns: nextExtra,
   };
 }
 
 export function supabaseRowToParticipant(row: ShindokaSupabaseRow): ShindokaParticipant {
   const qrKey = normalizeQrKey(row.qr_key || row.nomor_ijazah);
+  const extra =
+    row.extra_columns && typeof row.extra_columns === 'object' ? row.extra_columns : {};
+  const eventFolder = normalizeEventFolderName(extra[EVENT_FOLDER_EXTRA_KEY]);
   return {
     id: `shindoka_${qrKey}`,
     no: normalizeCellText(row.no),
@@ -121,8 +136,8 @@ export function supabaseRowToParticipant(row: ShindokaSupabaseRow): ShindokaPart
     padaTanggal: normalizeCellText(row.pada_tanggal),
     fotoDriveUrl: normalizeCellText(row.foto_drive_url),
     pdfDriveUrl: normalizeCellText(row.pdf_drive_url),
-    extraColumns:
-      row.extra_columns && typeof row.extra_columns === 'object' ? row.extra_columns : {},
+    extraColumns: extra,
+    eventFolder: eventFolder || undefined,
     selected: false,
   };
 }

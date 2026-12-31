@@ -58,6 +58,7 @@ export const SHINDOKA_LAYOUT_FONT_OPTIONS: ShindokaLayoutFontOption[] = [
 const STORAGE_LAYOUT_KEY = 'shindoka_layout_config_v2';
 const STORAGE_BASE_URL_KEY = 'shindoka_verify_base_url_v1';
 const STORAGE_DRIVE_FOLDER_KEY = 'shindoka_drive_folder_input_v1';
+const STORAGE_EVENT_FOLDERS_KEY = 'shindoka_event_folders_v1';
 
 const IDB_NAME = 'shindoka_template_store_v1';
 const IDB_STORE = 'assets';
@@ -254,6 +255,31 @@ export function saveDriveFolderInput(value: string): void {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
     window.localStorage.setItem(STORAGE_DRIVE_FOLDER_KEY, value.trim());
+  } catch {
+    // ignore
+  }
+}
+
+export function loadEventFolders(): string[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(STORAGE_EVENT_FOLDERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is string => typeof item === 'string')
+      .map((s) => s.replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+export function saveEventFolders(folders: string[]): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(STORAGE_EVENT_FOLDERS_KEY, JSON.stringify(folders));
   } catch {
     // ignore
   }
