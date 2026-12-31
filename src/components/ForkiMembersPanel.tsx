@@ -23,6 +23,7 @@ import {
 import type { ForkiMember, ForkiMemberInput, ForkiMemberStatus } from '../types';
 import {
   deleteForkiMember,
+  deleteForkiMembersBatch,
   exportForkiMembersCsv,
   exportForkiMembersXlsx,
   fetchAllForkiMembers,
@@ -52,6 +53,13 @@ import {
 } from '../lib/forkiMemberUtils';
 import { loadOrientedPhotoDataUrl } from '../lib/imageCompress';
 import { matchesForkiMemberSearch, paginateArray } from '../lib/listPagination';
+import {
+  areAllKeysSelected,
+  areSomeKeysSelected,
+  pruneSelectionKeys,
+  toggleAllVisibleKeys,
+  toggleKeySelection,
+} from '../lib/selectionUtils';
 import { useVirtualList } from '../lib/useVirtualList';
 import { triggerXlsxDownload } from '../lib/xlsxExporter';
 import {
@@ -70,6 +78,13 @@ interface ForkiMembersPanelProps {
   refreshKey?: number;
   onStatusMessage: (msg: string) => void;
   onConfirmDelete: (member: ForkiMember, onConfirmed: () => Promise<void>) => void;
+  onConfirmDeleteBatch?: (options: {
+    title: string;
+    description: string;
+    confirmLabel: string;
+    requireText?: string;
+    onConfirmed: () => Promise<void>;
+  }) => void;
   onOpenInputCard?: () => void;
   onAuditEvent?: (evt: {
     action: 'member_create' | 'member_update' | 'member_delete';
@@ -99,6 +114,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
   refreshKey = 0,
   onStatusMessage,
   onConfirmDelete,
+  onConfirmDeleteBatch,
   onOpenInputCard,
   onAuditEvent,
 }) => {
@@ -132,9 +148,13 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
   // Recap print / PDF modal
   const [recapOpen, setRecapOpen] = useState(false);
 
-  // Export / renumber states
+  // Export / renumber / bulk-delete states
   const [exporting, setExporting] = useState(false);
   const [renumbering, setRenumbering] = useState(false);
+  const [deletingBatch, setDeletingBatch] = useState(false);
+  const [deleteProgress, setDeleteProgress] = useState<{ done: number; total: number } | null>(null);
+  const [selectedMemberKeys, setSelectedMemberKeys] = useState<Set<string>>(() => new Set());
+  const selectAllHeaderRef = useRef<HTMLInputElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const listSectionRef = useRef<HTMLDivElement | null>(null);
 
@@ -266,6 +286,36 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     () => pagedMembers.slice(mobileVirtual.window.startIndex, mobileVirtual.window.endIndex),
     [pagedMembers, mobileVirtual.window.startIndex, mobileVirtual.window.endIndex]
   );
+
+  const visibleMemberKeys = useMemo(
+    () => pagedMembers.map((m) => m.memberKey),
+    [pagedMembers]
+  );
+
+  const allVisibleSelected = useMemo(
+    () => areAllKeysSelected(selectedMemberKeys, visibleMemberKeys),
+    [selectedMemberKeys, visibleMemberKeys]
+  );
+
+  const someVisibleSelected = useMemo(
+    () => areSomeKeysSelected(selectedMemberKeys, visibleMemberKeys),
+    [selectedMemberKeys, visibleMemberKeys]
+  );
+
+  useEffect(() => {
+    if (selectAllHeaderRef.current) {
+      selectAllHeaderRef.current.indeterminate = someVisibleSelected;
+    }
+  }, [someVisibleSelected]);
+
+  useEffect(() => {
+    if (selectedMemberKeys.size === 0) return;
+    const valid = new Set(allMembers.map((m) => m.memberKey));
+    setSelectedMemberKeys((prev) => {
+      const pruned = pruneSelectionKeys(prev, valid);
+      return pruned.size === prev.size ? prev : pruned;
+    });
+  }, [allMembers, selectedMemberKeys.size]);
 
   // Keep state synchronized if deletions shrink totalPages below currentPage
   useEffect(() => {
@@ -456,6 +506,60 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     }
   };
 
+  const executeBulkDeleteMembers = async (keys: string[], label: string) => {
+    if (keys.length === 0) return;
+    setDeletingBatch(true);
+    setDeleteProgress({ done: 0, total: keys.length });
+    setErrorMsg(null);
+    try {
+      const res = await deleteForkiMembersBatch(keys, (done, total) => {
+        setDeleteProgress({ done, total });
+      });
+      onAuditEvent?.({
+        action: 'member_delete',
+        targetLabel: label,
+        targetId: `${res.deleted}_anggota`,
+        summary: `Menghapus massal ${res.deleted} data anggota (${label})${res.failed > 0 ? `, gagal ${res.failed}` : ''}`,
+      });
+      setSelectedMemberKeys(new Set());
+      onStatusMessage(
+        res.failed > 0
+          ? `${res.deleted} anggota berhasil dihapus (${res.failed} gagal).`
+          : `${res.deleted.toLocaleString('id-ID')} data anggota berhasil dihapus dari database FORKI JEPARA.`
+      );
+      await reloadMembers();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menghapus data anggota.');
+    } finally {
+      setDeletingBatch(false);
+      setDeleteProgress(null);
+    }
+  };
+
+  const handleDeleteSelectedMembers = () => {
+    if (!onConfirmDeleteBatch || selectedMemberKeys.size === 0) return;
+    const keys = [...selectedMemberKeys];
+    onConfirmDeleteBatch({
+      title: `Hapus ${keys.length.toLocaleString('id-ID')} Anggota Terpilih?`,
+      description: `Sebanyak ${keys.length.toLocaleString('id-ID')} data kartu anggota yang dipilih akan dihapus permanen beserta fotonya.`,
+      confirmLabel: `Hapus Terpilih (${keys.length})`,
+      requireText: keys.length > 5 ? 'HAPUS' : undefined,
+      onConfirmed: () => executeBulkDeleteMembers(keys, `${keys.length} anggota terpilih`),
+    });
+  };
+
+  const handleDeleteAllMembers = () => {
+    if (!onConfirmDeleteBatch || allMembers.length === 0) return;
+    const keys = allMembers.map((m) => m.memberKey);
+    onConfirmDeleteBatch({
+      title: 'Hapus Semua Data Anggota?',
+      description: `Seluruh ${keys.length.toLocaleString('id-ID')} data anggota FORKI JEPARA beserta fotonya akan dihapus secara permanen dan tidak dapat dibatalkan.`,
+      confirmLabel: `Hapus Semua (${keys.length})`,
+      requireText: 'HAPUS',
+      onConfirmed: () => executeBulkDeleteMembers(keys, 'semua anggota'),
+    });
+  };
+
   return (
     <div className="space-y-5">
       {/* Member Detail KPI Summary Row */}
@@ -576,6 +680,24 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
             <Printer className="h-3.5 w-3.5" aria-hidden="true" />
             Cetak Laporan
           </button>
+
+          {onConfirmDeleteBatch && allMembers.length > 0 && (
+            <button
+              type="button"
+              onClick={handleDeleteAllMembers}
+              disabled={deletingBatch || renumbering || exporting}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-semibold text-red-700 hover:border-red-700 hover:bg-red-700 hover:text-white disabled:opacity-60 whitespace-nowrap"
+            >
+              {deletingBatch ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {deleteProgress
+                ? `Hapus ${deleteProgress.done}/${deleteProgress.total}`
+                : 'Hapus Semua'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -1003,6 +1125,37 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
           </div>
         ) : (
           <>
+            {onConfirmDeleteBatch && selectedMemberKeys.size > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-red-200 bg-red-50 px-4 py-2.5 text-xs">
+                <p className="font-semibold text-red-900">
+                  {selectedMemberKeys.size.toLocaleString('id-ID')} anggota dipilih
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMemberKeys(new Set())}
+                    disabled={deletingBatch}
+                    className="inline-flex h-8 items-center rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    Batal Pilih
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDeleteSelectedMembers}
+                    disabled={deletingBatch}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md bg-red-700 px-3 text-xs font-semibold text-white hover:bg-red-800 disabled:opacity-50"
+                  >
+                    {deletingBatch ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    Hapus Terpilih ({selectedMemberKeys.size})
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Mobile & Tablet (< lg): distinct bordered card per member, virtualized for long lists */}
             <div
               ref={mobileVirtual.containerRef}
@@ -1029,9 +1182,24 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                 return (
                 <article
                   key={m.memberKey}
-                  className="space-y-3 rounded-xl border border-slate-300 bg-white p-3.5 shadow-xs transition-shadow hover:border-slate-400 hover:shadow-sm sm:p-4"
+                  className={`space-y-3 rounded-xl border bg-white p-3.5 shadow-xs transition-shadow hover:shadow-sm sm:p-4 ${
+                    selectedMemberKeys.has(m.memberKey)
+                      ? 'border-red-400 ring-1 ring-red-200'
+                      : 'border-slate-300 hover:border-slate-400'
+                  }`}
                 >
                   <div className="flex items-start gap-3 border-b border-slate-200 pb-3">
+                    {onConfirmDeleteBatch && (
+                      <input
+                        type="checkbox"
+                        checked={selectedMemberKeys.has(m.memberKey)}
+                        onChange={() =>
+                          setSelectedMemberKeys((prev) => toggleKeySelection(prev, m.memberKey))
+                        }
+                        aria-label={`Pilih anggota ${m.name}`}
+                        className="mt-1 h-4 w-4 shrink-0 cursor-pointer rounded border-slate-300 accent-red-700"
+                      />
+                    )}
                     <ForkiMemberAvatar
                       member={m}
                       size="md"
@@ -1170,9 +1338,25 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
               <table className="w-full table-fixed text-left text-xs">
                 <thead className="sticky top-0 z-10 border-b-2 border-slate-300 bg-slate-100 text-[11px] font-bold uppercase tracking-wide text-slate-700">
                   <tr>
+                    {onConfirmDeleteBatch && (
+                      <th className="w-10 px-2.5 py-3 text-center">
+                        <input
+                          ref={selectAllHeaderRef}
+                          type="checkbox"
+                          checked={allVisibleSelected}
+                          onChange={() =>
+                            setSelectedMemberKeys((prev) =>
+                              toggleAllVisibleKeys(prev, visibleMemberKeys)
+                            )
+                          }
+                          aria-label="Pilih semua anggota pada halaman ini"
+                          className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-red-700"
+                        />
+                      </th>
+                    )}
                     <th className="w-12 px-2.5 py-3 text-center">No.</th>
-                    <th className="w-[30%] px-3 py-3">Foto &amp; Atlet</th>
-                    <th className="w-[27%] px-3 py-3">Alamat &amp; Kecamatan</th>
+                    <th className="w-[29%] px-3 py-3">Foto &amp; Atlet</th>
+                    <th className="w-[26%] px-3 py-3">Alamat &amp; Kecamatan</th>
                     <th className="w-[13%] px-3 py-3">Perguruan</th>
                     <th className="w-[16%] px-3 py-3">Status &amp; Berlaku</th>
                     <th className="w-[128px] px-3 py-3 text-right">Aksi</th>
@@ -1182,7 +1366,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                   {desktopVirtual.isVirtualized && desktopVirtual.window.offsetTop > 0 && (
                     <tr aria-hidden="true">
                       <td
-                        colSpan={6}
+                        colSpan={onConfirmDeleteBatch ? 7 : 6}
                         style={{ height: desktopVirtual.window.offsetTop, padding: 0, border: 0 }}
                       />
                     </tr>
@@ -1194,8 +1378,25 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                     return (
                     <tr
                       key={m.memberKey}
-                      className="align-top odd:bg-white even:bg-slate-50/60 transition-colors hover:bg-slate-100/80"
+                      className={`align-top transition-colors ${
+                        selectedMemberKeys.has(m.memberKey)
+                          ? 'bg-red-50/70 hover:bg-red-50'
+                          : 'odd:bg-white even:bg-slate-50/60 hover:bg-slate-100/80'
+                      }`}
                     >
+                      {onConfirmDeleteBatch && (
+                        <td className="px-2.5 py-3.5 text-center">
+                          <input
+                            type="checkbox"
+                            checked={selectedMemberKeys.has(m.memberKey)}
+                            onChange={() =>
+                              setSelectedMemberKeys((prev) => toggleKeySelection(prev, m.memberKey))
+                            }
+                            aria-label={`Pilih anggota ${m.name}`}
+                            className="mt-0.5 h-4 w-4 cursor-pointer rounded border-slate-300 accent-red-700"
+                          />
+                        </td>
+                      )}
                       <td className="px-2.5 py-3.5 text-center font-mono font-semibold text-slate-600 tabular-nums">
                         {m.noUrut > 0 ? m.noUrut : fallbackSeq}
                       </td>
@@ -1293,7 +1494,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                   {desktopVirtual.isVirtualized && desktopVirtual.window.offsetBottom > 0 && (
                     <tr aria-hidden="true">
                       <td
-                        colSpan={6}
+                        colSpan={onConfirmDeleteBatch ? 7 : 6}
                         style={{ height: desktopVirtual.window.offsetBottom, padding: 0, border: 0 }}
                       />
                     </tr>

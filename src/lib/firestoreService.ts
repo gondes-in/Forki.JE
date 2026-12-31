@@ -1739,9 +1739,84 @@ export async function deleteParticipantDoc(
 
   try {
     await batch.commit();
+    broadcastQueueChange(eventId, 'queue_refresh', { barcodeKey: participant.barcodeKey });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `events/${eventId}/participants/${participant.barcodeKey}`);
   }
+}
+
+export async function deleteParticipantsBatch(
+  eventId: string,
+  participants: Participant[],
+  onProgress?: (done: number, total: number) => void
+): Promise<{ deleted: number; failed: number }> {
+  const uniqueMap = new Map<string, Participant>();
+  for (const p of participants) {
+    if (p?.barcodeKey && !uniqueMap.has(p.barcodeKey)) {
+      uniqueMap.set(p.barcodeKey, p);
+    }
+  }
+  const targets = [...uniqueMap.values()];
+  if (targets.length === 0) return { deleted: 0, failed: 0 };
+
+  let deleted = 0;
+  let failed = 0;
+  let processed = 0;
+
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const concurrency = 8;
+    for (let i = 0; i < targets.length; i += concurrency) {
+      const slice = targets.slice(i, i + concurrency);
+      const results = await Promise.allSettled(
+        slice.map((p) =>
+          callSupabaseRpc('forki_certificates_delete', {
+            p_token: token,
+            p_barcode_key: p.barcodeKey,
+          })
+        )
+      );
+      for (const r of results) {
+        if (r.status === 'fulfilled') deleted += 1;
+        else failed += 1;
+        processed += 1;
+      }
+      onProgress?.(processed, targets.length);
+    }
+    broadcastQueueChange(eventId, 'queue_refresh');
+    return { deleted, failed };
+  }
+
+  const chunkSize = 350;
+  for (let i = 0; i < targets.length; i += chunkSize) {
+    const slice = targets.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    for (const p of slice) {
+      batch.delete(doc(db, 'events', eventId, 'participants', p.barcodeKey));
+    }
+    try {
+      await batch.commit();
+      deleted += slice.length;
+    } catch {
+      // Fallback per-item within failed chunk so partial progress still succeeds cleanly
+      for (const p of slice) {
+        try {
+          const single = writeBatch(db);
+          single.delete(doc(db, 'events', eventId, 'participants', p.barcodeKey));
+          await single.commit();
+          deleted += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+    }
+    processed += slice.length;
+    onProgress?.(Math.min(processed, targets.length), targets.length);
+  }
+
+  await recountEventTotals(eventId).catch(() => undefined);
+  broadcastQueueChange(eventId, 'queue_refresh');
+  return { deleted, failed };
 }
 
 export async function recountEventTotals(eventId: string): Promise<{

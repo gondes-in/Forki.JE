@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Loader2, X } from 'lucide-react';
 import type { ConfirmDialogState } from '../types';
+import { matchesConfirmationKeyword } from '../lib/selectionUtils';
 
 interface ConfirmModalProps {
   state: ConfirmDialogState;
@@ -9,6 +10,11 @@ interface ConfirmModalProps {
 
 export const ConfirmModal: React.FC<ConfirmModalProps> = ({ state, onClose }) => {
   const [isBusy, setIsBusy] = useState(false);
+  const [typedText, setTypedText] = useState('');
+
+  useEffect(() => {
+    setTypedText('');
+  }, [state.isOpen, state.title, state.requireText]);
 
   useEffect(() => {
     if (!state.isOpen) return;
@@ -22,8 +28,11 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({ state, onClose }) =>
   if (!state.isOpen) return null;
 
   const isDanger = state.tone === 'danger';
+  const requiredKeyword = state.requireText?.trim() || '';
+  const isKeywordSatisfied = matchesConfirmationKeyword(typedText, requiredKeyword);
 
   const handleConfirm = async () => {
+    if (!isKeywordSatisfied) return;
     setIsBusy(true);
     try {
       await state.onConfirm();
@@ -87,6 +96,29 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({ state, onClose }) =>
           </div>
         )}
 
+        {requiredKeyword && (
+          <div className="mt-4 rounded-lg border border-red-200 bg-red-50/70 p-3">
+            <label
+              htmlFor="confirm-modal-keyword"
+              className="block text-xs font-semibold text-red-900"
+            >
+              {state.requireTextLabel ||
+                `Ketik "${requiredKeyword.toUpperCase()}" untuk mengonfirmasi:`}
+            </label>
+            <input
+              id="confirm-modal-keyword"
+              type="text"
+              value={typedText}
+              onChange={(e) => setTypedText(e.target.value)}
+              disabled={isBusy}
+              autoFocus
+              placeholder={requiredKeyword.toUpperCase()}
+              autoComplete="off"
+              className="mt-2 h-10 w-full rounded-lg border border-red-300 bg-white px-3 font-mono text-sm font-semibold uppercase tracking-wide text-slate-900 placeholder:text-red-300 focus:border-red-600 focus:outline-none focus:ring-2 focus:ring-red-200 disabled:opacity-60"
+            />
+          </div>
+        )}
+
         <div className="mt-6 flex items-center justify-end gap-2.5">
           <button
             type="button"
@@ -99,8 +131,8 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({ state, onClose }) =>
           <button
             type="button"
             onClick={handleConfirm}
-            disabled={isBusy}
-            className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold text-white transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 ${
+            disabled={isBusy || !isKeywordSatisfied}
+            className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold text-white transition-colors disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0 ${
               isDanger
                 ? 'bg-red-700 hover:bg-red-800'
                 : 'bg-[#1E3A5F] hover:bg-[#162C49]'

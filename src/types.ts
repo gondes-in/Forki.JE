@@ -189,6 +189,8 @@ export interface ConfirmDialogState {
   confirmLabel: string;
   cancelLabel?: string;
   tone?: 'primary' | 'danger';
+  requireText?: string;
+  requireTextLabel?: string;
   onConfirm: () => Promise<void> | void;
 }
 

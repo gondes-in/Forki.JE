@@ -53,6 +53,7 @@ import {
   createEventWithOwner,
   deleteOfficerAccount,
   deleteParticipantDoc,
+  deleteParticipantsBatch,
   deleteTemplateAsset,
   fetchAllParticipants,
   fetchDownloadedCount,
@@ -2326,6 +2327,67 @@ function MainApp() {
                     },
                   })
                 }
+                onRequestDeleteBatch={
+                  isAdmin
+                    ? (targets, options) =>
+                        setConfirmState({
+                          isOpen: true,
+                          title: options.title,
+                          description: options.description,
+                          confirmLabel: options.confirmLabel,
+                          tone: 'danger',
+                          requireText: options.requireText,
+                          requireTextLabel: options.requireText
+                            ? `Ketik "${options.requireText}" untuk mengonfirmasi penghapusan massal:`
+                            : undefined,
+                          onConfirm: async () => {
+                            const res = await deleteParticipantsBatch(
+                              activeEvent.eventId,
+                              targets
+                            );
+                            const deletedKeys = new Set(targets.map((t) => t.barcodeKey));
+                            recordAuditLog({
+                              eventId: activeEvent.eventId,
+                              action: 'participant_delete',
+                              actorUid: currentMember.uid,
+                              actorOfficerId: currentMember.officerId,
+                              actorName: currentMember.displayName,
+                              actorRole: currentMember.role,
+                              targetLabel: options.contextLabel,
+                              targetId: `${res.deleted}_sertifikat`,
+                              summary: `Menghapus massal ${res.deleted} sertifikat (${options.contextLabel})${res.failed > 0 ? `, gagal ${res.failed}` : ''}`,
+                            });
+                            setStatusBanner(
+                              res.failed > 0
+                                ? `${res.deleted} sertifikat dihapus (${res.failed} gagal).`
+                                : `${res.deleted.toLocaleString('id-ID')} sertifikat berhasil dihapus (${options.contextLabel}).`
+                            );
+                            setAllCertificates((prev) =>
+                              prev.filter((item) => !deletedKeys.has(item.barcodeKey))
+                            );
+                            if (isSearchActive) {
+                              setTableItems((prev) =>
+                                prev.filter((item) => !deletedKeys.has(item.barcodeKey))
+                              );
+                            } else {
+                              setCursorStack([null]);
+                              void loadPage(
+                                activeEvent.eventId,
+                                tableFilter,
+                                null,
+                                1,
+                                tablePageSize
+                              );
+                            }
+                            if (isSupabaseMode()) {
+                              void refreshDownloadedStats(activeEvent.eventId);
+                            }
+                            void refreshAllCertificatesSummary(activeEvent.eventId);
+                            options.onAfterDelete?.();
+                          },
+                        })
+                    : undefined
+                }
                 onSaveParticipant={
                   isAdmin
                     ? async (input, existingBarcodeKey) => {
@@ -2494,6 +2556,20 @@ function MainApp() {
                     confirmLabel: 'Hapus',
                     tone: 'danger',
                     onConfirm: onConfirmed,
+                  })
+                }
+                onConfirmDeleteBatch={(options) =>
+                  setConfirmState({
+                    isOpen: true,
+                    title: options.title,
+                    description: options.description,
+                    confirmLabel: options.confirmLabel,
+                    tone: 'danger',
+                    requireText: options.requireText,
+                    requireTextLabel: options.requireText
+                      ? `Ketik "${options.requireText}" untuk mengonfirmasi penghapusan massal:`
+                      : undefined,
+                    onConfirm: options.onConfirmed,
                   })
                 }
                 onAuditEvent={(evt) =>

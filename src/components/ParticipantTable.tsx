@@ -52,6 +52,13 @@ import {
 import { isSupabaseMode } from '../lib/firebase';
 import { isSupabaseCertSchemaMissingTtl } from '../lib/firestoreService';
 import { matchesParticipantSearch, paginateArray } from '../lib/listPagination';
+import {
+  areAllKeysSelected,
+  areSomeKeysSelected,
+  pruneSelectionKeys,
+  toggleAllVisibleKeys,
+  toggleKeySelection,
+} from '../lib/selectionUtils';
 import { useVirtualList } from '../lib/useVirtualList';
 import { parseSpreadsheetFile } from '../lib/spreadsheetParser';
 import { buildCertificatesXlsxBytes, triggerXlsxDownload } from '../lib/xlsxExporter';
@@ -87,6 +94,17 @@ interface ParticipantTableProps {
   onOpenBarcodeCard: (participants: Participant[]) => void;
   onRequestResetStatus: (participant: Participant) => void;
   onRequestDelete: (participant: Participant) => void;
+  onRequestDeleteBatch?: (
+    participants: Participant[],
+    options: {
+      title: string;
+      description: string;
+      confirmLabel: string;
+      contextLabel: string;
+      requireText?: string;
+      onAfterDelete?: () => void;
+    }
+  ) => void;
   onSaveParticipant?: (input: CsvParticipantInput, existingBarcodeKey?: string) => Promise<Participant>;
   onImportParticipants?: (
     rows: CsvParticipantInput[],
@@ -141,6 +159,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   onOpenBarcodeCard,
   onRequestResetStatus,
   onRequestDelete,
+  onRequestDeleteBatch,
   onSaveParticipant,
   onImportParticipants,
   onSeedDemoParticipants,
@@ -181,6 +200,8 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   const [importPreviewOpen, setImportPreviewOpen] = useState(false);
   const [pendingImportRows, setPendingImportRows] = useState<CsvParticipantInput[]>([]);
   const [pendingImportFileName, setPendingImportFileName] = useState<string>('');
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
+  const selectAllHeaderRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const tableSectionRef = useRef<HTMLDivElement | null>(null);
 
@@ -362,12 +383,94 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
     onStatusMessage?.(`Folder kosong "${label}" dihapus.`);
   };
 
-  const openCreateModal = () => {
+  const getParticipantsInFolder = (folderLabel: string): Participant[] =>
+    recapSource.filter((p) => {
+      const ctx = summary.contextByKey.get(p.barcodeKey);
+      return (ctx?.eventLabel || EMPTY_EVENT_FOLDER_LABEL) === folderLabel;
+    });
+
+  const handleDeleteFolder = (folderLabel: string, count: number) => {
+    if (count === 0) {
+      if (folderLabel !== EMPTY_EVENT_FOLDER_LABEL) {
+        handleRemoveCustomFolder(folderLabel);
+      }
+      return;
+    }
+    if (!onRequestDeleteBatch) return;
+    const targets = getParticipantsInFolder(folderLabel);
+    if (targets.length === 0) return;
+    onRequestDeleteBatch(targets, {
+      title: `Hapus Folder "${folderLabel}"?`,
+      description: `Tindakan ini akan menghapus seluruh ${targets.length.toLocaleString('id-ID')} sertifikat di dalam folder "${folderLabel}" secara permanen beserta folder kustomnya.`,
+      confirmLabel: `Hapus Folder (${targets.length})`,
+      contextLabel: `folder "${folderLabel}"`,
+      requireText: 'HAPUS',
+      onAfterDelete: () => {
+        if (customFolders.includes(folderLabel)) {
+          persistCustomFolders(customFolders.filter((item) => item !== folderLabel));
+        }
+        if (selectedEvent === folderLabel) {
+          setSelectedEvent('ALL');
+        }
+        setSelectedKeys((prev) => {
+          const next = new Set(prev);
+          for (const t of targets) next.delete(t.barcodeKey);
+          return next;
+        });
+      },
+    });
+  };
+
+  const handleDeleteSelected = () => {
+    if (!onRequestDeleteBatch || selectedKeys.size === 0) return;
+    const byKey = new Map<string, Participant>();
+    for (const p of recapSource) byKey.set(p.barcodeKey, p);
+    for (const p of displayedItems) byKey.set(p.barcodeKey, p);
+    const targets = [...selectedKeys]
+      .map((k) => byKey.get(k))
+      .filter((p): p is Participant => Boolean(p));
+    if (targets.length === 0) return;
+    onRequestDeleteBatch(targets, {
+      title: `Hapus ${targets.length.toLocaleString('id-ID')} Sertifikat Terpilih?`,
+      description: `Sebanyak ${targets.length.toLocaleString('id-ID')} data sertifikat yang Anda pilih akan dihapus permanen.`,
+      confirmLabel: `Hapus Terpilih (${targets.length})`,
+      contextLabel: `${targets.length} sertifikat terpilih`,
+      requireText: targets.length > 5 ? 'HAPUS' : undefined,
+      onAfterDelete: () => setSelectedKeys(new Set()),
+    });
+  };
+
+  const handleDeleteAllCertificates = () => {
+    if (!onRequestDeleteBatch) return;
+    if (selectedEvent !== 'ALL') {
+      const folderCount = activeFolder?.count ?? getParticipantsInFolder(selectedEvent).length;
+      handleDeleteFolder(selectedEvent, folderCount);
+      return;
+    }
+    if (recapSource.length === 0) return;
+    onRequestDeleteBatch(recapSource, {
+      title: 'Hapus Semua Sertifikat?',
+      description: `Seluruh ${recapSource.length.toLocaleString('id-ID')} data sertifikat pada event "${event.title}" akan dihapus secara permanen dan tidak dapat dibatalkan.`,
+      confirmLabel: `Hapus Semua (${recapSource.length})`,
+      contextLabel: `semua sertifikat (${event.title})`,
+      requireText: 'HAPUS',
+      onAfterDelete: () => setSelectedKeys(new Set()),
+    });
+  };
+
+  const openCreateModal = (presetEventName?: string) => {
     setEditingParticipant(null);
+    const normalizedPreset =
+      typeof presetEventName === 'string' &&
+      presetEventName.trim() &&
+      presetEventName !== EMPTY_EVENT_FOLDER_LABEL
+        ? presetEventName.trim()
+        : '';
     const defaultFolderEvent =
-      selectedEvent !== 'ALL' && selectedEvent !== EMPTY_EVENT_FOLDER_LABEL
+      normalizedPreset ||
+      (selectedEvent !== 'ALL' && selectedEvent !== EMPTY_EVENT_FOLDER_LABEL
         ? selectedEvent
-        : certConfig.eventName || '';
+        : certConfig.eventName || '');
     setEditForm({
       ...EMPTY_CERT_FORM,
       eventName: defaultFolderEvent,
@@ -522,6 +625,38 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
     () => displayedRows.map((row) => row.participant),
     [displayedRows]
   );
+
+  const visibleKeys = useMemo(
+    () => displayedItems.map((p) => p.barcodeKey),
+    [displayedItems]
+  );
+
+  const allVisibleSelected = useMemo(
+    () => areAllKeysSelected(selectedKeys, visibleKeys),
+    [selectedKeys, visibleKeys]
+  );
+
+  const someVisibleSelected = useMemo(
+    () => areSomeKeysSelected(selectedKeys, visibleKeys),
+    [selectedKeys, visibleKeys]
+  );
+
+  useEffect(() => {
+    if (selectAllHeaderRef.current) {
+      selectAllHeaderRef.current.indeterminate = someVisibleSelected;
+    }
+  }, [someVisibleSelected]);
+
+  useEffect(() => {
+    if (selectedKeys.size === 0) return;
+    const valid = new Set<string>();
+    for (const p of recapSource) valid.add(p.barcodeKey);
+    for (const p of displayedItems) valid.add(p.barcodeKey);
+    setSelectedKeys((prev) => {
+      const pruned = pruneSelectionKeys(prev, valid);
+      return pruned.size === prev.size ? prev : pruned;
+    });
+  }, [recapSource, displayedItems, selectedKeys.size]);
 
   // Virtual scrolling activates automatically when viewing > 20 rows (scales smoothly to 10,000+ rows)
   const desktopVirtual = useVirtualList({
@@ -701,7 +836,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
           {isAdmin && onSaveParticipant && (
             <button
               type="button"
-              onClick={openCreateModal}
+              onClick={() => openCreateModal()}
               className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#1E3A5F]/30 bg-white px-3.5 text-xs font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F] hover:text-white whitespace-nowrap shrink-0"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
@@ -792,6 +927,18 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                 <Download className="h-4 w-4" aria-hidden="true" />
               )}
               Ekspor CSV
+            </button>
+          )}
+          {isAdmin && onRequestDeleteBatch && recapSource.length > 0 && (
+            <button
+              type="button"
+              onClick={handleDeleteAllCertificates}
+              disabled={importing || isExporting || isDownloadingPdf}
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3.5 text-xs font-semibold text-red-700 hover:border-red-700 hover:bg-red-700 hover:text-white disabled:opacity-50 whitespace-nowrap shrink-0"
+              title="Hapus seluruh sertifikat"
+            >
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+              {selectedEvent !== 'ALL' ? 'Hapus Isi Folder' : 'Hapus Semua'}
             </button>
           )}
         </div>
@@ -1069,47 +1216,84 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                 const pct = summary.total > 0 ? Math.round((ev.count / summary.total) * 100) : 0;
                 const active = selectedEvent === ev.label;
                 const FolderIcon = active ? FolderOpen : Folder;
+                const canAddToFolder =
+                  isAdmin && Boolean(onSaveParticipant) && ev.label !== EMPTY_EVENT_FOLDER_LABEL;
+                const canDeleteFolder =
+                  isAdmin &&
+                  (ev.count === 0
+                    ? ev.label !== EMPTY_EVENT_FOLDER_LABEL
+                    : Boolean(onRequestDeleteBatch));
                 return (
-                  <button
+                  <div
                     key={ev.label}
-                    type="button"
-                    onClick={() =>
-                      setSelectedEvent((prev) => (prev === ev.label ? 'ALL' : ev.label))
-                    }
-                    className={`rounded-lg border p-3 text-left transition-colors ${
+                    className={`flex flex-col justify-between rounded-lg border p-3 transition-colors ${
                       active
                         ? 'border-[#1E3A5F] bg-[#1E3A5F]/5 ring-1 ring-[#1E3A5F]/30'
                         : 'border-slate-200 bg-slate-50/60 hover:border-slate-300 hover:bg-slate-50'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="flex min-w-0 items-center gap-2">
-                        <FolderIcon
-                          className={`h-4 w-4 shrink-0 ${
-                            active ? 'text-[#1E3A5F]' : 'text-amber-600'
-                          }`}
-                          aria-hidden="true"
-                        />
-                        <span className="truncate text-xs font-bold text-slate-900">
-                          {ev.label}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedEvent((prev) => (prev === ev.label ? 'ALL' : ev.label))
+                      }
+                      className="w-full text-left"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <FolderIcon
+                            className={`h-4 w-4 shrink-0 ${
+                              active ? 'text-[#1E3A5F]' : 'text-amber-600'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate text-xs font-bold text-slate-900">
+                            {ev.label}
+                          </span>
                         </span>
-                      </span>
-                      <span className="shrink-0 font-mono text-xs font-bold text-[#1E3A5F] tabular-nums">
-                        {ev.count === 0 ? 'Kosong (0)' : `${ev.count.toLocaleString('id-ID')} (${pct}%)`}
-                      </span>
-                    </div>
-                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                      <div
-                        className="h-full rounded-full bg-[#1E3A5F]"
-                        style={{ width: ev.count === 0 ? '0%' : `${Math.max(4, pct)}%` }}
-                      />
-                    </div>
-                    <p className="mt-1.5 truncate text-[11px] text-slate-500 tabular-nums">
-                      {ev.count === 0
-                        ? 'Folder siap diisi — klik untuk Tambah atau Impor'
-                        : `${ev.printed} cetak · ${ev.pending} belum · ${ev.withTtl} TTL`}
-                    </p>
-                  </button>
+                        <span className="shrink-0 font-mono text-xs font-bold text-[#1E3A5F] tabular-nums">
+                          {ev.count === 0 ? 'Kosong (0)' : `${ev.count.toLocaleString('id-ID')} (${pct}%)`}
+                        </span>
+                      </div>
+                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                        <div
+                          className="h-full rounded-full bg-[#1E3A5F]"
+                          style={{ width: ev.count === 0 ? '0%' : `${Math.max(4, pct)}%` }}
+                        />
+                      </div>
+                      <p className="mt-1.5 truncate text-[11px] text-slate-500 tabular-nums">
+                        {ev.count === 0
+                          ? 'Folder siap diisi — klik Tambah atau Impor'
+                          : `${ev.printed} cetak · ${ev.pending} belum · ${ev.withTtl} TTL`}
+                      </p>
+                    </button>
+                    {(canAddToFolder || canDeleteFolder) && (
+                      <div className="mt-2.5 flex items-center justify-end gap-1.5 border-t border-slate-200/80 pt-2">
+                        {canAddToFolder && (
+                          <button
+                            type="button"
+                            onClick={() => openCreateModal(ev.label)}
+                            className="inline-flex h-7 items-center gap-1 rounded-md bg-[#1E3A5F] px-2.5 text-[11px] font-semibold text-white hover:bg-[#162C49]"
+                            aria-label={`Tambah sertifikat ke folder ${ev.label}`}
+                          >
+                            <Plus className="h-3 w-3" aria-hidden="true" />
+                            Tambah
+                          </button>
+                        )}
+                        {canDeleteFolder && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteFolder(ev.label, ev.count)}
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2.5 text-[11px] font-semibold text-red-700 hover:bg-red-700 hover:text-white"
+                            aria-label={`Hapus folder ${ev.label}`}
+                          >
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            Hapus
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -1244,47 +1428,84 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                   .slice(0, 3)
                   .map((p) => `${p.label} (${p.count})`)
                   .join(', ');
+                const canAddToFolder =
+                  isAdmin && Boolean(onSaveParticipant) && group.label !== EMPTY_EVENT_FOLDER_LABEL;
+                const canDeleteFolder =
+                  isAdmin &&
+                  (group.count === 0
+                    ? group.label !== EMPTY_EVENT_FOLDER_LABEL
+                    : Boolean(onRequestDeleteBatch));
                 return (
-                  <button
+                  <div
                     key={group.label}
-                    type="button"
-                    onClick={() =>
-                      setSelectedEvent((prev) => (prev === group.label ? 'ALL' : group.label))
-                    }
-                    className={`rounded-xl border p-4 text-left transition-all ${
+                    className={`flex flex-col justify-between rounded-xl border p-4 transition-all ${
                       active
                         ? 'border-[#1E3A5F] bg-[#1E3A5F]/5 ring-1 ring-[#1E3A5F]/30'
                         : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <FolderIcon
-                          className={`h-4 w-4 shrink-0 ${
-                            active ? 'text-[#1E3A5F]' : 'text-amber-600'
-                          }`}
-                          aria-hidden="true"
-                        />
-                        <p className="truncate text-xs font-bold tracking-wide text-slate-900">
-                          {group.label}
-                        </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedEvent((prev) => (prev === group.label ? 'ALL' : group.label))
+                      }
+                      className="w-full text-left"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <FolderIcon
+                            className={`h-4 w-4 shrink-0 ${
+                              active ? 'text-[#1E3A5F]' : 'text-amber-600'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <p className="truncate text-xs font-bold tracking-wide text-slate-900">
+                            {group.label}
+                          </p>
+                        </div>
+                        <span className="shrink-0 font-mono text-sm font-bold text-[#1E3A5F] tabular-nums">
+                          {group.count}
+                        </span>
                       </div>
-                      <span className="shrink-0 font-mono text-sm font-bold text-[#1E3A5F] tabular-nums">
-                        {group.count}
-                      </span>
-                    </div>
-                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className="h-full rounded-full bg-[#1E3A5F]"
-                        style={{ width: group.count === 0 ? '0%' : `${Math.max(6, pct)}%` }}
-                      />
-                    </div>
-                    <p className="mt-1.5 truncate text-[11px] text-slate-500" title={perguruanText}>
-                      {group.count === 0
-                        ? 'Folder kosong · siap diisi'
-                        : `${group.withTtl} TTL · ${perguruanText || `${pct}% dari total`}`}
-                    </p>
-                  </button>
+                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className="h-full rounded-full bg-[#1E3A5F]"
+                          style={{ width: group.count === 0 ? '0%' : `${Math.max(6, pct)}%` }}
+                        />
+                      </div>
+                      <p className="mt-1.5 truncate text-[11px] text-slate-500" title={perguruanText}>
+                        {group.count === 0
+                          ? 'Folder kosong · siap diisi'
+                          : `${group.withTtl} TTL · ${perguruanText || `${pct}% dari total`}`}
+                      </p>
+                    </button>
+                    {(canAddToFolder || canDeleteFolder) && (
+                      <div className="mt-3 flex items-center justify-end gap-1.5 border-t border-slate-200/80 pt-2.5">
+                        {canAddToFolder && (
+                          <button
+                            type="button"
+                            onClick={() => openCreateModal(group.label)}
+                            className="inline-flex h-7 items-center gap-1 rounded-md bg-[#1E3A5F] px-2.5 text-[11px] font-semibold text-white hover:bg-[#162C49]"
+                            aria-label={`Tambah sertifikat ke folder ${group.label}`}
+                          >
+                            <Plus className="h-3 w-3" aria-hidden="true" />
+                            Tambah
+                          </button>
+                        )}
+                        {canDeleteFolder && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteFolder(group.label, group.count)}
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2.5 text-[11px] font-semibold text-red-700 hover:bg-red-700 hover:text-white"
+                            aria-label={`Hapus folder ${group.label}`}
+                          >
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            Hapus
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -1404,7 +1625,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
             {isAdmin && onSaveParticipant && selectedEvent !== EMPTY_EVENT_FOLDER_LABEL && (
               <button
                 type="button"
-                onClick={openCreateModal}
+                onClick={() => openCreateModal(selectedEvent)}
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3 text-xs font-semibold text-white hover:bg-[#162C49]"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1435,15 +1656,16 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
             )}
             {isAdmin &&
               activeFolder &&
-              activeFolder.count === 0 &&
-              selectedEvent !== EMPTY_EVENT_FOLDER_LABEL && (
+              (activeFolder.count === 0
+                ? selectedEvent !== EMPTY_EVENT_FOLDER_LABEL
+                : Boolean(onRequestDeleteBatch)) && (
                 <button
                   type="button"
-                  onClick={() => handleRemoveCustomFolder(selectedEvent)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-600 hover:text-white"
+                  onClick={() => handleDeleteFolder(selectedEvent, activeFolder.count)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-700 hover:text-white"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  Hapus Folder
+                  {activeFolder.count === 0 ? 'Hapus Folder' : 'Hapus Folder & Isinya'}
                 </button>
               )}
             <button
@@ -1628,7 +1850,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                 {onSaveParticipant && (
                   <button
                     type="button"
-                    onClick={openCreateModal}
+                    onClick={() => openCreateModal(selectedEvent)}
                     className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-4 text-xs font-semibold text-white hover:bg-[#162C49]"
                   >
                     <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1693,6 +1915,31 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
           </div>
         ) : (
           <>
+            {isAdmin && onRequestDeleteBatch && selectedKeys.size > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-red-200 bg-red-50 px-4 py-2.5 text-xs">
+                <p className="font-semibold text-red-900">
+                  {selectedKeys.size.toLocaleString('id-ID')} sertifikat dipilih
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedKeys(new Set())}
+                    className="inline-flex h-8 items-center rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Batal Pilih
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDeleteSelected}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md bg-red-700 px-3 text-xs font-semibold text-white hover:bg-red-800"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Hapus Terpilih ({selectedKeys.size})
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Mobile & Tablet (< lg): distinct bordered card per participant, virtualized for long lists */}
             <div
               ref={mobileVirtual.containerRef}
@@ -1715,10 +1962,26 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
               {visibleMobileRows.map(({ participant: p, ctx }) => (
                 <article
                   key={p.barcodeKey}
-                  className="space-y-3 rounded-xl border border-slate-300 bg-white p-3.5 shadow-xs transition-shadow hover:border-slate-400 hover:shadow-sm sm:p-4"
+                  className={`space-y-3 rounded-xl border bg-white p-3.5 shadow-xs transition-shadow hover:shadow-sm sm:p-4 ${
+                    selectedKeys.has(p.barcodeKey)
+                      ? 'border-red-400 ring-1 ring-red-200'
+                      : 'border-slate-300 hover:border-slate-400'
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-2 border-b border-slate-200 pb-2.5">
-                    <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                      {isAdmin && onRequestDeleteBatch && (
+                        <input
+                          type="checkbox"
+                          checked={selectedKeys.has(p.barcodeKey)}
+                          onChange={() =>
+                            setSelectedKeys((prev) => toggleKeySelection(prev, p.barcodeKey))
+                          }
+                          aria-label={`Pilih sertifikat ${p.name}`}
+                          className="mt-1 h-4 w-4 shrink-0 cursor-pointer rounded border-slate-300 accent-red-700"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
                       <p className="font-mono text-[11px] font-semibold text-[#9A742B] tabular-nums break-all">
                         {p.certificateNumber || resolveCertificateBarcodeValue(p)}
                       </p>
@@ -1732,6 +1995,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                             Kode: {p.barcode}
                           </p>
                         )}
+                      </div>
                     </div>
                     <div className="shrink-0">
                       {p.printQueueStatus === 'waiting' ? (
@@ -1893,9 +2157,23 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
               <table className="w-full table-fixed border-collapse text-left text-xs">
               <thead className="sticky top-0 z-10 border-b-2 border-slate-300 bg-slate-100 text-[11px] font-bold uppercase tracking-wide text-slate-700">
                 <tr>
-                  <th className="w-[18%] px-3 py-3">No. Sertifikat / Kode</th>
-                  <th className="w-[21%] px-3 py-3">Nama &amp; Tgl Lahir</th>
-                  <th className="w-[19%] px-3 py-3">Perguruan &amp; Daerah</th>
+                  {isAdmin && onRequestDeleteBatch && (
+                    <th className="w-10 px-2.5 py-3 text-center">
+                      <input
+                        ref={selectAllHeaderRef}
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        onChange={() =>
+                          setSelectedKeys((prev) => toggleAllVisibleKeys(prev, visibleKeys))
+                        }
+                        aria-label="Pilih semua sertifikat pada halaman ini"
+                        className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-red-700"
+                      />
+                    </th>
+                  )}
+                  <th className="w-[17%] px-3 py-3">No. Sertifikat / Kode</th>
+                  <th className="w-[20%] px-3 py-3">Nama &amp; Tgl Lahir</th>
+                  <th className="w-[18%] px-3 py-3">Perguruan &amp; Daerah</th>
                   <th className="w-[15%] px-3 py-3">Ujian &amp; Dikeluarkan</th>
                   <th className="w-[12%] px-3 py-3">Status</th>
                   <th className="w-[15%] px-3 py-3 text-right">Aksi</th>
@@ -1905,13 +2183,33 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                 {desktopVirtual.isVirtualized && desktopVirtual.window.offsetTop > 0 && (
                   <tr aria-hidden="true">
                     <td
-                      colSpan={6}
+                      colSpan={isAdmin && onRequestDeleteBatch ? 7 : 6}
                       style={{ height: desktopVirtual.window.offsetTop, padding: 0, border: 0 }}
                     />
                   </tr>
                 )}
                 {visibleDesktopRows.map(({ participant: p, ctx }) => (
-                  <tr key={p.barcodeKey} className="align-top odd:bg-white even:bg-slate-50/60 transition-colors hover:bg-slate-100/80">
+                  <tr
+                    key={p.barcodeKey}
+                    className={`align-top transition-colors ${
+                      selectedKeys.has(p.barcodeKey)
+                        ? 'bg-red-50/70 hover:bg-red-50'
+                        : 'odd:bg-white even:bg-slate-50/60 hover:bg-slate-100/80'
+                    }`}
+                  >
+                    {isAdmin && onRequestDeleteBatch && (
+                      <td className="px-2.5 py-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={selectedKeys.has(p.barcodeKey)}
+                          onChange={() =>
+                            setSelectedKeys((prev) => toggleKeySelection(prev, p.barcodeKey))
+                          }
+                          aria-label={`Pilih sertifikat ${p.name}`}
+                          className="mt-0.5 h-4 w-4 cursor-pointer rounded border-slate-300 accent-red-700"
+                        />
+                      </td>
+                    )}
                     <td className="px-3 py-3 break-words">
                       <p className="font-mono text-[11px] font-semibold text-[#1E3A5F] tabular-nums break-all">
                         {p.certificateNumber || resolveCertificateBarcodeValue(p)}
@@ -2045,7 +2343,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                 {desktopVirtual.isVirtualized && desktopVirtual.window.offsetBottom > 0 && (
                   <tr aria-hidden="true">
                     <td
-                      colSpan={6}
+                      colSpan={isAdmin && onRequestDeleteBatch ? 7 : 6}
                       style={{ height: desktopVirtual.window.offsetBottom, padding: 0, border: 0 }}
                     />
                   </tr>

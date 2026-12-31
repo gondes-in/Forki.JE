@@ -371,6 +371,62 @@ export async function deleteForkiMember(memberKey: string): Promise<void> {
   }
 }
 
+export async function deleteForkiMembersBatch(
+  memberKeys: string[],
+  onProgress?: (done: number, total: number) => void
+): Promise<{ deleted: number; failed: number }> {
+  const uniqueKeys = [
+    ...new Set(memberKeys.map((k) => normalizeForkiMemberKey(k)).filter(Boolean)),
+  ];
+  if (uniqueKeys.length === 0) return { deleted: 0, failed: 0 };
+
+  let deleted = 0;
+  let failed = 0;
+  let processed = 0;
+
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const concurrency = 8;
+    for (let i = 0; i < uniqueKeys.length; i += concurrency) {
+      const slice = uniqueKeys.slice(i, i + concurrency);
+      const results = await Promise.allSettled(
+        slice.map((key) =>
+          callSupabaseRpc('forki_members_delete', {
+            p_token: token,
+            p_member_key: key,
+          })
+        )
+      );
+      for (const r of results) {
+        if (r.status === 'fulfilled') deleted += 1;
+        else failed += 1;
+        processed += 1;
+      }
+      onProgress?.(processed, uniqueKeys.length);
+    }
+    return { deleted, failed };
+  }
+
+  const concurrency = 8;
+  for (let i = 0; i < uniqueKeys.length; i += concurrency) {
+    const slice = uniqueKeys.slice(i, i + concurrency);
+    const results = await Promise.allSettled(
+      slice.map(async (key) => {
+        await deleteDoc(doc(db, FORKI_MEMBER_PHOTOS_COLLECTION, key)).catch(() => undefined);
+        await deleteDoc(doc(db, FORKI_MEMBERS_COLLECTION, key));
+      })
+    );
+    for (const r of results) {
+      if (r.status === 'fulfilled') deleted += 1;
+      else failed += 1;
+      processed += 1;
+    }
+    onProgress?.(processed, uniqueKeys.length);
+  }
+
+  return { deleted, failed };
+}
+
 export async function importForkiMembersBatch(
   rows: CsvForkiMemberInput[],
   onProgress?: (done: number, total: number) => void
