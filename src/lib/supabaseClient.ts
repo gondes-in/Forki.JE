@@ -1,4 +1,5 @@
 import { normalizeSupabaseBaseUrl, type RuntimeSupabaseConfig } from './runtimeConfig';
+import { hasSessionTimedOut, IDLE_TIMEOUT_MS } from './sessionGuard';
 
 export interface SupabaseAdminSessionUser {
   uid: string;
@@ -11,9 +12,10 @@ export interface SupabaseAdminSessionUser {
 type SessionListener = (user: SupabaseAdminSessionUser | null) => void;
 
 let activeConfig: RuntimeSupabaseConfig | null = null;
-// Session token is held strictly in JS memory (never persisted to localStorage/sessionStorage).
+// Active session token & authoritative admin profile are only populated after server verification.
 let sessionToken: string | null = null;
 let currentAdmin: SupabaseAdminSessionUser | null = null;
+let lastActivityMs: number | null = null;
 const listeners = new Set<SessionListener>();
 
 function notifyListeners(): void {
@@ -48,12 +50,63 @@ export function buildSupabaseRpcHeaders(apiKey: string): Record<string, string> 
   return headers;
 }
 
-const LEGACY_SESSION_STORAGE_KEY = 'forki_supabase_admin_session_v1';
+const SESSION_STORAGE_KEY = 'forki_supabase_admin_session_v1';
 
-function clearLegacyPersistedSession(): void {
+interface StoredTabSession {
+  url: string;
+  token: string;
+  uid: string;
+  lastActivityMs: number;
+}
+
+function readStoredTabSession(expectedUrl: string): StoredTabSession | null {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return null;
+    const raw = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredTabSession>;
+    if (
+      parsed &&
+      parsed.url === expectedUrl &&
+      typeof parsed.token === 'string' &&
+      parsed.token.length >= 16 &&
+      typeof parsed.uid === 'string' &&
+      parsed.uid.length > 0 &&
+      typeof parsed.lastActivityMs === 'number' &&
+      Number.isFinite(parsed.lastActivityMs)
+    ) {
+      return {
+        url: parsed.url,
+        token: parsed.token,
+        uid: parsed.uid,
+        lastActivityMs: parsed.lastActivityMs,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredTabSession(url: string, token: string, uid: string, activityMs: number): void {
   try {
     if (typeof window === 'undefined' || !window.sessionStorage) return;
-    window.sessionStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
+    const payload: StoredTabSession = {
+      url,
+      token,
+      uid,
+      lastActivityMs: activityMs,
+    };
+    window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clearStoredTabSession(): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
   } catch {
     // ignore
   }
@@ -63,10 +116,21 @@ function clearLocalSession(): void {
   const hadSession = sessionToken !== null || currentAdmin !== null;
   sessionToken = null;
   currentAdmin = null;
-  clearLegacyPersistedSession();
+  lastActivityMs = null;
+  clearStoredTabSession();
   if (hadSession) {
     notifyListeners();
   }
+}
+
+export function getSupabaseSessionLastActivity(): number | null {
+  return lastActivityMs;
+}
+
+export function touchSupabaseSessionActivity(nowMs: number = Date.now()): void {
+  if (!sessionToken || !currentAdmin || !activeConfig) return;
+  lastActivityMs = nowMs;
+  writeStoredTabSession(activeConfig.supabaseUrl, sessionToken, currentAdmin.uid, nowMs);
 }
 
 export function configureSupabaseClient(config: RuntimeSupabaseConfig): void {
@@ -75,8 +139,49 @@ export function configureSupabaseClient(config: RuntimeSupabaseConfig): void {
     supabaseUrl: baseUrl,
     supabaseAnonKey: config.supabaseAnonKey.trim().replace(/^['"]+|['"]+$/g, '').trim(),
   };
-  // Never restore bearer session tokens from browser storage; clear any legacy entry.
-  clearLegacyPersistedSession();
+}
+
+/**
+ * Verifies any same-tab Supabase session against the server BEFORE populating currentAdmin.
+ * Never trusts cached role/profile data and wipes storage immediately on timeout or rejection.
+ */
+export async function restoreSupabaseSession(): Promise<boolean> {
+  if (!activeConfig) return false;
+  const stored = readStoredTabSession(activeConfig.supabaseUrl);
+  if (!stored) {
+    clearStoredTabSession();
+    return false;
+  }
+  const now = Date.now();
+  if (hasSessionTimedOut(stored.lastActivityMs, now, IDLE_TIMEOUT_MS)) {
+    clearStoredTabSession();
+    return false;
+  }
+  try {
+    const admins = await callSupabaseRpc<Array<Record<string, unknown>>>('forki_admin_list', {
+      p_token: stored.token,
+    });
+    const matched = (admins || []).find((row) => String(row.uid || '') === stored.uid);
+    if (!matched || matched.active === false) {
+      clearStoredTabSession();
+      return false;
+    }
+    sessionToken = stored.token;
+    lastActivityMs = stored.lastActivityMs;
+    currentAdmin = {
+      uid: String(matched.uid || stored.uid),
+      email: String(matched.email || ''),
+      displayName: String(matched.displayName || 'Admin'),
+      active: true,
+      isRoot: Boolean(matched.isRoot),
+    };
+    writeStoredTabSession(activeConfig.supabaseUrl, stored.token, currentAdmin.uid, lastActivityMs);
+    notifyListeners();
+    return true;
+  } catch {
+    clearStoredTabSession();
+    return false;
+  }
 }
 
 export function isSupabaseConfigured(): boolean {
@@ -195,6 +300,10 @@ export async function supabaseAdminLogin(
   }
   sessionToken = result.token;
   currentAdmin = result.admin;
+  lastActivityMs = Date.now();
+  if (activeConfig) {
+    writeStoredTabSession(activeConfig.supabaseUrl, result.token, result.admin.uid, lastActivityMs);
+  }
   notifyListeners();
   return result.admin;
 }

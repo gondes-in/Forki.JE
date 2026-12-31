@@ -31,6 +31,7 @@ import {
 import {
   configureSupabaseClient,
   getSupabaseCurrentAdmin,
+  restoreSupabaseSession,
   supabaseAdminChangePassword,
   supabaseAdminLogin,
   supabaseAdminLogout,
@@ -98,6 +99,7 @@ export function initFirebase(): Promise<void> {
 
     if (resolved.mode === 'supabase' && resolved.supabaseConfig) {
       configureSupabaseClient(resolved.supabaseConfig);
+      await restoreSupabaseSession();
       return;
     }
 

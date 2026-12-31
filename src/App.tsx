@@ -46,8 +46,10 @@ import {
 } from './lib/firebase';
 import {
   callSupabaseRpc,
+  getSupabaseSessionLastActivity,
   requireSupabaseAdminToken,
   subscribeSupabaseAdmin,
+  touchSupabaseSessionActivity,
 } from './lib/supabaseClient';
 import {
   createEventWithOwner,
@@ -1395,7 +1397,8 @@ function MainApp() {
       setIdleWarningMs(null);
       return;
     }
-    lastActivityRef.current = Date.now();
+    const restoredActivity = isSupabaseMode() ? getSupabaseSessionLastActivity() : null;
+    lastActivityRef.current = restoredActivity ?? Date.now();
     let lastRecorded = lastActivityRef.current;
 
     const markActive = () => {
@@ -1403,6 +1406,9 @@ function MainApp() {
       if (now - lastRecorded < 5000) return;
       lastRecorded = now;
       lastActivityRef.current = now;
+      if (isSupabaseMode()) {
+        touchSupabaseSessionActivity(now);
+      }
       setIdleWarningMs((prev) => (prev !== null ? null : prev));
     };
 
@@ -2136,7 +2142,11 @@ function MainApp() {
                 <button
                   type="button"
                   onClick={() => {
-                    lastActivityRef.current = Date.now();
+                    const now = Date.now();
+                    lastActivityRef.current = now;
+                    if (isSupabaseMode()) {
+                      touchSupabaseSessionActivity(now);
+                    }
                     setIdleWarningMs(null);
                   }}
                   className="inline-flex h-7 items-center rounded-md bg-amber-700 px-3 text-[11px] font-semibold text-white hover:bg-amber-800"
