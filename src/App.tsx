@@ -73,6 +73,7 @@ import {
   markParticipantPrinted,
   recountEventTotals,
   removePrintQueueTicket,
+  renameEventFolderParticipants,
   requestJoinEvent,
   resetParticipantPrintStatus,
   sanitizeEventSlug,
@@ -2460,6 +2461,51 @@ function MainApp() {
                           setStatusBanner(`Data sertifikat "${saved.name}" berhasil disimpan.`);
                         }
                         return saved;
+                      }
+                    : undefined
+                }
+                onRenameFolder={
+                  isAdmin
+                    ? async (oldFolderLabel, newFolderName, targets) => {
+                        const res = await renameEventFolderParticipants(
+                          activeEvent.eventId,
+                          targets,
+                          newFolderName
+                        );
+                        const renamedKeys = new Set(targets.map((t) => t.barcodeKey));
+                        const cleanNewName = newFolderName.trim().replace(/\s+/g, ' ');
+                        recordAuditLog({
+                          eventId: activeEvent.eventId,
+                          action: 'participant_update',
+                          actorUid: currentMember.uid,
+                          actorOfficerId: currentMember.officerId,
+                          actorName: currentMember.displayName,
+                          actorRole: currentMember.role,
+                          targetLabel: `${oldFolderLabel} → ${cleanNewName.toUpperCase()}`,
+                          targetId: `${res.updated}_sertifikat`,
+                          summary: `Mengubah nama folder "${oldFolderLabel}" menjadi "${cleanNewName.toUpperCase()}" (${res.updated} sertifikat diperbarui${res.failed > 0 ? `, gagal ${res.failed}` : ''})`,
+                        });
+                        setAllCertificates((prev) =>
+                          prev.map((item) =>
+                            renamedKeys.has(item.barcodeKey)
+                              ? { ...item, eventName: cleanNewName }
+                              : item
+                          )
+                        );
+                        setTableItems((prev) =>
+                          prev.map((item) =>
+                            renamedKeys.has(item.barcodeKey)
+                              ? { ...item, eventName: cleanNewName }
+                              : item
+                          )
+                        );
+                        setStatusBanner(
+                          res.failed > 0
+                            ? `Nama folder diubah menjadi "${cleanNewName.toUpperCase()}" (${res.updated} berhasil, ${res.failed} gagal).`
+                            : `Nama folder "${oldFolderLabel}" berhasil diubah menjadi "${cleanNewName.toUpperCase()}" (${res.updated.toLocaleString('id-ID')} sertifikat diperbarui).`
+                        );
+                        void refreshAllCertificatesSummary(activeEvent.eventId);
+                        return res;
                       }
                     : undefined
                 }

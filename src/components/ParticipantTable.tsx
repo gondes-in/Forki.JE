@@ -108,6 +108,11 @@ interface ParticipantTableProps {
     }
   ) => void;
   onSaveParticipant?: (input: CsvParticipantInput, existingBarcodeKey?: string) => Promise<Participant>;
+  onRenameFolder?: (
+    oldFolderLabel: string,
+    newFolderName: string,
+    participants: Participant[]
+  ) => Promise<{ updated: number; failed: number }>;
   onImportParticipants?: (
     rows: CsvParticipantInput[],
     onProgress: (done: number, total: number) => void
@@ -163,6 +168,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   onRequestDelete,
   onRequestDeleteBatch,
   onSaveParticipant,
+  onRenameFolder,
   onImportParticipants,
   onSeedDemoParticipants,
   onExportCsv,
@@ -199,6 +205,13 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
   const [createFolderModalOpen, setCreateFolderModalOpen] = useState(false);
   const [newFolderNameInput, setNewFolderNameInput] = useState('');
   const [createFolderError, setCreateFolderError] = useState<string | null>(null);
+  const [renameFolderTarget, setRenameFolderTarget] = useState<{
+    label: string;
+    count: number;
+  } | null>(null);
+  const [renameFolderInput, setRenameFolderInput] = useState('');
+  const [renameFolderError, setRenameFolderError] = useState<string | null>(null);
+  const [renamingFolder, setRenamingFolder] = useState(false);
   const [importPreviewOpen, setImportPreviewOpen] = useState(false);
   const [pendingImportRows, setPendingImportRows] = useState<CsvParticipantInput[]>([]);
   const [pendingImportFileName, setPendingImportFileName] = useState<string>('');
@@ -405,6 +418,61 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
       setSelectedEvent('ALL');
     }
     onStatusMessage?.(`Folder kosong "${label}" dihapus.`);
+  };
+
+  const openRenameFolderModal = (label: string, count: number) => {
+    if (label === EMPTY_EVENT_FOLDER_LABEL) return;
+    setRenameFolderTarget({ label, count });
+    setRenameFolderInput(label);
+    setRenameFolderError(null);
+  };
+
+  const handleRenameFolderSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renameFolderTarget) return;
+    const rawNewName = renameFolderInput.trim().replace(/\s+/g, ' ');
+    const normalizedNew = normalizeCertificateEventLabel(rawNewName);
+    if (!rawNewName || normalizedNew === EMPTY_EVENT_FOLDER_LABEL) {
+      setRenameFolderError('Nama folder baru wajib diisi.');
+      return;
+    }
+    if (normalizedNew === renameFolderTarget.label) {
+      setRenameFolderTarget(null);
+      return;
+    }
+    const oldLabel = renameFolderTarget.label;
+    const targets = getParticipantsInFolder(oldLabel);
+    setRenamingFolder(true);
+    setRenameFolderError(null);
+    try {
+      if (targets.length > 0) {
+        if (!onRenameFolder) {
+          throw new Error('Fungsi ubah nama folder tidak tersedia.');
+        }
+        const res = await onRenameFolder(oldLabel, rawNewName, targets);
+        if (res.failed > 0 && res.updated === 0) {
+          throw new Error('Gagal memperbarui nama folder pada data sertifikat.');
+        }
+      }
+      if (customFolders.includes(oldLabel)) {
+        const replaced = customFolders.map((item) => (item === oldLabel ? normalizedNew : item));
+        persistCustomFolders(replaced);
+      } else if (targets.length === 0) {
+        persistCustomFolders([...customFolders, normalizedNew]);
+      }
+      if (selectedEvent === oldLabel) {
+        setSelectedEvent(normalizedNew);
+        setCrossPage(1);
+      }
+      if (targets.length === 0) {
+        onStatusMessage?.(`Nama folder "${oldLabel}" diubah menjadi "${normalizedNew}".`);
+      }
+      setRenameFolderTarget(null);
+    } catch (err) {
+      setRenameFolderError(err instanceof Error ? err.message : 'Gagal mengubah nama folder.');
+    } finally {
+      setRenamingFolder(false);
+    }
   };
 
   const getParticipantsInFolder = (folderLabel: string): Participant[] =>
@@ -1311,7 +1379,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                           : `${ev.printed} cetak · ${ev.pending} belum · ${ev.withTtl} TTL`}
                       </p>
                     </button>
-                    {(canAddToFolder || canDeleteFolder || (isAdmin && Boolean(onImportParticipants) && ev.label !== EMPTY_EVENT_FOLDER_LABEL)) && (
+                    {(canAddToFolder || canDeleteFolder || (isAdmin && ev.label !== EMPTY_EVENT_FOLDER_LABEL && (ev.count === 0 || Boolean(onRenameFolder))) || (isAdmin && Boolean(onImportParticipants) && ev.label !== EMPTY_EVENT_FOLDER_LABEL)) && (
                       <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-200/80 pt-2">
                         {canAddToFolder && (
                           <button
@@ -1334,6 +1402,17 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                           >
                             <Upload className="h-3 w-3" aria-hidden="true" />
                             Impor
+                          </button>
+                        )}
+                        {isAdmin && ev.label !== EMPTY_EVENT_FOLDER_LABEL && (ev.count === 0 || Boolean(onRenameFolder)) && (
+                          <button
+                            type="button"
+                            onClick={() => openRenameFolderModal(ev.label, ev.count)}
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:border-[#1E3A5F] hover:text-[#1E3A5F]"
+                            aria-label={`Ubah nama folder ${ev.label}`}
+                          >
+                            <Pencil className="h-3 w-3" aria-hidden="true" />
+                            Edit
                           </button>
                         )}
                         {canDeleteFolder && (
@@ -1535,7 +1614,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                           : `${group.withTtl} TTL · ${perguruanText || `${pct}% dari total`}`}
                       </p>
                     </button>
-                    {(canAddToFolder || canDeleteFolder || (isAdmin && Boolean(onImportParticipants) && group.label !== EMPTY_EVENT_FOLDER_LABEL)) && (
+                    {(canAddToFolder || canDeleteFolder || (isAdmin && group.label !== EMPTY_EVENT_FOLDER_LABEL && (group.count === 0 || Boolean(onRenameFolder))) || (isAdmin && Boolean(onImportParticipants) && group.label !== EMPTY_EVENT_FOLDER_LABEL)) && (
                       <div className="mt-3 flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-200/80 pt-2.5">
                         {canAddToFolder && (
                           <button
@@ -1558,6 +1637,17 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                           >
                             <Upload className="h-3 w-3" aria-hidden="true" />
                             Impor
+                          </button>
+                        )}
+                        {isAdmin && group.label !== EMPTY_EVENT_FOLDER_LABEL && (group.count === 0 || Boolean(onRenameFolder)) && (
+                          <button
+                            type="button"
+                            onClick={() => openRenameFolderModal(group.label, group.count)}
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:border-[#1E3A5F] hover:text-[#1E3A5F]"
+                            aria-label={`Ubah nama folder ${group.label}`}
+                          >
+                            <Pencil className="h-3 w-3" aria-hidden="true" />
+                            Edit
                           </button>
                         )}
                         {canDeleteFolder && (
@@ -1722,6 +1812,19 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                 </button>
               </>
             )}
+            {isAdmin &&
+              activeFolder &&
+              selectedEvent !== EMPTY_EVENT_FOLDER_LABEL &&
+              (activeFolder.count === 0 || Boolean(onRenameFolder)) && (
+                <button
+                  type="button"
+                  onClick={() => openRenameFolderModal(selectedEvent, activeFolder.count)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-[#1E3A5F] hover:text-[#1E3A5F]"
+                >
+                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                  Ubah Nama
+                </button>
+              )}
             {isAdmin &&
               activeFolder &&
               (activeFolder.count === 0
@@ -2865,6 +2968,108 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                 >
                   <FolderPlus className="h-3.5 w-3.5" aria-hidden="true" />
                   Buat Folder
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Rename Event Folder Modal */}
+      {renameFolderTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Ubah Nama Folder Event"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white p-4 shadow-2xl sm:p-6">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3">
+              <div className="flex items-center gap-2">
+                <Pencil className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
+                <h3 className="text-sm font-bold text-slate-900 sm:text-base">
+                  Ubah Nama Folder Event
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={renamingFolder}
+                onClick={() => setRenameFolderTarget(null)}
+                aria-label="Tutup form ubah nama folder"
+                className="shrink-0 rounded-md p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-50"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleRenameFolderSubmit(e)} className="mt-4 space-y-3.5">
+              {renameFolderError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                  {renameFolderError}
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="rename-event-folder-input"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Nama Folder Baru <span className="text-red-600">*</span>
+                </label>
+                <input
+                  id="rename-event-folder-input"
+                  type="text"
+                  autoFocus
+                  required
+                  disabled={renamingFolder}
+                  value={renameFolderInput}
+                  onChange={(e) => {
+                    setRenameFolderInput(e.target.value);
+                    if (renameFolderError) setRenameFolderError(null);
+                  }}
+                  placeholder="Masukkan nama folder event baru"
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-[#1E3A5F] focus:outline-none disabled:opacity-60"
+                />
+                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
+                  {renameFolderTarget.count === 0
+                    ? `Folder kosong "${renameFolderTarget.label}" akan langsung berganti nama.`
+                    : `Seluruh ${renameFolderTarget.count.toLocaleString('id-ID')} sertifikat di dalam "${renameFolderTarget.label}" akan ikut diperbarui nama event-nya.`}
+                </p>
+                {(() => {
+                  const candidate = normalizeCertificateEventLabel(renameFolderInput);
+                  const exists =
+                    candidate !== renameFolderTarget.label &&
+                    candidate !== EMPTY_EVENT_FOLDER_LABEL &&
+                    folderDetails.some((f) => f.label === candidate);
+                  if (!exists) return null;
+                  return (
+                    <p className="mt-1.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
+                      Folder <strong>{candidate}</strong> sudah ada — isi folder ini akan digabung ke sana.
+                    </p>
+                  );
+                })()}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-3">
+                <button
+                  type="button"
+                  disabled={renamingFolder}
+                  onClick={() => setRenameFolderTarget(null)}
+                  className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={renamingFolder}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-4 text-xs font-semibold text-white hover:bg-[#162C49] disabled:opacity-60"
+                >
+                  {renamingFolder ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  {renamingFolder ? 'Menyimpan…' : 'Simpan Nama'}
                 </button>
               </div>
             </form>

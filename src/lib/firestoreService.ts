@@ -1819,6 +1819,96 @@ export async function deleteParticipantsBatch(
   return { deleted, failed };
 }
 
+export async function renameEventFolderParticipants(
+  eventId: string,
+  participants: Participant[],
+  newFolderName: string,
+  onProgress?: (done: number, total: number) => void
+): Promise<{ updated: number; failed: number }> {
+  const cleanName = newFolderName.trim().replace(/\s+/g, ' ').slice(0, 160);
+  if (!cleanName) {
+    throw new Error('Nama folder baru wajib diisi.');
+  }
+  const uniqueMap = new Map<string, Participant>();
+  for (const p of participants) {
+    if (p?.barcodeKey && !uniqueMap.has(p.barcodeKey)) {
+      uniqueMap.set(p.barcodeKey, p);
+    }
+  }
+  const targets = [...uniqueMap.values()];
+  if (targets.length === 0) return { updated: 0, failed: 0 };
+
+  let updated = 0;
+  let failed = 0;
+  let processed = 0;
+
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const concurrency = 8;
+    for (let i = 0; i < targets.length; i += concurrency) {
+      const slice = targets.slice(i, i + concurrency);
+      const results = await Promise.allSettled(
+        slice.map((p) =>
+          callSupabaseRpc('forki_certificates_upsert', {
+            p_token: token,
+            p_payload: {
+              barcodeKey: p.barcodeKey,
+              barcode: (p.barcode || p.certificateNumber || p.barcodeKey).slice(0, 80),
+              name: (p.name || '').trim().slice(0, 160),
+              ttl: (p.ttl || '').trim().slice(0, 160),
+              institution: (p.institution || '').trim().slice(0, 160),
+              category: (p.category || '').trim().slice(0, 120),
+              award: (p.award || '').trim().slice(0, 120),
+              certificateNumber: (p.certificateNumber || p.barcode || p.barcodeKey).slice(0, 100),
+              eventName: cleanName,
+              organizer: (p.organizer || '').trim().slice(0, 160),
+            },
+          })
+        )
+      );
+      for (const r of results) {
+        if (r.status === 'fulfilled') updated += 1;
+        else failed += 1;
+        processed += 1;
+      }
+      onProgress?.(processed, targets.length);
+    }
+    return { updated, failed };
+  }
+
+  const chunkSize = 350;
+  for (let i = 0; i < targets.length; i += chunkSize) {
+    const slice = targets.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    for (const p of slice) {
+      batch.update(doc(db, 'events', eventId, 'participants', p.barcodeKey), {
+        eventName: cleanName,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    try {
+      await batch.commit();
+      updated += slice.length;
+    } catch {
+      for (const p of slice) {
+        try {
+          await updateDoc(doc(db, 'events', eventId, 'participants', p.barcodeKey), {
+            eventName: cleanName,
+            updatedAt: serverTimestamp(),
+          });
+          updated += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+    }
+    processed += slice.length;
+    onProgress?.(Math.min(processed, targets.length), targets.length);
+  }
+
+  return { updated, failed };
+}
+
 export async function recountEventTotals(eventId: string): Promise<{
   totalParticipants: number;
   printedCount: number;
