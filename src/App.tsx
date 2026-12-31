@@ -35,8 +35,12 @@ import {
   upsertIjazahParticipants,
 } from './lib/shindokaSupabase';
 import {
+  ADMIN_IDLE_TIMEOUT_MS,
+  isRpcSessionRestoring,
+  subscribeRpcSessionRestoring,
   subscribeSupabaseAdmin,
   supabaseAdminLogout,
+  touchSupabaseSessionActivity,
   verifySupabaseAdminSession,
   type SupabaseAdminSessionUser,
 } from './lib/supabaseClient';
@@ -50,7 +54,6 @@ import {
 } from './components/shindoka/ShindokaAdminWorkspace';
 import { SupabaseAdminModal } from './components/shindoka/SupabaseAdminModal';
 
-const ADMIN_IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 menit tanpa aktivitas
 const RPC_SESSION_VERIFY_INTERVAL_MS = 5 * 60 * 1000; // verifikasi sesi RPC tiap 5 menit
 
 const SAMPLE_PREVIEW_PARTICIPANT: ShindokaParticipant = {
@@ -96,6 +99,7 @@ export function App() {
 
   const [supabaseConfigured, setSupabaseConfigured] = useState(false);
   const [authReady, setAuthReady] = useState(false);
+  const [rpcRestoring, setRpcRestoring] = useState<boolean>(() => isRpcSessionRestoring());
   const [adminUser, setAdminUser] = useState<User | null>(null);
   const [rpcAdmin, setRpcAdmin] = useState<SupabaseAdminSessionUser | null>(null);
   const [adminModalOpen, setAdminModalOpen] = useState(false);
@@ -182,9 +186,14 @@ export function App() {
       }
     });
 
+    const unsubRestoring = subscribeRpcSessionRestoring((restoring) => {
+      setRpcRestoring(restoring);
+    });
+
     return () => {
       unsubSupabase?.();
       unsubRpc();
+      unsubRestoring();
     };
   }, []);
 
@@ -193,6 +202,7 @@ export function App() {
     rpcAdmin?.displayName || rpcAdmin?.email || adminUser?.email || null;
 
   useEffect(() => {
+    if (rpcRestoring) return;
     if (hasStudioAccess) {
       hadStudioAccessRef.current = true;
       return;
@@ -208,7 +218,7 @@ export function App() {
       }
       manualLogoutRef.current = false;
     }
-  }, [hasStudioAccess]);
+  }, [hasStudioAccess, rpcRestoring]);
 
   useEffect(() => {
     if (!hasStudioAccess) {
@@ -804,7 +814,10 @@ export function App() {
       'touchstart',
       'scroll',
     ];
-    const onActivity = () => scheduleLogout();
+    const onActivity = () => {
+      touchSupabaseSessionActivity();
+      scheduleLogout();
+    };
 
     scheduleLogout();
     for (const evt of activityEvents) {
@@ -856,6 +869,18 @@ export function App() {
             : 'Laman Umum'
         }
       />
+    );
+  }
+
+  // Tunggu verifikasi token sesi dari server sebelum membuka admin atau menampilkan halaman login.
+  if (rpcRestoring || (!authReady && !queryNo)) {
+    return (
+      <div className="flex min-h-dvh w-full items-center justify-center bg-white px-6 text-center">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-7 w-7 animate-spin rounded-full border-2 border-neutral-200 border-t-neutral-900" />
+          <p className="text-xs font-medium text-neutral-500">Memverifikasi sesi...</p>
+        </div>
+      </div>
     );
   }
 

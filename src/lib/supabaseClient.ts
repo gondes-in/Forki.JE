@@ -53,22 +53,120 @@ export function buildSupabaseRpcHeaders(apiKey: string): Record<string, string> 
   return headers;
 }
 
-const LEGACY_SESSION_STORAGE_KEY = 'forki_supabase_admin_session_v1';
+const SESSION_STORAGE_KEY = 'forki_supabase_admin_session_v1';
+export const ADMIN_IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 menit tanpa aktivitas
 
-function clearLegacyPersistedSession(): void {
+interface PersistedSupabaseSession {
+  url: string;
+  token: string;
+  admin: SupabaseAdminSessionUser;
+  lastActivityAt: number;
+}
+
+type RestoringListener = (restoring: boolean) => void;
+let rpcSessionRestoring = false;
+const restoringListeners = new Set<RestoringListener>();
+let lastTouchWriteAt = 0;
+
+function setRestoring(next: boolean): void {
+  if (rpcSessionRestoring === next) return;
+  rpcSessionRestoring = next;
+  for (const listener of restoringListeners) {
+    listener(next);
+  }
+}
+
+export function isRpcSessionRestoring(): boolean {
+  return rpcSessionRestoring;
+}
+
+export function subscribeRpcSessionRestoring(listener: RestoringListener): () => void {
+  restoringListeners.add(listener);
+  listener(rpcSessionRestoring);
+  return () => {
+    restoringListeners.delete(listener);
+  };
+}
+
+function readPersistedSession(expectedUrl: string): PersistedSupabaseSession | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    // Pastikan tidak pernah ada salinan token di localStorage.
+    window.localStorage?.removeItem(SESSION_STORAGE_KEY);
+    if (!window.sessionStorage) return null;
+    const raw = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedSupabaseSession>;
+    if (
+      !parsed ||
+      parsed.url !== expectedUrl ||
+      typeof parsed.token !== 'string' ||
+      parsed.token.length < 16 ||
+      !parsed.admin ||
+      typeof parsed.admin.uid !== 'string' ||
+      typeof parsed.admin.email !== 'string' ||
+      parsed.admin.active === false
+    ) {
+      return null;
+    }
+    const lastActivityAt =
+      typeof parsed.lastActivityAt === 'number' && Number.isFinite(parsed.lastActivityAt)
+        ? parsed.lastActivityAt
+        : 0;
+    if (lastActivityAt <= 0 || Date.now() - lastActivityAt > ADMIN_IDLE_TIMEOUT_MS) {
+      return null;
+    }
+    return {
+      url: parsed.url,
+      token: parsed.token,
+      admin: parsed.admin,
+      lastActivityAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedSession(
+  url: string,
+  token: string,
+  admin: SupabaseAdminSessionUser,
+  lastActivityAt = Date.now()
+): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    window.localStorage?.removeItem(SESSION_STORAGE_KEY);
+    const payload: PersistedSupabaseSession = { url, token, admin, lastActivityAt };
+    window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage quota/restriction errors
+  }
+}
+
+function clearPersistedSession(): void {
   try {
     if (typeof window === 'undefined') return;
-    window.sessionStorage?.removeItem(LEGACY_SESSION_STORAGE_KEY);
-    window.localStorage?.removeItem(LEGACY_SESSION_STORAGE_KEY);
+    window.sessionStorage?.removeItem(SESSION_STORAGE_KEY);
+    window.localStorage?.removeItem(SESSION_STORAGE_KEY);
   } catch {
     // ignore storage restriction errors
   }
 }
 
+export function touchSupabaseSessionActivity(): void {
+  if (!sessionToken || !currentAdmin || !activeConfig) return;
+  const now = Date.now();
+  if (now - lastTouchWriteAt < 15_000) return;
+  lastTouchWriteAt = now;
+  writePersistedSession(activeConfig.supabaseUrl, sessionToken, currentAdmin, now);
+}
+
 function clearLocalSession(): void {
   sessionToken = null;
   currentAdmin = null;
-  clearLegacyPersistedSession();
+  lastTouchWriteAt = 0;
+  clearPersistedSession();
+  setRestoring(false);
   notifyListeners();
 }
 
@@ -78,8 +176,34 @@ export function configureSupabaseClient(config: RuntimeSupabaseConfig): void {
     supabaseUrl: baseUrl,
     supabaseAnonKey: config.supabaseAnonKey.trim().replace(/^['"]+|['"]+$/g, '').trim(),
   };
-  // Always remove any legacy persisted RPC token from browser storage.
-  clearLegacyPersistedSession();
+
+  const candidate = readPersistedSession(baseUrl);
+  if (!candidate) {
+    clearPersistedSession();
+    setRestoring(false);
+    return;
+  }
+
+  // Jangan pernah membuka halaman admin sebelum token dikonfirmasi valid oleh server Supabase.
+  sessionToken = null;
+  currentAdmin = null;
+  setRestoring(true);
+
+  void callSupabaseRpc<number>('forki_members_count', { p_token: candidate.token })
+    .then(() => {
+      if (activeConfig?.supabaseUrl !== baseUrl) return;
+      const now = Date.now();
+      sessionToken = candidate.token;
+      currentAdmin = candidate.admin;
+      lastTouchWriteAt = now;
+      writePersistedSession(baseUrl, candidate.token, candidate.admin, now);
+      setRestoring(false);
+      notifyListeners();
+    })
+    .catch(() => {
+      // Fail-closed: bila token tidak valid, berakhir, atau gagal diverifikasi, hapus & wajibkan login ulang.
+      clearLocalSession();
+    });
 }
 
 export async function verifySupabaseAdminSession(): Promise<boolean> {
@@ -104,7 +228,6 @@ export async function verifySupabaseAdminSession(): Promise<boolean> {
       }
       return false;
     }
-    // Keep session on transient network errors so offline hiccups do not falsely log out.
     return sessionToken === token;
   }
 }
@@ -244,9 +367,14 @@ export async function supabaseAdminLogin(
   if (result.admin.active === false) {
     throw new Error('Akun Admin ini sedang dinonaktifkan.');
   }
+  const now = Date.now();
   sessionToken = result.token;
   currentAdmin = result.admin;
-  clearLegacyPersistedSession();
+  lastTouchWriteAt = now;
+  setRestoring(false);
+  if (activeConfig) {
+    writePersistedSession(activeConfig.supabaseUrl, result.token, result.admin, now);
+  }
   notifyListeners();
   return result.admin;
 }
