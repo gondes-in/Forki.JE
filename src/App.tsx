@@ -123,11 +123,18 @@ import { ForkiCardEditor } from './components/ForkiCardEditor';
 import { FirebaseDatabasePanel } from './components/FirebaseDatabasePanel';
 import { AdminAccountsPanel } from './components/AdminAccountsPanel';
 import { AuditLogPanel } from './components/AuditLogPanel';
+import { QueueNotificationStack } from './components/QueueNotificationStack';
 import { SmoothScrollProvider } from './components/SmoothScrollProvider';
 import { isActiveRegisteredAdmin } from './lib/adminAccountService';
 import { isNavGroupAllowedForRole, isTabAllowedForRole } from './lib/accessControl';
 import { recordAuditLog } from './lib/auditLogService';
 import { detectNewQueueItems } from './lib/queueBroadcast';
+import {
+  dismissQueueToast,
+  enqueueQueueToasts,
+  formatQueueNotification,
+  type QueueNotificationItem,
+} from './lib/queueToastUtils';
 import { playQueueArrivalSound } from './lib/soundFeedback';
 import {
   DEFAULT_SUPABASE_EVENT_ID,
@@ -423,6 +430,7 @@ function MainApp() {
   const [downloadedCount, setDownloadedCount] = useState(0);
   const [lastQueueSyncedAt, setLastQueueSyncedAt] = useState<Date | null>(null);
   const [queueSoundEnabled, setQueueSoundEnabled] = useState<boolean>(true);
+  const [queueToasts, setQueueToasts] = useState<QueueNotificationItem[]>([]);
   const seenQueueKeysRef = useRef<Set<string> | null>(null);
   const queueSoundEnabledRef = useRef(true);
   queueSoundEnabledRef.current = queueSoundEnabled;
@@ -1057,6 +1065,7 @@ function MainApp() {
   // Reset new-queue tracker when switching event/session
   useEffect(() => {
     seenQueueKeysRef.current = null;
+    setQueueToasts([]);
   }, [activeEvent?.eventId]);
 
   // Real-time waiting Print Queue listener (Firebase snapshot + BroadcastChannel + adaptive Supabase polling)
@@ -1064,6 +1073,7 @@ function MainApp() {
     if (!activeEvent?.eventId || !currentMember) {
       setQueueItems([]);
       setLastQueueSyncedAt(null);
+      setQueueToasts([]);
       return;
     }
     const isOperatorFocusTab = activeTab === 'queue' || activeTab === 'scan';
@@ -1077,12 +1087,8 @@ function MainApp() {
           if (queueSoundEnabledRef.current) {
             playQueueArrivalSound();
           }
-          const first = newlyArrived[0];
-          const extra =
-            newlyArrived.length > 1 ? ` (+${newlyArrived.length - 1} lainnya)` : '';
-          setStatusBanner(
-            `Antrian baru masuk: "${first.name}"${extra} siap dicetak.`
-          );
+          const incomingToasts = newlyArrived.map((item) => formatQueueNotification(item));
+          setQueueToasts((prev) => enqueueQueueToasts(prev, incomingToasts));
         }
       },
       () => {},
@@ -2813,6 +2819,32 @@ function MainApp() {
       </div>
 
       <ConfirmModal state={confirmState} onClose={() => setConfirmState(CLOSED_CONFIRM)} />
+
+      <QueueNotificationStack
+        items={queueToasts}
+        onDismiss={(toastId) => setQueueToasts((prev) => dismissQueueToast(prev, toastId))}
+        onOpenQueue={(toast) => {
+          setQueueToasts((prev) => dismissQueueToast(prev, toast.id));
+          setActiveTab('queue');
+        }}
+        onPrintNow={(toast) => {
+          setQueueToasts((prev) => dismissQueueToast(prev, toast.id));
+          if (!activeEvent) {
+            setActiveTab('queue');
+            return;
+          }
+          void (async () => {
+            const found = await lookupParticipantByBarcode(activeEvent.eventId, toast.barcodeKey);
+            if (!found) {
+              setActiveTab('queue');
+              return;
+            }
+            const ttlMap = await ensureMemberTtlMap();
+            setActiveParticipant(enrichParticipantWithMemberTtl(found, ttlMap));
+            setActiveTab('scan');
+          })();
+        }}
+      />
 
       <BarcodeCardModal
         participants={barcodeModalParticipants}
