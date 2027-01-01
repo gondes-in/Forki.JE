@@ -33,10 +33,8 @@ interface AuthLandingProps {
   portalQrLabel?: string;
   showPortalButton?: boolean;
   showDownloadBarcode?: boolean;
-  onSignInAdmin: () => Promise<void>;
   onLoginAdminPassword: (username: string, password: string) => Promise<void>;
   onOpenPortal: (options?: { eventId?: string; code?: string; autoCamera?: boolean }) => void;
-  isSigningIn: boolean;
   notice: string | null;
 }
 
@@ -47,10 +45,8 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
   portalQrLabel,
   showPortalButton = true,
   showDownloadBarcode = true,
-  onSignInAdmin,
   onLoginAdminPassword,
   onOpenPortal,
-  isSigningIn,
   notice,
 }) => {
   const [roleTab, setRoleTab] = useState<'peserta' | 'admin'>('peserta');
@@ -291,24 +287,6 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
                   Masuk Dashboard
                 </button>
               </form>
-
-              <p className="mt-4 text-[11px] leading-relaxed text-neutral-500">
-                Demi keamanan, sesi login berakhir otomatis saat tab ditutup atau setelah 30 menit tanpa aktivitas.
-              </p>
-
-              {!isSupabaseMode() && (
-                <div className="mt-6 border-t border-neutral-200 pt-4">
-                  <button
-                    type="button"
-                    onClick={() => void onSignInAdmin()}
-                    disabled={isSigningIn}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-500 hover:text-neutral-950 hover:underline disabled:opacity-50"
-                  >
-                    {isSigningIn && <Loader2 className="h-3 w-3 animate-spin" />}
-                    Masuk dengan Google
-                  </button>
-                </div>
-              )}
 
               {(localError || notice) && (
                 <div

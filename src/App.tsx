@@ -41,7 +41,6 @@ import {
   auth,
   isSupabaseMode,
   signInWithAdminPassword,
-  signInWithGoogle,
   signOutUser,
 } from './lib/firebase';
 import {
@@ -253,23 +252,6 @@ function getInitialEventFromUrl(): string {
   }
 }
 
-function formatAuthError(err: unknown): string {
-  const code =
-    typeof err === 'object' && err !== null && 'code' in err
-      ? String((err as { code?: unknown }).code || '')
-      : '';
-  if (code === 'auth/popup-blocked') {
-    return 'Jendela login Google diblokir browser. Izinkan pop-up atau buka aplikasi di tab baru.';
-  }
-  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-    return 'Jendela login ditutup sebelum selesai. Klik masuk kembali.';
-  }
-  if (code === 'auth/unauthorized-domain') {
-    return 'Domain aplikasi belum diizinkan pada Firebase Authentication (Authorized Domains).';
-  }
-  return err instanceof Error ? err.message : 'Gagal masuk dengan akun Google.';
-}
-
 function getInitialPortalCode(): string {
   try {
     const params = new URLSearchParams(window.location.search);
@@ -311,7 +293,6 @@ function MainApp() {
   // Auth state
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const [isSigningIn, setIsSigningIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
   // Public global active event pointer & live customizable Peserta QR
@@ -1312,19 +1293,6 @@ function MainApp() {
   }, [user, activeEvent, currentMember, activeTab, templateSubTab, settingsSubTab]);
 
   // Auth actions
-  const handleSignIn = async () => {
-    setIsSigningIn(true);
-    setAuthNotice(null);
-    clearSavedNavState();
-    try {
-      await signInWithGoogle();
-    } catch (err) {
-      setAuthNotice(formatAuthError(err));
-    } finally {
-      setIsSigningIn(false);
-    }
-  };
-
   const handleLoginAdminPassword = async (username: string, password: string) => {
     setAuthNotice(null);
     clearSavedNavState();
@@ -1644,7 +1612,6 @@ function MainApp() {
         portalQrLabel={portalQrLabel}
         showPortalButton={showPortalButton}
         showDownloadBarcode={showDownloadBarcode}
-        onSignInAdmin={handleSignIn}
         onLoginAdminPassword={handleLoginAdminPassword}
         onOpenPortal={(opts) => {
           if (opts?.eventId) setPendingEventId(sanitizeEventSlug(opts.eventId));
@@ -1652,7 +1619,6 @@ function MainApp() {
           setPortalAutoCamera(Boolean(opts?.autoCamera));
           setPortalMode(true);
         }}
-        isSigningIn={isSigningIn}
         notice={authNotice}
       />
     );
