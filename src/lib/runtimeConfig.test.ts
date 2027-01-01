@@ -121,5 +121,12 @@ test('falls back to VITE_SUPABASE_* environment variables when config.json is ab
   );
   assert.equal(override.source, 'supabase-external');
   assert.equal(override.supabaseConfig?.supabaseUrl, 'https://override.supabase.co');
+
+  const secretRejected = resolveRuntimeConfig(null, BUNDLED, 'root@example.com', {
+    supabaseUrl: 'https://vercelprod.supabase.co',
+    supabaseAnonKey: 'sb_secret_never_expose_this',
+  });
+  assert.equal(secretRejected.source, 'firebase-bundled');
+  assert.equal(secretRejected.supabaseConfig, null);
 });
 

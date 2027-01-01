@@ -2,10 +2,56 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 
-export default defineConfig(() => {
+function isSafePublicSupabaseKey(value: string): boolean {
+  const clean = value.trim().replace(/^['"]+|['"]+$/g, '').trim();
+  if (!clean) return false;
+  if (/^(sb_secret_|service_role)/i.test(clean)) return false;
+  return true;
+}
+
+function pickFirstEnv(
+  env: Record<string, string>,
+  keys: string[],
+  validator?: (val: string) => boolean
+): string {
+  for (const key of keys) {
+    const raw = env[key] ?? process.env[key];
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (validator && !validator(trimmed)) continue;
+    return trimmed;
+  }
+  return '';
+}
+
+export default defineConfig(({mode}) => {
+  const env = loadEnv(mode, process.cwd(), '');
+  const vercelSupabaseUrl = pickFirstEnv(env, [
+    'VITE_SUPABASE_URL',
+    'NEXT_PUBLIC_SUPABASE_URL',
+    'SUPABASE_URL',
+  ]);
+  const vercelSupabaseAnonKey = pickFirstEnv(
+    env,
+    [
+      'VITE_SUPABASE_ANON_KEY',
+      'VITE_SUPABASE_PUBLISHABLE_KEY',
+      'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+      'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY',
+      'SUPABASE_ANON_KEY',
+      'SUPABASE_PUBLISHABLE_KEY',
+    ],
+    isSafePublicSupabaseKey
+  );
+
   return {
+    define: {
+      __VERCEL_SUPABASE_URL__: JSON.stringify(vercelSupabaseUrl),
+      __VERCEL_SUPABASE_ANON_KEY__: JSON.stringify(vercelSupabaseAnonKey),
+    },
     plugins: [
       react(),
       tailwindcss(),

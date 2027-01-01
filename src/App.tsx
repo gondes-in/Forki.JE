@@ -40,6 +40,7 @@ import type {
 import {
   auth,
   isSupabaseMode,
+  runtimeConfigSource,
   signInWithAdminPassword,
   signOutUser,
 } from './lib/firebase';
@@ -1305,7 +1306,9 @@ function MainApp() {
           : '';
       if (code === 'auth/operation-not-allowed') {
         throw new Error(
-          'Fitur login ID & Password belum diaktifkan di server autentikasi. Hubungi pengelola sistem.'
+          runtimeConfigSource === 'firebase-bundled'
+            ? 'Koneksi database Supabase belum terbaca di deployment ini. Isi VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY di Environment Variables Vercel lalu lakukan Redeploy.'
+            : 'Fitur login ID & Password belum diaktifkan di Firebase Console.'
         );
       }
       if (

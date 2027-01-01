@@ -93,8 +93,13 @@ export function initFirebase(): Promise<void> {
       bundledFirebaseConfig,
       DEFAULT_BOOTSTRAPPED_ADMIN_EMAIL,
       {
-        supabaseUrl: import.meta.env.VITE_SUPABASE_URL,
-        supabaseAnonKey: import.meta.env.VITE_SUPABASE_ANON_KEY,
+        supabaseUrl:
+          import.meta.env.VITE_SUPABASE_URL ||
+          (typeof __VERCEL_SUPABASE_URL__ === 'string' ? __VERCEL_SUPABASE_URL__ : ''),
+        supabaseAnonKey:
+          import.meta.env.VITE_SUPABASE_ANON_KEY ||
+          import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+          (typeof __VERCEL_SUPABASE_ANON_KEY__ === 'string' ? __VERCEL_SUPABASE_ANON_KEY__ : ''),
       }
     );
     backendMode = resolved.mode;

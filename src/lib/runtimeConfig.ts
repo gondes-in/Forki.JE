@@ -81,6 +81,11 @@ function isValidEmail(value: unknown): value is string {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
 }
 
+function isPublicSupabaseKeyValue(value: string): boolean {
+  if (!isNonEmptyRealValue(value)) return false;
+  return !/^(sb_secret_|service_role)/i.test(value.trim());
+}
+
 function resolveSupabaseFromEnv(
   envFallback: RuntimeEnvFallback | undefined,
   fallbackFirebaseConfig: RuntimeFirebaseConfig,
@@ -89,7 +94,7 @@ function resolveSupabaseFromEnv(
   if (!envFallback) return null;
   const normalizedUrl = normalizeSupabaseBaseUrl(envFallback.supabaseUrl);
   const cleanedKey = sanitizeSupabaseKey(envFallback.supabaseAnonKey);
-  if (normalizedUrl && isNonEmptyRealValue(cleanedKey)) {
+  if (normalizedUrl && isPublicSupabaseKeyValue(cleanedKey)) {
     return {
       mode: 'supabase',
       firebaseConfig: fallbackFirebaseConfig,
