@@ -1,28 +1,83 @@
 # Dependencies
 node_modules/
 
-# Build output
+# Build output & caches
 dist/
 build/
+out/
 coverage/
+.vite/
+.cache/
+.eslintcache
+*.tsbuildinfo
 *.local
 
-# Environment & secrets
-.env*
+# Environment variables, secrets & private keys
+.env
+.env.*
 !.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+serviceAccountKey*.json
+*-service-account*.json
+*credentials*.json
+*secret*.json
 
-# Vercel & editor / OS caches
+# Local runtime config (keep public/config.example.json in repo)
+public/config.json
+config.local.json
+
+# AI Studio chat attachments: ignore everything except required app assets
+public/assets/aistudio/*
+!public/assets/aistudio/1000000352_bf104512.png
+!public/assets/aistudio/Sertifikat_d541b38d.jpg
+
+# Accidental local photos, screenshots & exported member data
+Screenshot_*.png
+Screenshot_*.jpg
+Screenshot_*.jpeg
+IMG_*.jpg
+IMG_*.jpeg
+IMG_*.png
+IMG-*.jpg
+IMG-*.jpeg
+IMG-*.png
+ForkiJE_Backup_*.json
+Anggota_Forki_*.xlsx
+Anggota_Forki_*.csv
+Sertifikat_*.xlsx
+Sertifikat_*.csv
+Sertifikat_*.pdf
+Rekap_*.pdf
+*.xlsx
+*.xls
+*.csv
+!public/contoh-anggota.csv
+*.bak
+*.backup
+*.tmp
+
+# Platform, editor & OS files
 .vercel/
+.netlify/
+.firebase/
 .aistudio/
-.eslintcache
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+
+# Logs
 *.log
 npm-debug.log*
 yarn-debug.log*
+yarn-error.log*
 pnpm-debug.log*
-
-# Temporary backups exported locally
-ForkiJE_Backup_*.json
+bun-debug.log*
