@@ -95,3 +95,31 @@ test('buildSupabaseRpcHeaders omits Bearer header for sb_publishable_ keys and i
 
   assert.throws(() => buildSupabaseRpcHeaders('sb_secret_forbidden'), /Secret Key/i);
 });
+
+test('falls back to VITE_SUPABASE_* environment variables when config.json is absent or placeholder', () => {
+  const fromEnv = resolveRuntimeConfig(null, BUNDLED, 'root@example.com', {
+    supabaseUrl: 'https://vercelprod.supabase.co/rest/v1',
+    supabaseAnonKey: 'sb_publishable_vercel_key_123',
+  });
+  assert.equal(fromEnv.mode, 'supabase');
+  assert.equal(fromEnv.source, 'supabase-env');
+  assert.equal(fromEnv.supabaseConfig?.supabaseUrl, 'https://vercelprod.supabase.co');
+  assert.equal(fromEnv.supabaseConfig?.supabaseAnonKey, 'sb_publishable_vercel_key_123');
+
+  // External config.json still takes precedence over env fallback
+  const override = resolveRuntimeConfig(
+    {
+      supabaseUrl: 'https://override.supabase.co',
+      supabaseAnonKey: 'sb_publishable_override_999',
+    },
+    BUNDLED,
+    'root@example.com',
+    {
+      supabaseUrl: 'https://vercelprod.supabase.co',
+      supabaseAnonKey: 'sb_publishable_vercel_key_123',
+    }
+  );
+  assert.equal(override.source, 'supabase-external');
+  assert.equal(override.supabaseConfig?.supabaseUrl, 'https://override.supabase.co');
+});
+

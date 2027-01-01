@@ -48,8 +48,11 @@ export const PASSWORD_ADMIN_EMAILS = [
 export let backendMode: BackendMode = 'firebase';
 export let activeFirebaseConfig: RuntimeFirebaseConfig = bundledFirebaseConfig;
 export let activeSupabaseConfig: RuntimeSupabaseConfig | null = null;
-export let runtimeConfigSource: 'supabase-external' | 'firebase-external' | 'firebase-bundled' =
-  'firebase-bundled';
+export let runtimeConfigSource:
+  | 'supabase-external'
+  | 'supabase-env'
+  | 'firebase-external'
+  | 'firebase-bundled' = 'firebase-bundled';
 // Legacy alias kept for compatibility
 export let firebaseConfigSource: 'external' | 'bundled' = 'bundled';
 export let db: Firestore;
@@ -88,7 +91,11 @@ export function initFirebase(): Promise<void> {
     const resolved = resolveRuntimeConfig(
       externalJson,
       bundledFirebaseConfig,
-      DEFAULT_BOOTSTRAPPED_ADMIN_EMAIL
+      DEFAULT_BOOTSTRAPPED_ADMIN_EMAIL,
+      {
+        supabaseUrl: import.meta.env.VITE_SUPABASE_URL,
+        supabaseAnonKey: import.meta.env.VITE_SUPABASE_ANON_KEY,
+      }
     );
     backendMode = resolved.mode;
     runtimeConfigSource = resolved.source;

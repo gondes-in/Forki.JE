@@ -79,9 +79,11 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
   const sourceLabel =
     runtimeConfigSource === 'supabase-external'
       ? 'config.json (Supabase)'
-      : runtimeConfigSource === 'firebase-external'
-        ? 'config.json (Firebase)'
-        : 'Bawaan Aplikasi';
+      : runtimeConfigSource === 'supabase-env'
+        ? 'Environment Variable (Supabase)'
+        : runtimeConfigSource === 'firebase-external'
+          ? 'config.json (Firebase)'
+          : 'Bawaan Aplikasi';
 
   const triggerTextDownload = (content: string, filename: string, mimeType: string) => {
     const blob = new Blob([content], { type: mimeType });

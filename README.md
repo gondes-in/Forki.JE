@@ -62,9 +62,18 @@ Sistem manajemen Kartu Tanda Anggota (KTA), sertifikat lomba/UKT digital, pemind
 
 ```bash
 npm install
-# Salin config.example.json menjadi config.json bila memakai backend Supabase
+# Salin public/config.example.json menjadi public/config.json bila memakai backend Supabase
 npm run dev
 ```
+
+## Deploy ke Vercel dari GitHub (Mode Supabase)
+
+Karena `public/config.json` dikecualikan di `.gitignore`, atur dua **Environment Variables** berikut di **Vercel → Project Settings → Environment Variables** sebelum deploy:
+
+- `VITE_SUPABASE_URL` = Project URL Supabase Anda (`https://...supabase.co`)
+- `VITE_SUPABASE_ANON_KEY` = Publishable Key (`sb_publishable_...`) atau Anon Public Key Supabase Anda
+
+Pastikan juga `public/schema.sql` dan `public/schema_certificates.sql` sudah pernah dijalankan di **Supabase → SQL Editor** agar tabel serta akun `admin` tersedia.
 
 ## Perintah Pemeriksaan
 

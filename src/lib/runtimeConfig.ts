@@ -19,11 +19,16 @@ export interface RuntimeSupabaseConfig {
 
 export type BackendMode = 'firebase' | 'supabase';
 
+export interface RuntimeEnvFallback {
+  supabaseUrl?: string;
+  supabaseAnonKey?: string;
+}
+
 export interface ResolvedRuntimeConfig {
   mode: BackendMode;
   firebaseConfig: RuntimeFirebaseConfig;
   supabaseConfig: RuntimeSupabaseConfig | null;
-  source: 'supabase-external' | 'firebase-external' | 'firebase-bundled';
+  source: 'supabase-external' | 'supabase-env' | 'firebase-external' | 'firebase-bundled';
   rootAdminEmail: string;
 }
 
@@ -76,31 +81,55 @@ function isValidEmail(value: unknown): value is string {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
 }
 
+function resolveSupabaseFromEnv(
+  envFallback: RuntimeEnvFallback | undefined,
+  fallbackFirebaseConfig: RuntimeFirebaseConfig,
+  fallbackRootAdminEmail: string
+): ResolvedRuntimeConfig | null {
+  if (!envFallback) return null;
+  const normalizedUrl = normalizeSupabaseBaseUrl(envFallback.supabaseUrl);
+  const cleanedKey = sanitizeSupabaseKey(envFallback.supabaseAnonKey);
+  if (normalizedUrl && isNonEmptyRealValue(cleanedKey)) {
+    return {
+      mode: 'supabase',
+      firebaseConfig: fallbackFirebaseConfig,
+      supabaseConfig: {
+        supabaseUrl: normalizedUrl,
+        supabaseAnonKey: cleanedKey,
+      },
+      source: 'supabase-env',
+      rootAdminEmail: fallbackRootAdminEmail,
+    };
+  }
+  return null;
+}
+
 /**
- * Resolves runtime backend configuration from optional `./config.json`.
- * Priority:
- *  1. Supabase (`supabaseUrl` + `supabaseAnonKey`) for plug-and-play self-hosting
- *  2. Custom Firebase config (`apiKey`, `authDomain`, `projectId`, `appId`)
- *  3. Bundled AI Studio Firebase config fallback
+ * Resolves runtime backend configuration from optional `./config.json`,
+ * falling back to Vite environment variables (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`),
+ * and finally to the bundled Firebase configuration.
  */
 export function resolveRuntimeConfig(
   externalJson: unknown,
   fallbackFirebaseConfig: RuntimeFirebaseConfig,
-  fallbackRootAdminEmail: string
+  fallbackRootAdminEmail: string,
+  envFallback?: RuntimeEnvFallback
 ): ResolvedRuntimeConfig {
+  const bundledFallback: ResolvedRuntimeConfig = {
+    mode: 'firebase',
+    firebaseConfig: fallbackFirebaseConfig,
+    supabaseConfig: null,
+    source: 'firebase-bundled',
+    rootAdminEmail: fallbackRootAdminEmail,
+  };
+
   if (!externalJson || typeof externalJson !== 'object' || Array.isArray(externalJson)) {
-    return {
-      mode: 'firebase',
-      firebaseConfig: fallbackFirebaseConfig,
-      supabaseConfig: null,
-      source: 'firebase-bundled',
-      rootAdminEmail: fallbackRootAdminEmail,
-    };
+    return resolveSupabaseFromEnv(envFallback, fallbackFirebaseConfig, fallbackRootAdminEmail) || bundledFallback;
   }
 
   const candidate = externalJson as Record<string, unknown>;
 
-  // 1. Supabase self-hosted mode (preferred plug-and-play kit)
+  // 1. Supabase self-hosted mode from config.json
   const normalizedSupabaseUrl = normalizeSupabaseBaseUrl(candidate.supabaseUrl);
   const cleanedSupabaseKey = sanitizeSupabaseKey(candidate.supabaseAnonKey);
   if (normalizedSupabaseUrl && isNonEmptyRealValue(cleanedSupabaseKey)) {
@@ -116,7 +145,7 @@ export function resolveRuntimeConfig(
     };
   }
 
-  // 2. External Firebase mode
+  // 2. External Firebase mode from config.json
   const apiKey = candidate.apiKey;
   const authDomain = candidate.authDomain;
   const projectId = candidate.projectId;
@@ -166,13 +195,8 @@ export function resolveRuntimeConfig(
     };
   }
 
-  return {
-    mode: 'firebase',
-    firebaseConfig: fallbackFirebaseConfig,
-    supabaseConfig: null,
-    source: 'firebase-bundled',
-    rootAdminEmail: fallbackRootAdminEmail,
-  };
+  // 3. Supabase via Vercel / Vite environment variables
+  return resolveSupabaseFromEnv(envFallback, fallbackFirebaseConfig, fallbackRootAdminEmail) || bundledFallback;
 }
 
 /**
